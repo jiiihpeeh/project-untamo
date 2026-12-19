@@ -1,0 +1,285 @@
+use std::collections::HashMap;
+
+use laravel::db;
+use laravel::model::update;
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::http::handlers::auth::{EmailParam, RefreshTokenResponse};
+use crate::http::middleware::session_context;
+use crate::http::response::{data, message, ok_message, parse_json};
+use crate::models::{Alarm, Device, EditUser, User, UserOut, WebColor};
+use crate::services::push::PushService;
+use crate::services::settings::Settings;
+use crate::services::ws_hub::WsHub;
+use crate::support::is_valid_email;
+use crate::support::now_ms;
+use crate::support::password::hash_password;
+use crate::support::strength::{check_edit_password, check_password_strength};
+use crate::support::token::{TOKEN_STRING_LENGTH, WS_PAIR_LENGTH, WS_TOKEN_STRING_LENGTH, generate_token};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CardColors {
+    pub inactive: String,
+    pub even: String,
+    pub odd: String,
+    pub background: String,
+}
+
+pub type WebColors = HashMap<String, CardColors>;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateResponse {
+    pub user: UserOut,
+    pub alarms: Vec<crate::models::AlarmOut>,
+    pub devices: Vec<crate::models::DeviceOut>,
+}
+
+pub async fn get_user(request: Request) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    match User::query().filter(User::id.eq(&context.user.id)).first().await {
+        Ok(Some(user)) => data(user.to_out()),
+        Ok(None) => message(404, "User not found"),
+        Err(error) => {
+            tracing::error!(%error, "failed to look up user");
+            message(404, "User not found")
+        }
+    }
+}
+
+pub async fn get_update(request: Request) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let alarms = match Alarm::query()
+        .filter(Alarm::user.eq(&context.session.user_id))
+        .get()
+        .await
+    {
+        Ok(alarms) => alarms,
+        Err(error) => {
+            tracing::error!(%error, "failed to load alarms");
+            return message(404, "Alarms not found");
+        }
+    };
+    let devices = match Device::query()
+        .filter(Device::user.eq(&context.session.user_id))
+        .get()
+        .await
+    {
+        Ok(devices) => devices,
+        Err(error) => {
+            tracing::error!(%error, "failed to load devices");
+            return message(404, "Devices not found");
+        }
+    };
+
+    data(UpdateResponse {
+        user: context.user.to_out(),
+        alarms: alarms.iter().map(Alarm::to_out).collect(),
+        devices: devices.iter().map(Device::to_out).collect(),
+    })
+}
+
+pub async fn is_session_valid() -> Response {
+    ok_message("Session is valid")
+}
+
+pub async fn update_ws_token(request: Request) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let ws_token = generate_token(WS_TOKEN_STRING_LENGTH);
+    let mut session = context.session.clone();
+    if let Err(error) = update!(session {
+        ws_token: ws_token.clone()
+    })
+    .await
+    {
+        tracing::error!(%error, "failed to update session");
+        return message(500, "Failed to update session");
+    }
+
+    data(json!({ "wsToken": ws_token }))
+}
+
+pub async fn refresh_token(settings: Inject<Settings>, request: Request) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let user_id = context.user.id.clone();
+    let session_length = settings.snapshot().session_length;
+    let length = if session_length == 0 { 600_000 } else { session_length };
+
+    let mut session = context.session.clone();
+    let token = format!("{user_id}{}", generate_token(TOKEN_STRING_LENGTH));
+    let ws_token = format!("{user_id}{}", generate_token(WS_TOKEN_STRING_LENGTH));
+    let ws_pair = format!("{user_id}{}", generate_token(WS_PAIR_LENGTH));
+    let time = now_ms() + length;
+
+    if let Err(error) = update!(session {
+        token: token.clone(),
+        ws_token: ws_token.clone(),
+        ws_pair: ws_pair.clone(),
+        time
+    })
+    .await
+    {
+        tracing::error!(%error, "failed to update session");
+        return message(500, "Failed to update session");
+    }
+
+    data(RefreshTokenResponse {
+        token,
+        time,
+        ws_token,
+        ws_pair,
+    })
+}
+
+pub async fn edit_user(
+    ws_hub: Inject<WsHub>,
+    push: Inject<PushService>,
+    Params(param): Params<EmailParam>,
+    request: Request,
+) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+    if param.email != context.user.email {
+        return message(400, "Bad request");
+    }
+
+    let Ok(edit) = parse_json::<EditUser>(&request) else {
+        return message(400, "Bad request");
+    };
+    if !is_valid_email(&edit.email) {
+        return message(400, "Email is not valid");
+    }
+
+    let password_hash = if !edit.change_password.is_empty() {
+        if !check_edit_password(
+            &edit.change_password,
+            &edit.email,
+            &edit.first_name,
+            &edit.last_name,
+            &edit.screen_name,
+        ) {
+            return message(400, "Redundant password");
+        }
+        if let Err(error_message) = check_password_strength(&edit.change_password) {
+            return message(400, error_message);
+        }
+        match hash_password(&edit.change_password).await {
+            Ok(hash) => hash,
+            Err(error) => {
+                tracing::error!(%error, "failed to hash password");
+                return message(500, "Failed to hash password");
+            }
+        }
+    } else {
+        context.user.password.clone()
+    };
+
+    let mut user = context.user.clone();
+    if let Err(error) = update!(user {
+        email: edit.email.clone(),
+        first_name: edit.first_name.clone(),
+        last_name: edit.last_name.clone(),
+        screen_name: edit.screen_name.clone(),
+        password: password_hash,
+    })
+    .await
+    {
+        tracing::error!(%error, "failed to update user");
+        return message(500, "Failed to update user");
+    }
+
+    let out = user.to_out();
+    ws_hub.broadcast(&user.id, &context.session.ws_token, "userEdit", out);
+    push.notify(&user.id, &context.session.id);
+
+    ok_message("User updated")
+}
+
+pub async fn get_web_colors(request: Request) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let stored = match WebColor::query()
+        .filter(WebColor::user.eq(&context.user.id))
+        .first()
+        .await
+    {
+        Ok(Some(row)) => row.web_colors,
+        Ok(None) => String::new(),
+        Err(error) => {
+            tracing::error!(%error, "failed to load web colors");
+            return message(404, "User not found");
+        }
+    };
+
+    if stored.is_empty() {
+        return data(WebColors::new());
+    }
+
+    match serde_json::from_str::<WebColors>(&stored) {
+        Ok(colors) => data(colors),
+        Err(error) => {
+            tracing::error!(%error, "failed to parse web colors");
+            message(500, "Failed to unmarshal colors")
+        }
+    }
+}
+
+pub async fn set_web_colors(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let Ok(mut colors) = parse_json::<WebColors>(&request) else {
+        return message(400, "Bad request");
+    };
+    colors.remove("Light");
+    colors.remove("Dark");
+    if colors.len() > 20 {
+        return message(400, "Too large map");
+    }
+
+    ws_hub.broadcast(
+        &context.session.user_id,
+        &context.session.ws_token,
+        "webColors",
+        &colors,
+    );
+
+    let colors_json = match serde_json::to_string(&colors) {
+        Ok(json) => json,
+        Err(_) => return message(500, "Failed to set web colors"),
+    };
+    let user_id = context.user.id.clone();
+
+    let result = db::query!(
+        "INSERT INTO webColors (USER, WebColors) VALUES ({user_id}, {colors_json}) ON CONFLICT(USER) DO UPDATE SET WebColors = excluded.WebColors"
+    )
+    .insert()
+    .await;
+
+    if let Err(error) = result {
+        tracing::error!(%error, "failed to save web colors");
+        return message(500, "Failed to set web colors");
+    }
+    push.notify(&context.session.user_id, &context.session.id);
+
+    ok_message("Web colors saved")
+}

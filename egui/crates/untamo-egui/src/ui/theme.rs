@@ -1,0 +1,384 @@
+use egui::epaint::Shadow;
+use egui::{
+    Color32, CornerRadius, FontFamily, FontId, Stroke, Style, TextStyle, Theme, ThemePreference,
+    Visuals,
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Palette {
+    pub light: bool,
+    pub base_100: Color32,
+    pub base_200: Color32,
+    pub base_300: Color32,
+    pub base_content: Color32,
+    pub primary: Color32,
+    pub primary_content: Color32,
+    pub secondary: Color32,
+    pub secondary_content: Color32,
+    pub accent: Color32,
+    pub accent_content: Color32,
+    pub neutral: Color32,
+    pub neutral_content: Color32,
+    pub info: Color32,
+    pub info_content: Color32,
+    pub success: Color32,
+    pub success_content: Color32,
+    pub warning: Color32,
+    pub warning_content: Color32,
+    pub error: Color32,
+    pub error_content: Color32,
+    /// Accessible disabled-button tokens (neutral in both themes so disabled
+    /// variants stay legible instead of washing out their variant colour).
+    pub disabled_bg: Color32,
+    pub disabled_fg: Color32,
+    pub disabled_border: Color32,
+}
+
+pub fn hex_color(hex: &str) -> Option<Color32> {
+    let hex = hex.trim().trim_start_matches('#').trim();
+    let parse = |slice: &str| u8::from_str_radix(slice, 16).ok();
+    match hex.len() {
+        6 => Some(Color32::from_rgb(
+            parse(&hex[0..2])?,
+            parse(&hex[2..4])?,
+            parse(&hex[4..6])?,
+        )),
+        8 => Some(Color32::from_rgba_unmultiplied(
+            parse(&hex[0..2])?,
+            parse(&hex[2..4])?,
+            parse(&hex[4..6])?,
+            parse(&hex[6..8])?,
+        )),
+        3 => Some(Color32::from_rgb(
+            u8::from_str_radix(&hex[0..1], 16).ok()? * 17,
+            u8::from_str_radix(&hex[1..2], 16).ok()? * 17,
+            u8::from_str_radix(&hex[2..3], 16).ok()? * 17,
+        )),
+        _ => None,
+    }
+}
+
+impl Palette {
+    pub fn new(light: bool) -> Self {
+        if light {
+            Self {
+                light,
+                base_100: Color32::from_rgb(255, 255, 255),
+                base_200: Color32::from_rgb(248, 248, 248),
+                base_300: Color32::from_rgb(238, 238, 238),
+                base_content: Color32::from_rgb(24, 24, 27),
+                primary: Color32::from_rgb(0x42, 0x2a, 0xd5),
+                primary_content: Color32::from_rgb(0xe0, 0xe7, 0xff),
+                secondary: Color32::from_rgb(0xf4, 0x30, 0x98),
+                secondary_content: Color32::from_rgb(0xf9, 0xe4, 0xf0),
+                accent: Color32::from_rgb(0x00, 0xd3, 0xbb),
+                accent_content: Color32::from_rgb(0x08, 0x4d, 0x49),
+                neutral: Color32::from_rgb(0x09, 0x09, 0x0b),
+                neutral_content: Color32::from_rgb(0xe4, 0xe4, 0xe7),
+                info: Color32::from_rgb(0x00, 0xba, 0xfe),
+                info_content: Color32::from_rgb(0x04, 0x2e, 0x49),
+                success: Color32::from_rgb(0x00, 0xd3, 0x90),
+                success_content: Color32::from_rgb(0x00, 0x4c, 0x39),
+                warning: Color32::from_rgb(0xfc, 0xb7, 0x00),
+                warning_content: Color32::from_rgb(0x79, 0x32, 0x05),
+                error: Color32::from_rgb(0xff, 0x62, 0x7d),
+                error_content: Color32::from_rgb(0x4d, 0x02, 0x18),
+                disabled_bg: Color32::from_rgb(0xe2, 0xe8, 0xf0),
+                disabled_fg: Color32::from_rgb(0x47, 0x55, 0x69),
+                disabled_border: Color32::from_rgb(0xcb, 0xd5, 0xe1),
+            }
+        } else {
+            Self {
+                light,
+                base_100: Color32::from_rgb(0x1d, 0x23, 0x2a),
+                base_200: Color32::from_rgb(0x19, 0x1e, 0x24),
+                base_300: Color32::from_rgb(0x15, 0x19, 0x1e),
+                base_content: Color32::from_rgb(0xec, 0xf9, 0xff),
+                primary: Color32::from_rgb(0x60, 0x5d, 0xff),
+                primary_content: Color32::from_rgb(0xed, 0xf1, 0xfe),
+                secondary: Color32::from_rgb(0xf4, 0x30, 0x98),
+                secondary_content: Color32::from_rgb(0xf9, 0xe4, 0xf0),
+                accent: Color32::from_rgb(0x00, 0xd3, 0xbb),
+                accent_content: Color32::from_rgb(0x08, 0x4d, 0x49),
+                neutral: Color32::from_rgb(0x09, 0x09, 0x0b),
+                neutral_content: Color32::from_rgb(0xe4, 0xe4, 0xe7),
+                info: Color32::from_rgb(0x00, 0xba, 0xfe),
+                info_content: Color32::from_rgb(0x04, 0x2e, 0x49),
+                success: Color32::from_rgb(0x00, 0xd3, 0x90),
+                success_content: Color32::from_rgb(0x00, 0x4c, 0x39),
+                warning: Color32::from_rgb(0xfc, 0xb7, 0x00),
+                warning_content: Color32::from_rgb(0x79, 0x32, 0x05),
+                error: Color32::from_rgb(0xff, 0x62, 0x7d),
+                error_content: Color32::from_rgb(0x4d, 0x02, 0x18),
+                disabled_bg: Color32::from_rgb(0x2b, 0x34, 0x40),
+                disabled_fg: Color32::from_rgb(0xaa, 0xb7, 0xc5),
+                disabled_border: Color32::from_rgb(0x3a, 0x46, 0x55),
+            }
+        }
+    }
+
+    pub fn border(&self) -> Color32 {
+        if self.light {
+            Color32::from_rgba_unmultiplied(0, 0, 0, 28)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+        }
+    }
+
+    pub fn muted_text(&self) -> Color32 {
+        self.base_content.gamma_multiply(0.65)
+    }
+
+    pub fn form_bg(&self) -> Color32 {
+        if self.light {
+            Color32::from_rgb(0xd3, 0xd3, 0xd3)
+        } else {
+            Color32::from_rgba_unmultiplied(119, 133, 214, 170)
+        }
+    }
+
+    pub fn form_text(&self) -> Color32 {
+        if self.light {
+            self.base_content
+        } else {
+            Color32::from_rgb(63, 60, 60)
+        }
+    }
+}
+
+pub fn bold_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("inter-bold".into()))
+}
+
+pub fn semibold_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("inter-semibold".into()))
+}
+
+pub fn medium_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("inter-medium".into()))
+}
+
+pub fn regular_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Proportional)
+}
+
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "inter-regular".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/Inter-Regular.otf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "inter-medium".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/Inter-Medium.otf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "inter-semibold".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/Inter-SemiBold.otf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "inter-bold".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/Inter-Bold.otf"
+        ))),
+    );
+    fonts.font_data.insert(
+        "dejavu".to_owned(),
+        std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+            "../../assets/fonts/DejaVuSans.ttf"
+        ))),
+    );
+
+    let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    proportional.insert(0, "inter-regular".to_owned());
+    // On desktop, let the system font provider supply symbols/color emoji;
+    // DejaVu's monochrome emoji outlines would otherwise win the fallback
+    // chain before a color emoji font is discovered. Android has no system
+    // font provider configured here, so keep DejaVu for its fallback glyphs.
+    #[cfg(target_os = "android")]
+    proportional.push("dejavu".to_owned());
+
+    for (family_name, font_name) in [
+        ("inter-medium", "inter-medium"),
+        ("inter-semibold", "inter-semibold"),
+        ("inter-bold", "inter-bold"),
+    ] {
+        let family = FontFamily::Name(family_name.into());
+        let list = fonts.families.entry(family).or_default();
+        list.insert(0, font_name.to_owned());
+        list.push("inter-regular".to_owned());
+        #[cfg(target_os = "android")]
+        list.push("dejavu".to_owned());
+    }
+
+    // Let the system font provider supply colored emoji first (egui 0.38
+    // supports colored emoji via FontProvider), rather than the bundled
+    // monochrome NotoEmoji fonts winning the fallback chain.
+    for list in fonts.families.values_mut() {
+        list.retain(|name| !name.to_lowercase().contains("emoji"));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let candidates = [
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/google-noto-emoji/NotoColorEmoji.ttf",
+            "/System/Library/Fonts/Apple Color Emoji.ttc",
+            "C:/Windows/Fonts/seguiemj.ttf",
+        ];
+        if let Some(data) = candidates.iter().find_map(|path| std::fs::read(path).ok()) {
+            fonts.font_data.insert(
+                "system-color-emoji".to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(data)),
+            );
+            for list in fonts.families.values_mut() {
+                list.push("system-color-emoji".to_owned());
+            }
+        }
+    }
+
+    ctx.set_fonts(fonts);
+}
+
+pub fn build_style(palette: &Palette) -> Style {
+    let mut style = Style::default();
+    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+    style.spacing.button_padding = egui::vec2(12.0, 6.0);
+    style.spacing.scroll.bar_width = 8.0;
+    style.spacing.scroll.floating = false;
+
+    let mut visuals = if palette.light {
+        Visuals::light()
+    } else {
+        Visuals::dark()
+    };
+    visuals.override_text_color = Some(palette.base_content);
+    visuals.panel_fill = palette.base_100;
+    visuals.window_fill = palette.base_100;
+    visuals.window_stroke = Stroke::new(1.0, palette.border());
+    visuals.window_corner_radius = CornerRadius::same(8);
+    visuals.menu_corner_radius = CornerRadius::same(8);
+    visuals.extreme_bg_color = palette.base_100;
+    visuals.faint_bg_color = palette.base_200;
+    visuals.selection.bg_fill = palette.primary.gamma_multiply(0.35);
+    visuals.selection.stroke = Stroke::new(1.0, palette.primary);
+    visuals.widgets.noninteractive.bg_fill = palette.base_100;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.border());
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.base_content);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(4);
+    visuals.widgets.inactive.bg_fill = palette.base_200;
+    visuals.widgets.inactive.weak_bg_fill = palette.base_200;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.border());
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, palette.base_content);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
+    visuals.widgets.hovered.bg_fill = palette.base_300;
+    visuals.widgets.hovered.weak_bg_fill = palette.base_300;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, palette.border());
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, palette.base_content);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
+    visuals.widgets.active.bg_fill = palette.base_300;
+    visuals.widgets.active.weak_bg_fill = palette.base_300;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0, palette.primary);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, palette.base_content);
+    visuals.widgets.active.corner_radius = CornerRadius::same(4);
+    visuals.widgets.open.bg_fill = palette.base_200;
+    visuals.widgets.open.weak_bg_fill = palette.base_200;
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0, palette.border());
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0, palette.base_content);
+    visuals.widgets.open.corner_radius = CornerRadius::same(4);
+    visuals.widgets.noninteractive.expansion = 0.0;
+    visuals.window_shadow = Shadow {
+        offset: [0, 10],
+        blur: 24,
+        spread: 0,
+        color: Color32::from_black_alpha(60),
+    };
+    visuals.popup_shadow = Shadow {
+        offset: [0, 4],
+        blur: 12,
+        spread: 0,
+        color: Color32::from_black_alpha(50),
+    };
+    style.visuals = visuals;
+
+    use std::collections::BTreeMap;
+    let text_styles: BTreeMap<TextStyle, FontId> = BTreeMap::from([
+        (TextStyle::Heading, bold_font(24.0)),
+        (TextStyle::Body, regular_font(16.0)),
+        (TextStyle::Monospace, regular_font(14.0)),
+        (TextStyle::Button, medium_font(16.0)),
+        (TextStyle::Small, regular_font(12.0)),
+    ]);
+    style.text_styles = text_styles;
+    style
+}
+
+pub fn apply_theme(ctx: &egui::Context, light: bool) {
+    let light_palette = Palette::new(true);
+    let dark_palette = Palette::new(false);
+    ctx.set_style_of(Theme::Light, build_style(&light_palette));
+    ctx.set_style_of(Theme::Dark, build_style(&dark_palette));
+    ctx.set_theme(if light {
+        ThemePreference::Light
+    } else {
+        ThemePreference::Dark
+    });
+}
+
+pub fn palette(light: bool) -> Palette {
+    Palette::new(light)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn channel_luminance(value: u8) -> f32 {
+        let v = value as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn relative_luminance(color: Color32) -> f32 {
+        0.2126 * channel_luminance(color.r())
+            + 0.7152 * channel_luminance(color.g())
+            + 0.0722 * channel_luminance(color.b())
+    }
+
+    fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+        let la = relative_luminance(a);
+        let lb = relative_luminance(b);
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn disabled_button_tokens_meet_wcag_aa_contrast_in_both_themes() {
+        for light in [true, false] {
+            let palette = Palette::new(light);
+            let ratio = contrast_ratio(palette.disabled_fg, palette.disabled_bg);
+            assert!(
+                ratio >= 4.5,
+                "disabled button contrast for light={light} was {ratio:.2}, expected >= 4.5"
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_tokens_are_neutral_and_distinct_per_theme() {
+        let light = Palette::new(true);
+        let dark = Palette::new(false);
+        assert_ne!(light.disabled_bg, dark.disabled_bg);
+        assert_ne!(light.disabled_fg, dark.disabled_fg);
+        assert_ne!(light.disabled_bg, light.base_200);
+        assert_ne!(dark.disabled_bg, dark.base_200);
+    }
+}

@@ -1,0 +1,1 @@
+import{u as e}from"./vendor-CcZzlq90.js";import{T as o}from"./index-BJcr0YFe.js";import"./vendor-emoji-Sa4CJGtv.js";function i(){return e(o,{children:"We have no idea how you ended up here. Just click any of the links above.. or not."})}export{i as default};

@@ -1,0 +1,86 @@
+[package]
+name = "untamo-egui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "untamo_egui"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "untamo"
+path = "src/main.rs"
+
+[dependencies]
+untamo-core = { path = "../untamo-core" }
+egui = "0.38.1"
+# Enables COLR/sbix/CBDT color glyph rendering in the shared epaint font stack.
+epaint = { version = "0.38.1", default-features = false, features = ["color_fonts"] }
+wgpu = { version = "30.0.2", default-features = false, features = [
+  "std",
+  "parking_lot",
+  "vulkan",
+  "metal",
+  "dx12",
+  "wgsl",
+] }
+chrono = { version = "0.4", features = ["clock"] }
+egui_extras = { version = "0.38.1", default-features = false, features = ["image", "svg"] }
+resvg = { version = "0.50.0", default-features = false }
+qrcode = { version = "0.15", default-features = false, features = ["image"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+camera-rs = { version = "0.5.1", default-features = false, features = ["native", "runtime-tokio"] }
+rqrr = { version = "0.11", default-features = false }
+tokio = { workspace = true }
+futures-util.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dirs = "7"
+serde.workspace = true
+serde_json.workspace = true
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+hex = "0.4"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = [
+  "wgpu_no_default_features",
+  "default_fonts",
+  "wayland",
+  "accesskit",
+  "clipboard",
+  "links",
+  "system_fonts",
+] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "wav"] }
+notify-rust = "4.16"
+# Direct clipboard read for the text-field context menu (ewframe already
+# links arboard through the `clipboard` feature).
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+winit = { version = "0.30.13", default-features = false, features = ["wayland"] }
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+[target.'cfg(all(not(target_os = "android"), not(target_os = "linux")))'.dependencies]
+tray-icon = { version = "0.21", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = [
+  "wgpu_no_default_features",
+  "default_fonts",
+  "android-game-activity",
+  "links",
+] }
+winit = { version = "0.30.13", default-features = false, features = [
+  "android-game-activity",
+  "rwh_06",
+] }
+paranoid-android = "0.2"
+jni = "0.21"

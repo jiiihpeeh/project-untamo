@@ -1,0 +1,1 @@
+import{A as t,y as c,$ as u,g as a}from"./vendor-CXmYi4JT.js";function $(r){const n=t(null),e=t(null);return e.current&&e.current.update(r),c(()=>(e.current=new u({...r,ref:n}),()=>{e.current=null}),[]),a.createElement("div",{ref:n})}export{$};

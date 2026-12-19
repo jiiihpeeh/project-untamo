@@ -1,0 +1,142 @@
+use laravel::db;
+use laravel::model::create;
+use laravel::prelude::*;
+use serde::Deserialize;
+
+use crate::http::middleware::session_context;
+use crate::http::response::{data, message, ok_message, parse_json};
+use crate::models::{Device, DevicePayload};
+use crate::services::push::PushService;
+use crate::services::ws_hub::WsHub;
+use crate::support::token::new_ulid;
+
+#[derive(Debug, Deserialize)]
+pub struct IdParam {
+    pub id: String,
+}
+
+pub async fn index(request: Request) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    match Device::query()
+        .filter(Device::user.eq(&context.session.user_id))
+        .get()
+        .await
+    {
+        Ok(devices) => data(devices.iter().map(Device::to_out).collect::<Vec<_>>()),
+        Err(error) => {
+            tracing::error!(%error, "failed to load devices");
+            data(Vec::<crate::models::DeviceOut>::new())
+        }
+    }
+}
+
+pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let Ok(payload) = parse_json::<DevicePayload>(&request) else {
+        return message(400, "Bad request");
+    };
+
+    let device = create!(Device {
+        id: new_ulid(),
+        device_name: payload.device_name,
+        device_type: payload.device_type,
+        user: context.session.user_id.clone(),
+    })
+    .await;
+
+    let device = match device {
+        Ok(device) => device,
+        Err(error) => {
+            tracing::error!(%error, "failed to add device");
+            return message(500, "Failed to add device to db");
+        }
+    };
+
+    let out = device.to_out();
+    ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "deviceAdd", &out);
+    push.notify(&context.session.user_id, &context.session.id);
+    data(out)
+}
+
+pub async fn update(
+    ws_hub: Inject<WsHub>,
+    push: Inject<PushService>,
+    Params(param): Params<IdParam>,
+    request: Request,
+) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let Ok(payload) = parse_json::<DevicePayload>(&request) else {
+        return message(400, "Bad request");
+    };
+    if param.id != payload.id {
+        return message(400, "Bad request");
+    }
+    if payload.id.is_empty() {
+        return message(400, "Bad request");
+    }
+
+    let device_id = param.id;
+    let device_name = payload.device_name;
+    let device_type = payload.device_type;
+    let user_id = context.session.user_id.clone();
+
+    let result = db::query!(
+        "UPDATE devices SET DeviceName = {device_name}, DeviceType = {device_type} WHERE ID = {device_id} AND User = {user_id}"
+    )
+    .update()
+    .await;
+
+    if let Err(error) = result {
+        tracing::error!(%error, "failed to edit device");
+        return message(500, "Failed to edit device in db");
+    }
+
+    let out = crate::models::DeviceOut {
+        id: device_id,
+        device_name,
+        device_type,
+    };
+    ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "deviceEdit", &out);
+    push.notify(&context.session.user_id, &context.session.id);
+    data(out)
+}
+
+pub async fn destroy(
+    ws_hub: Inject<WsHub>,
+    push: Inject<PushService>,
+    Params(param): Params<IdParam>,
+    request: Request,
+) -> Response {
+    let Some(context) = session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let device_id = param.id;
+    let user_id = context.session.user_id.clone();
+    let result = db::query!("DELETE FROM devices WHERE ID = {device_id} AND User = {user_id}")
+        .delete()
+        .await;
+
+    if let Err(error) = result {
+        tracing::error!(%error, "failed to delete device");
+        return message(500, "Failed to delete device from db");
+    }
+
+    ws_hub.broadcast(
+        &context.session.user_id,
+        &context.session.ws_token,
+        "deviceDelete",
+        &device_id,
+    );
+    push.notify(&user_id, &context.session.id);
+    ok_message("Device deleted")
+}

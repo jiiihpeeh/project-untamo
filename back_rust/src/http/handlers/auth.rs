@@ -1,0 +1,595 @@
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::http::auth::{delete_session_by_token, find_session};
+use crate::http::response::{data, message, ok_message, parse_json};
+use crate::models::{QrToken, QueuedEmail, Session, User};
+use crate::services::captcha_store::CaptchaStore;
+use crate::services::emailer;
+use crate::services::settings::Settings;
+use crate::services::ws_hub::WsHub;
+use crate::support::password::{hash_password, verify_password};
+use crate::support::strength::{check_edit_password, check_password_strength, check_registration_password};
+use crate::support::token::{TOKEN_STRING_LENGTH, WS_PAIR_LENGTH, WS_TOKEN_STRING_LENGTH, generate_token, new_ulid};
+use crate::support::{is_valid_email, now_ms};
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct LogInRequest {
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogInResponse {
+    pub token: String,
+    pub ws_token: String,
+    pub email: String,
+    pub screen_name: String,
+    pub first_name: String,
+    pub last_name: String,
+    pub admin: bool,
+    pub owner: bool,
+    pub active: bool,
+    pub time: i64,
+    pub ws_pair: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshTokenResponse {
+    pub token: String,
+    pub time: i64,
+    pub ws_token: String,
+    pub ws_pair: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct RegisterRequest {
+    pub email: String,
+    pub password: String,
+    #[serde(rename = "firstName")]
+    pub first_name: String,
+    #[serde(rename = "lastName")]
+    pub last_name: String,
+    pub question: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ActivationRequest {
+    pub verification: String,
+    pub accepted: bool,
+    pub captcha: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct QrIn {
+    #[serde(rename = "qrToken")]
+    pub qr_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailParam {
+    pub email: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct ResetPasswordRequest {
+    #[serde(rename = "passwordResetToken")]
+    pub password_reset_token: String,
+    pub email: String,
+    pub password: String,
+    #[serde(rename = "confirmPassword")]
+    pub confirm_password: String,
+}
+
+struct NewSession {
+    expiring: i64,
+}
+
+fn session_expiry(session_length: i64) -> NewSession {
+    let length = if session_length == 0 { 600_000 } else { session_length };
+    NewSession {
+        expiring: now_ms() + length,
+    }
+}
+
+async fn create_session(
+    user_id: &str,
+    session_length: i64,
+    ws_token_uses_full_length: bool,
+) -> laravel::Result<Session> {
+    let expiry = session_expiry(session_length).expiring;
+    let ws_bytes = if ws_token_uses_full_length {
+        WS_TOKEN_STRING_LENGTH
+    } else {
+        TOKEN_STRING_LENGTH
+    };
+    let id = new_ulid();
+    let token = format!("{user_id}{}", generate_token(TOKEN_STRING_LENGTH));
+    let ws_token = format!("{user_id}{}", generate_token(ws_bytes));
+    let ws_pair = format!("{user_id}{}", generate_token(WS_PAIR_LENGTH));
+
+    Session::create()
+        .id(id)
+        .user_id(user_id)
+        .token(token)
+        .ws_token(ws_token)
+        .time(expiry)
+        .ws_pair(ws_pair)
+        .await
+}
+
+pub async fn login(settings: Inject<Settings>, request: Request) -> Response {
+    let Ok(login) = parse_json::<LogInRequest>(&request) else {
+        return message(400, "Bad request");
+    };
+    if login.email.is_empty() || login.password.is_empty() {
+        return message(400, "Bad request");
+    }
+
+    let user = match User::query().filter(User::email.eq(&login.email)).first().await {
+        Ok(Some(user)) => user,
+        Ok(None) => return message(401, "User not found"),
+        Err(error) => {
+            tracing::error!(%error, "failed to look up user");
+            return message(401, "User not found");
+        }
+    };
+
+    if !verify_password(&login.password, user.password.as_str()).await {
+        return message(401, "Wrong password or failed to hash password");
+    }
+
+    let session_length = settings.snapshot().session_length;
+    let session = match create_session(&user.id, session_length, true).await {
+        Ok(session) => session,
+        Err(error) => {
+            tracing::error!(%error, "failed to add session");
+            return message(500, "Failed to add session to db");
+        }
+    };
+
+    data(LogInResponse {
+        token: session.token,
+        ws_token: session.ws_token,
+        email: user.email,
+        screen_name: user.screen_name,
+        first_name: user.first_name,
+        last_name: user.last_name,
+        admin: user.admin,
+        owner: user.owner,
+        active: user.active,
+        time: session.time,
+        ws_pair: session.ws_pair,
+    })
+}
+
+pub async fn logout(ws_hub: Inject<WsHub>, request: Request) -> Response {
+    let Some(token) = request.header("token") else {
+        return message(401, "Unauthorized");
+    };
+    if token.is_empty() {
+        return message(401, "Unauthorized");
+    }
+
+    let found = match find_session(token, false, false).await {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::error!(%error, "failed to look up session");
+            return message(401, "Unauthorized");
+        }
+    };
+    let Some((session, _user)) = found else {
+        return message(401, "Unauthorized");
+    };
+
+    if let Err(error) = delete_session_by_token(token).await {
+        tracing::error!(%error, "failed to delete session");
+        return message(500, "Failed to delete session from db");
+    }
+
+    ws_hub.disconnect(token);
+    ws_hub.disconnect(&session.ws_token);
+
+    ok_message("Logged out")
+}
+
+pub async fn register(settings: Inject<Settings>, request: Request) -> Response {
+    let Ok(form) = parse_json::<RegisterRequest>(&request) else {
+        return message(400, "Bad request");
+    };
+    if !form.question.is_empty() || form.email.is_empty() || form.password.is_empty() {
+        return message(400, "Bad request");
+    }
+    if !is_valid_email(&form.email) {
+        return message(400, "Bad email");
+    }
+
+    match User::query().filter(User::email.eq(&form.email)).first().await {
+        Ok(Some(_)) => return message(400, "Email already in use"),
+        Ok(None) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to check email");
+            return message(400, "Email already in use");
+        }
+    }
+
+    if !check_registration_password(&form.password, &form.email, &form.first_name, &form.last_name) {
+        return message(400, "Redundant password");
+    }
+    if let Err(error_message) = check_password_strength(&form.password) {
+        return message(400, error_message);
+    }
+
+    let password_hash = match hash_password(&form.password).await {
+        Ok(hash) => hash,
+        Err(error) => {
+            tracing::error!(%error, "failed to hash password");
+            return message(500, "Failed to hash password");
+        }
+    };
+
+    let count = User::query().count().await.unwrap_or(0);
+    let owner_admin = count == 0;
+    let settings_snapshot = settings.snapshot();
+    let mut active = owner_admin;
+    let mut activate = if owner_admin {
+        String::new()
+    } else {
+        generate_token(16).chars().take(16).collect::<String>()
+    };
+
+    if settings_snapshot.activate_auto {
+        active = true;
+        activate.clear();
+    } else if settings_snapshot.activate_email {
+        let recipient = form.email.clone();
+        let activation_code = activate.clone();
+        let config = settings_snapshot.clone();
+        laravel::task::background(async move {
+            let body = format!("Your activation code for Untamo is: {activation_code}");
+            let sent = emailer::send_with_config(config, "Activate your account", &body, &recipient).await;
+            if !sent {
+                let _ = create!(QueuedEmail {
+                    user: recipient,
+                    success: false,
+                    subject: "Activate your account".to_owned(),
+                    body,
+                    time: now_ms(),
+                })
+                .await;
+            }
+            Ok(())
+        })
+        .ok();
+    }
+
+    let user = create!(User {
+        id: new_ulid(),
+        email: form.email.clone(),
+        first_name: form.first_name.clone(),
+        last_name: form.last_name.clone(),
+        screen_name: User::screen_name_for(&form.email, &form.first_name, &form.last_name),
+        admin: owner_admin,
+        owner: owner_admin,
+        active,
+        password: password_hash,
+        activate,
+        registered: now_ms(),
+        password_reset_request_time: 0,
+        password_reset_token: String::new(),
+    })
+    .await;
+
+    if let Err(error) = user {
+        tracing::error!(%error, "failed to add user");
+        return message(500, "Failed to add user to db");
+    }
+
+    ok_message("User registered")
+}
+
+pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response {
+    let Ok(qr_in) = parse_json::<QrIn>(&request) else {
+        return message(400, "Bad request");
+    };
+
+    let qr = match QrToken::query()
+        .filter(QrToken::token.eq(&qr_in.qr_token))
+        .first()
+        .await
+    {
+        Ok(Some(qr)) => qr,
+        Ok(None) => return message(404, "QR not found"),
+        Err(error) => {
+            tracing::error!(%error, "failed to look up qr token");
+            return message(404, "QR not found");
+        }
+    };
+
+    if qr.time < now_ms() {
+        let _ = QrToken::query().filter(QrToken::id.eq(qr.id)).delete().await;
+        return message(404, "QR not found");
+    }
+
+    let user = match User::query().filter(User::id.eq(&qr.user)).first().await {
+        Ok(Some(user)) => user,
+        Ok(None) => return message(404, "User not found"),
+        Err(error) => {
+            tracing::error!(%error, "failed to look up user");
+            return message(404, "User not found");
+        }
+    };
+
+    let session = match create_session(&user.id, settings.snapshot().session_length, false).await {
+        Ok(session) => session,
+        Err(error) => {
+            tracing::error!(%error, "failed to add session");
+            return message(500, "Failed to add session to db");
+        }
+    };
+
+    if let Err(error) = QrToken::query().filter(QrToken::id.eq(qr.id)).delete().await {
+        tracing::error!(%error, "failed to delete qr");
+        return message(500, "Failed to delete qr from db");
+    }
+
+    data(LogInResponse {
+        token: session.token,
+        ws_token: session.ws_token,
+        email: user.email,
+        screen_name: user.screen_name,
+        first_name: user.first_name,
+        last_name: user.last_name,
+        admin: user.admin,
+        owner: user.owner,
+        active: user.active,
+        time: session.time,
+        ws_pair: session.ws_pair,
+    })
+}
+
+pub async fn get_qr_token(request: Request) -> Response {
+    let Some(context) = crate::http::middleware::session_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+
+    let user_id = context.session.user_id.clone();
+    let qr_token = format!("{user_id}{}", generate_token(196));
+    let token_for_cleanup = qr_token.clone();
+
+    let inserted = create!(QrToken {
+        token: qr_token.clone(),
+        user: user_id,
+        time: now_ms() + 25_000,
+    })
+    .await;
+
+    if let Err(error) = inserted {
+        tracing::error!(%error, "failed to add qr token");
+        return message(500, "Failed to add qr to db");
+    }
+
+    drop(laravel::task::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(26)).await;
+        let _ = QrToken::query()
+            .filter(QrToken::token.eq(&token_for_cleanup))
+            .delete()
+            .await;
+    }));
+
+    data(json!({ "qrToken": qr_token }))
+}
+
+pub async fn activation_captcha(store: Inject<CaptchaStore>, request: Request) -> Response {
+    let Some(token) = request.header("token") else {
+        return message(401, "Unauthorized");
+    };
+    let token = token.to_owned();
+
+    if store.contains(&token) {
+        return message(400, "Captcha already requested");
+    }
+
+    match find_session(&token, false, false).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return message(401, "Unauthorized"),
+        Err(error) => {
+            tracing::error!(%error, "failed to look up session");
+            return message(401, "Unauthorized");
+        }
+    }
+
+    let (answer, png_bytes) = crate::support::captcha::generate_captcha();
+    if !store.insert(token, answer) {
+        return message(400, "Captcha already requested");
+    }
+
+    Response::new(png_bytes).with_header("content-type", "image/png")
+}
+
+pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> Response {
+    let Ok(activation) = parse_json::<ActivationRequest>(&request) else {
+        return message(400, "Bad request");
+    };
+    if !activation.accepted {
+        return message(400, "Bad captcha");
+    }
+
+    let token = request.header("token").unwrap_or_default().to_owned();
+    let expected = store.take(&token).unwrap_or_default();
+    if activation.captcha != expected {
+        return message(400, "Bad captcha");
+    }
+
+    let found = match find_session(&token, false, false).await {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::error!(%error, "failed to look up session");
+            return message(401, "Unauthorized");
+        }
+    };
+    let Some((_session, user)) = found else {
+        return message(401, "Unauthorized");
+    };
+
+    if user.active {
+        return message(400, "User is already active");
+    }
+    if user.activate != activation.verification {
+        return message(400, "Wrong verification");
+    }
+
+    let mut user = user;
+    if let Err(error) = update!(user {
+        active: true,
+        activate: ""
+    })
+    .await
+    {
+        tracing::error!(%error, "failed to update user");
+        return message(500, "Failed to update user");
+    }
+
+    ok_message("User activated")
+}
+
+pub async fn forgot_password(settings: Inject<Settings>, Params(param): Params<EmailParam>) -> Response {
+    let user = match User::query().filter(User::email.eq(&param.email)).first().await {
+        Ok(Some(user)) => user,
+        Ok(None) => return message(404, "User not found"),
+        Err(error) => {
+            tracing::error!(%error, "failed to look up user");
+            return message(404, "User not found");
+        }
+    };
+
+    let reset_token = generate_token(18).chars().take(18).collect::<String>();
+    let mut user = user;
+    if let Err(error) = update!(user {
+        password_reset_token: reset_token.clone(),
+        password_reset_request_time: now_ms()
+    })
+    .await
+    {
+        tracing::error!(%error, "failed to update user");
+        return message(500, "Failed to update user");
+    }
+
+    let config = settings.snapshot();
+    let recipient = user.email.clone();
+    let token_for_mail = reset_token.clone();
+    drop(laravel::task::spawn(async move {
+        let body = format!(
+            "You have 10 minutes left to change your password. Your password reset code for Untamo is: {token_for_mail}"
+        );
+        emailer::send_with_config(config, "Reset your password", &body, &recipient).await;
+    }));
+
+    ok_message("Reset token sent")
+}
+
+pub async fn reset_password(request: Request) -> Response {
+    let Ok(reset) = parse_json::<ResetPasswordRequest>(&request) else {
+        return message(400, "Bad request");
+    };
+
+    let user = match User::query().filter(User::email.eq(&reset.email)).first().await {
+        Ok(Some(user)) => user,
+        Ok(None) => return message(404, "User not found"),
+        Err(error) => {
+            tracing::error!(%error, "failed to look up user");
+            return message(404, "User not found");
+        }
+    };
+
+    if user.password_reset_token != reset.password_reset_token {
+        return message(400, "Wrong reset token");
+    }
+    if reset.password != reset.confirm_password {
+        return message(400, "Passwords don't match");
+    }
+    if user.password_reset_request_time + 605_000 < now_ms() {
+        return message(400, "Reset token expired");
+    }
+    if !check_edit_password(
+        &reset.confirm_password,
+        &user.email,
+        &user.first_name,
+        &user.last_name,
+        &user.screen_name,
+    ) {
+        return message(400, "Redundant password");
+    }
+    if let Err(error_message) = check_password_strength(&reset.password) {
+        return message(400, error_message);
+    }
+
+    let password_hash = match hash_password(&reset.password).await {
+        Ok(hash) => hash,
+        Err(error) => {
+            tracing::error!(%error, "failed to hash password");
+            return message(500, "Failed to hash password");
+        }
+    };
+
+    let mut user = user;
+    if let Err(error) = update!(user {
+        password: password_hash,
+        password_reset_token: "",
+        password_reset_request_time: 0
+    })
+    .await
+    {
+        tracing::error!(%error, "failed to update user");
+        return message(500, "Failed to update user");
+    }
+
+    ok_message("Password reset, Log in with your new password")
+}
+
+pub async fn resend_activation(settings: Inject<Settings>, Params(param): Params<EmailParam>) -> Response {
+    let user = match User::query().filter(User::email.eq(&param.email)).first().await {
+        Ok(Some(user)) => user,
+        Ok(None) => return message(404, "User not found"),
+        Err(error) => {
+            tracing::error!(%error, "failed to look up user");
+            return message(404, "User not found");
+        }
+    };
+
+    if user.active {
+        return message(400, "User is already active");
+    }
+    if user.activate.is_empty() {
+        return message(400, "User is account is probably suspended");
+    }
+
+    let config = settings.snapshot();
+    let recipient = user.email.clone();
+    let activation_code = user.activate.clone();
+    drop(laravel::task::spawn(async move {
+        let body = format!("Your activation code for Untamo is: {activation_code}");
+        let sent = emailer::send_with_config(config, "Activate your account", &body, &recipient).await;
+        if !sent {
+            let _ = create!(QueuedEmail {
+                user: recipient,
+                success: false,
+                subject: "Activate your account".to_owned(),
+                body,
+                time: now_ms(),
+            })
+            .await;
+        }
+    }));
+
+    ok_message("Activation code sent")
+}

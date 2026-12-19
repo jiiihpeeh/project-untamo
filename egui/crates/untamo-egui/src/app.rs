@@ -1,0 +1,2885 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use chrono::Local;
+use eframe::egui::{
+    self, Align2, Color32, Context, Id, Layout, Margin, Order, RichText, ScrollArea, Ui,
+};
+use tokio::runtime::Runtime;
+use tokio::sync::{mpsc, watch};
+
+use untamo_core::api::{ActionEvent, ApiClient};
+use untamo_core::models::*;
+use untamo_core::{PersistedState, load_state, save_state};
+
+use crate::audio::AudioHandle;
+use crate::ui::state::*;
+use crate::ui::theme::{self, Palette};
+use crate::ui::widgets;
+
+#[cfg(target_os = "android")]
+pub(crate) const AUDIO_EXTENSION: &str = "opus";
+#[cfg(not(target_os = "android"))]
+pub(crate) const AUDIO_EXTENSION: &str = "wav";
+
+async fn fetch_audio_bytes(api: &ApiClient, name: &str) -> Result<Vec<u8>, untamo_core::ApiError> {
+    #[cfg(target_os = "android")]
+    {
+        api.audio_file_opus(name).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        api.audio_file_wav(name).await
+    }
+}
+
+pub enum AppEvent {
+    Login(Result<LoginResponse, untamo_core::ApiError>),
+    SessionChecked(Result<(), untamo_core::ApiError>),
+    Updated(Result<UpdateResponse, untamo_core::ApiError>),
+    WebColors(Result<UserColors, untamo_core::ApiError>),
+    WebColorsSaved(Result<ApiMessage, untamo_core::ApiError>),
+    RegisterCheck {
+        seq: u64,
+        result: Result<RegisterCheckResponse, untamo_core::ApiError>,
+    },
+    Registered(Result<ApiMessage, untamo_core::ApiError>),
+    Captcha(Result<Vec<u8>, untamo_core::ApiError>),
+    Activated(Result<ApiMessage, untamo_core::ApiError>),
+    LoggedOut(Result<ApiMessage, untamo_core::ApiError>),
+    DeviceCreated(Result<Device, untamo_core::ApiError>),
+    DeviceUpdated(Result<Device, untamo_core::ApiError>),
+    DeviceDeleted {
+        id: String,
+        result: Result<ApiMessage, untamo_core::ApiError>,
+    },
+    AlarmCreated {
+        alarm: Alarm,
+        result: Result<Alarm, untamo_core::ApiError>,
+    },
+    AlarmUpdated {
+        alarm: Alarm,
+        result: Result<Alarm, untamo_core::ApiError>,
+        from_toggle: bool,
+    },
+    AlarmDeleted {
+        id: String,
+        result: Result<ApiMessage, untamo_core::ApiError>,
+    },
+    OfflineAlarmInserted {
+        local_id: String,
+        result: Result<Alarm, untamo_core::ApiError>,
+    },
+    OfflineAlarmEdited {
+        alarm: Alarm,
+        result: Result<Alarm, untamo_core::ApiError>,
+    },
+    Refresh(Result<RefreshTokenResponse, untamo_core::ApiError>),
+    Action(ActionEvent),
+    Forgot(Result<ApiMessage, untamo_core::ApiError>),
+    ResetPassword(Result<ApiMessage, untamo_core::ApiError>),
+    Resend(Result<ApiMessage, untamo_core::ApiError>),
+    Ping {
+        address: String,
+        result: Result<(), untamo_core::ApiError>,
+    },
+    EditProfile {
+        request: EditUserRequest,
+        result: Result<ApiMessage, untamo_core::ApiError>,
+    },
+    AudioList(Result<Vec<String>, untamo_core::ApiError>),
+    AudioLoaded {
+        name: String,
+        result: Result<Vec<u8>, untamo_core::ApiError>,
+    },
+    AudioPlaying(bool),
+    AlarmSynced {
+        alarm: Alarm,
+        result: Result<Alarm, untamo_core::ApiError>,
+    },
+    QrToken(Result<QrTokenResponse, untamo_core::ApiError>),
+    QrLogin(Result<LoginResponse, untamo_core::ApiError>),
+    EmojiData(Result<serde_json::Value, untamo_core::ApiError>),
+    CameraPreview {
+        generation: u64,
+        width: usize,
+        height: usize,
+        rgba: Vec<u8>,
+    },
+    CameraCode {
+        generation: u64,
+        code: String,
+    },
+    CameraStopped {
+        generation: u64,
+        error: Option<String>,
+    },
+    AdminLogin(Result<AdminLoginResponse, untamo_core::ApiError>),
+    AdminUsers(Result<Vec<AdminUser>, untamo_core::ApiError>),
+    AdminAction(Result<Vec<AdminUser>, untamo_core::ApiError>),
+    OwnerLoaded(Result<OwnerConfig, untamo_core::ApiError>),
+    OwnerSaved(Result<OwnerConfig, untamo_core::ApiError>),
+    PushConfig(Result<PushConfig, untamo_core::ApiError>),
+}
+
+#[derive(Clone)]
+pub struct EventSender {
+    tx: mpsc::UnboundedSender<AppEvent>,
+    ctx: Arc<RwLock<Context>>,
+}
+
+impl EventSender {
+    pub fn send(&self, event: AppEvent) {
+        let _ = self.tx.send(event);
+        if let Ok(ctx) = self.ctx.read() {
+            ctx.request_repaint();
+        }
+    }
+
+    pub(crate) fn set_context(&self, ctx: Context) {
+        if let Ok(mut slot) = self.ctx.write() {
+            *slot = ctx;
+        }
+    }
+}
+
+pub struct UntamoApp {
+    pub(crate) runtime: Runtime,
+    pub(crate) api: ApiClient,
+    pub(crate) state: PersistedState,
+    pub(crate) state_path: PathBuf,
+    pub(crate) session: SessionStatus,
+    pub(crate) route: Route,
+    pub(crate) history: Vec<Route>,
+    pub(crate) events: EventSender,
+    rx: mpsc::UnboundedReceiver<AppEvent>,
+    pub(crate) toasts: Vec<Toast>,
+    next_toast_id: u64,
+    pub(crate) applied_light: Option<bool>,
+    pub(crate) tracks: Vec<String>,
+    pub(crate) audio: AudioHandle,
+    pub(crate) audio_cache: HashMap<String, Vec<u8>>,
+    pub(crate) audio_dir: PathBuf,
+    pub(crate) audio_playing: bool,
+    pub(crate) audio_track: String,
+    pub(crate) audio_repeat: bool,
+    pub(crate) scheduled_alarm: Option<(String, i64)>,
+    pub(crate) ringing_alarm: Option<String>,
+    pub(crate) ring_started_at: Option<i64>,
+    pub(crate) play_press_start: Option<i64>,
+    pub(crate) turn_off_toggle: bool,
+    pub(crate) task: TaskUi,
+    pub(crate) last_tick_ms: i64,
+    pub(crate) qr: QrUi,
+    pub(crate) emoji: EmojiUi,
+    pub(crate) ws_stop: Option<watch::Sender<bool>>,
+    pub(crate) ws_connected: bool,
+    pub(crate) login: LoginUi,
+    pub(crate) register: RegisterUi,
+    pub(crate) activate: ActivateUi,
+    pub(crate) reset: ResetUi,
+    pub(crate) server: ServerUi,
+    pub(crate) show_server: bool,
+    pub(crate) show_forgot: bool,
+    pub(crate) forgot: ForgotUi,
+    pub(crate) show_resend: bool,
+    pub(crate) resend: ResendUi,
+    pub(crate) show_device_menu: bool,
+    pub(crate) add_device: DeviceEditorUi,
+    pub(crate) edit_device: DeviceEditorUi,
+    pub(crate) delete_device: DeleteDeviceUi,
+    pub(crate) alarm_editor: AlarmEditorUi,
+    pub(crate) delete_alarm: DeleteAlarmUi,
+    pub(crate) expanded_alarm: Option<String>,
+    pub(crate) settings: SettingsUi,
+    pub(crate) colors: ColorEditorUi,
+    pub(crate) user_menu: UserMenuUi,
+    pub(crate) profile: ProfileUi,
+    pub(crate) admin: AdminUi,
+    pub(crate) owner: OwnerUi,
+    pub(crate) alarm_pop: bool,
+    pub(crate) logo_anim_until: Option<f32>,
+    pub(crate) logo_anim_start: Option<f32>,
+    pub(crate) desktop_hidden: bool,
+    pub(crate) desktop_minimized_prev: bool,
+    pub(crate) desktop_window_detached: bool,
+    pub(crate) desktop_show_requested: bool,
+}
+
+impl UntamoApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+
+        let state_path = std::env::var_os("UNTAMO_EGUI_STATE")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                dirs::data_dir()
+                    .unwrap_or_else(|| PathBuf::from("."))
+                    .join("untamo-egui")
+                    .join("state.json")
+            });
+        let mut state = load_state(&state_path);
+        if state.fingerprint.is_empty() {
+            state.fingerprint = untamo_core::state::generate_fingerprint();
+        }
+        let mut api = ApiClient::new(state.address.clone());
+        if !state.token.is_empty() {
+            api.set_token(state.token.clone());
+        }
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .worker_threads(2)
+            .build()
+            .expect("failed to create tokio runtime");
+        crate::platform::init_desktop_tray(&cc.egui_ctx, &runtime);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let events = EventSender {
+            tx,
+            ctx: Arc::new(RwLock::new(cc.egui_ctx.clone())),
+        };
+        let audio = AudioHandle::spawn(events.clone());
+        let audio_dir = state_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("audio");
+        let mut audio_cache = HashMap::new();
+        if let Ok(entries) = fs::read_dir(&audio_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some(AUDIO_EXTENSION)
+                    && let (Some(stem), Ok(bytes)) = (
+                        path.file_stem().and_then(|stem| stem.to_str()),
+                        fs::read(&path),
+                    )
+                {
+                    audio_cache.insert(stem.to_owned(), bytes);
+                }
+            }
+        }
+        let initial_light = match state.theme {
+            ColorMode::Light => true,
+            ColorMode::Dark => false,
+            ColorMode::System => !matches!(cc.egui_ctx.system_theme(), Some(egui::Theme::Dark)),
+        };
+        state.is_light = initial_light;
+        theme::apply_theme(&cc.egui_ctx, initial_light);
+
+        let mut app = Self {
+            runtime,
+            api,
+            state,
+            state_path,
+            session: SessionStatus::NotValid,
+            route: Route::Login,
+            history: Vec::new(),
+            events,
+            rx,
+            toasts: Vec::new(),
+            next_toast_id: 1,
+            applied_light: Some(initial_light),
+            tracks: vec!["rooster".to_owned()],
+            audio,
+            audio_cache,
+            audio_dir,
+            audio_playing: false,
+            audio_track: String::new(),
+            audio_repeat: false,
+            scheduled_alarm: None,
+            ringing_alarm: None,
+            ring_started_at: None,
+            play_press_start: None,
+            turn_off_toggle: false,
+            task: TaskUi::default(),
+            last_tick_ms: 0,
+            qr: QrUi::default(),
+            emoji: EmojiUi::default(),
+            ws_stop: None,
+            ws_connected: false,
+            login: LoginUi::default(),
+            register: RegisterUi::default(),
+            activate: ActivateUi::default(),
+            reset: ResetUi::default(),
+            server: ServerUi::default(),
+            show_server: false,
+            show_forgot: false,
+            forgot: ForgotUi::default(),
+            show_resend: false,
+            resend: ResendUi::default(),
+            show_device_menu: false,
+            add_device: DeviceEditorUi::default(),
+            edit_device: DeviceEditorUi::default(),
+            delete_device: DeleteDeviceUi::default(),
+            alarm_editor: AlarmEditorUi::default(),
+            delete_alarm: DeleteAlarmUi::default(),
+            expanded_alarm: None,
+            settings: SettingsUi::default(),
+            colors: ColorEditorUi::default(),
+            user_menu: UserMenuUi::default(),
+            profile: ProfileUi::default(),
+            admin: AdminUi::default(),
+            owner: OwnerUi::default(),
+            alarm_pop: false,
+            logo_anim_until: None,
+            logo_anim_start: None,
+            desktop_hidden: false,
+            desktop_minimized_prev: false,
+            desktop_window_detached: false,
+            desktop_show_requested: false,
+        };
+        if !app.state.token.is_empty() {
+            app.session = SessionStatus::Validating;
+            app.spawn_validate_session();
+        }
+        app
+    }
+
+    pub(crate) fn light(&self, ctx: &Context) -> bool {
+        match self.state.theme {
+            ColorMode::Light => true,
+            ColorMode::Dark => false,
+            ColorMode::System => !matches!(ctx.system_theme(), Some(egui::Theme::Dark)),
+        }
+    }
+
+    pub(crate) fn palette(&self, ctx: &Context) -> Palette {
+        Palette::new(self.light(ctx))
+    }
+
+    pub(crate) fn save(&self) {
+        if let Err(err) = save_state(&self.state_path, &self.state) {
+            tracing::warn!("failed to save state: {err}");
+        }
+        crate::platform::android_reschedule_alarm();
+    }
+
+    pub(crate) fn notify(
+        &mut self,
+        kind: ToastKind,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) {
+        use untamo_core::models::NotificationType;
+        if self.state.notification_type == NotificationType::None {
+            return;
+        }
+        let title = title.into();
+        let description = description.into();
+
+        #[cfg(not(target_os = "android"))]
+        {
+            let show_os = matches!(
+                self.state.notification_type,
+                NotificationType::Desktop | NotificationType::Both
+            );
+            let show_toast = matches!(
+                self.state.notification_type,
+                NotificationType::Toast | NotificationType::Both
+            );
+            let os_shown = show_os && crate::platform::desktop_notify(&title, &description);
+            if show_toast || (show_os && !os_shown) {
+                self.push_toast(kind, title, description);
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            // Android native notification mapping for generic alerts is still
+            // pending; keep the existing in-app toast behaviour until then.
+            self.push_toast(kind, title, description);
+        }
+    }
+
+    pub(crate) fn push_toast(&mut self, kind: ToastKind, title: String, description: String) {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
+        self.toasts.push(Toast {
+            id,
+            kind,
+            title,
+            description,
+            expires_at: Local::now().timestamp_millis() + 4000,
+        });
+    }
+
+    pub(crate) fn navigate(&mut self, route: Route) {
+        if route == self.route {
+            return;
+        }
+        self.history.push(self.route);
+        if self.history.len() > 64 {
+            self.history.remove(0);
+        }
+        self.route = route;
+        self.alarm_pop = false;
+        self.admin.show_pop = false;
+    }
+
+    pub(crate) fn redirect(&mut self, route: Route) {
+        self.route = route;
+        self.alarm_pop = false;
+        self.admin.show_pop = false;
+    }
+
+    pub(crate) fn go_back(&mut self) -> bool {
+        if self.emoji.picker_open {
+            self.emoji.picker_open = false;
+            self.emoji.target = None;
+            return true;
+        }
+        if self.qr.pair_open {
+            self.qr.pair_open = false;
+            self.qr.fetching = false;
+            return true;
+        }
+        if self.qr.login_open {
+            self.stop_qr_camera();
+            self.qr.login_open = false;
+            self.qr.login_error = None;
+            return true;
+        }
+        if self.delete_alarm.open {
+            self.delete_alarm.open = false;
+            return true;
+        }
+        if self.alarm_editor.timepicker_open {
+            self.alarm_editor.timepicker_open = false;
+            return true;
+        }
+        if self.alarm_editor.open {
+            self.alarm_editor.open = false;
+            return true;
+        }
+        if self.delete_device.open {
+            self.delete_device.open = false;
+            return true;
+        }
+        if self.edit_device.open {
+            self.edit_device.open = false;
+            return true;
+        }
+        if self.add_device.open {
+            self.add_device.open = false;
+            return true;
+        }
+        if self.show_device_menu {
+            self.show_device_menu = false;
+            return true;
+        }
+        if self.show_server {
+            self.show_server = false;
+            return true;
+        }
+        if self.show_forgot {
+            self.show_forgot = false;
+            return true;
+        }
+        if self.show_resend {
+            self.show_resend = false;
+            return true;
+        }
+        if self.settings.show {
+            self.settings.show = false;
+            return true;
+        }
+        if self.colors.open {
+            self.colors.open = false;
+            return true;
+        }
+        if self.profile.open {
+            self.profile.open = false;
+            return true;
+        }
+        if self.user_menu.show {
+            self.user_menu.show = false;
+            return true;
+        }
+        if let Some(previous) = self.history.pop() {
+            self.route = previous;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn reset_push_on_session_end(&mut self) {
+        if crate::platform::push_supported() {
+            crate::platform::android_request_push_disable();
+        }
+        self.settings.push = PushUi::default();
+    }
+
+    pub(crate) fn apply_android_push_status(&mut self, status: AndroidPushStatus) {
+        let previous = self
+            .settings
+            .push
+            .android
+            .as_ref()
+            .map(|current| (current.state.clone(), current.enabled));
+        let state = status.state.clone();
+        let enabled = status.enabled;
+        let message = status.message.clone();
+        self.settings.push.android = Some(status);
+        if let Some((previous_state, _)) = previous {
+            if previous_state == "enabling" && state == "on" && enabled {
+                self.notify(
+                    ToastKind::Success,
+                    "Background sync",
+                    "Background sync enabled",
+                );
+            } else if previous_state == "enabling" && state == "error" {
+                self.notify(
+                    ToastKind::Error,
+                    "Background sync",
+                    if message.is_empty() {
+                        "Could not enable background sync".to_owned()
+                    } else {
+                        message
+                    },
+                );
+            }
+        }
+    }
+
+    pub(crate) fn poll_android_push(&mut self) {
+        if !crate::platform::push_supported() {
+            return;
+        }
+        if let Some(json) = crate::push_bridge::latest_push_status()
+            && let Ok(status) = serde_json::from_str::<AndroidPushStatus>(&json)
+        {
+            self.apply_android_push_status(status);
+        }
+        if self.settings.show {
+            let now = Local::now().timestamp_millis();
+            if now - self.settings.push.last_status_poll_ms >= 750 {
+                self.settings.push.last_status_poll_ms = now;
+                crate::platform::android_request_push_status();
+            }
+            if self.session == SessionStatus::Valid
+                && !self.settings.push.config_loading
+                && !self.settings.push.config_loaded
+                && self.settings.push.config_error.is_none()
+            {
+                self.settings.push.config_loading = true;
+                self.spawn_push_config();
+            }
+        }
+    }
+
+    pub(crate) fn handle_push_sync_event(&mut self, ctx: &Context) {
+        match crate::push_bridge::take_push_sync_event() {
+            Some(crate::push_bridge::PushSyncEvent::Updated) => {
+                if self.session == SessionStatus::Valid && !self.state.token.is_empty() {
+                    self.spawn_update();
+                    self.spawn_web_colors();
+                }
+            }
+            Some(crate::push_bridge::PushSyncEvent::Unauthorized)
+                if self.session == SessionStatus::Valid || !self.state.token.is_empty() =>
+            {
+                self.stop_ws();
+                self.stop_audio();
+                self.audio_cache.clear();
+                let _ = fs::remove_dir_all(&self.audio_dir);
+                self.scheduled_alarm = None;
+                self.ringing_alarm = None;
+                self.task = TaskUi::default();
+                self.stop_qr_camera();
+                self.qr = QrUi::default();
+                self.emoji.picker_open = false;
+                self.emoji.target = None;
+                self.state.clear_session();
+                self.session = SessionStatus::NotValid;
+                self.reset_push_on_session_end();
+                self.save();
+                self.route = Route::Login;
+                self.history.clear();
+                self.settings.show = false;
+                self.colors.open = false;
+                self.user_menu.show = false;
+                self.profile.open = false;
+                self.expanded_alarm = None;
+                self.notify(ToastKind::Error, "Session", "Session invalid.");
+            }
+            Some(crate::push_bridge::PushSyncEvent::Unauthorized) => {}
+            None => {}
+        }
+        let _ = ctx;
+    }
+
+    pub(crate) fn logout_local(&mut self, ctx: &Context, notify_failure: bool) {
+        self.stop_ws();
+        self.stop_audio();
+        self.audio_cache.clear();
+        let _ = fs::remove_dir_all(&self.audio_dir);
+        self.scheduled_alarm = None;
+        self.ringing_alarm = None;
+        self.task = TaskUi::default();
+        self.stop_qr_camera();
+        self.qr = QrUi::default();
+        self.emoji.picker_open = false;
+        self.emoji.target = None;
+        self.state.clear_session();
+        self.session = SessionStatus::NotValid;
+        self.reset_push_on_session_end();
+        self.save();
+        self.route = Route::Login;
+        self.history.clear();
+        self.settings.show = false;
+        self.colors.open = false;
+        self.user_menu.show = false;
+        self.profile.open = false;
+        self.expanded_alarm = None;
+        if notify_failure {
+            self.notify(ToastKind::Info, "Logged out", "Logged out");
+        } else {
+            let _ = ctx;
+        }
+    }
+
+    pub(crate) fn stop_ws(&mut self) {
+        if let Some(stop) = self.ws_stop.take() {
+            let _ = stop.send(true);
+        }
+        self.ws_connected = false;
+    }
+
+    pub(crate) fn start_ws(&mut self) {
+        self.stop_ws();
+        if self.session != SessionStatus::Valid
+            || self.state.ws_token.len() < 10
+            || self.state.ws_pair.is_empty()
+        {
+            return;
+        }
+        let (ws_tx, mut ws_rx) = mpsc::unbounded_channel::<ActionEvent>();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let base = self.api.base().to_owned();
+        let ws_token = self.state.ws_token.clone();
+        let ws_pair = self.state.ws_pair.clone();
+        self.runtime.spawn(untamo_core::action_socket_loop(
+            base, ws_token, ws_pair, ws_tx, stop_rx,
+        ));
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            while let Some(event) = ws_rx.recv().await {
+                events.send(AppEvent::Action(event));
+            }
+        });
+        self.ws_stop = Some(stop_tx);
+    }
+
+    pub(crate) fn spawn_validate_session(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.is_session_valid().await.map(|_| ());
+            events.send(AppEvent::SessionChecked(result));
+        });
+    }
+
+    pub(crate) fn spawn_update(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.update().await;
+            events.send(AppEvent::Updated(result));
+        });
+    }
+
+    pub(crate) fn spawn_web_colors(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.get_web_colors().await;
+            events.send(AppEvent::WebColors(result));
+        });
+    }
+
+    pub(crate) fn spawn_push_config(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.push_config().await;
+            events.send(AppEvent::PushConfig(result));
+        });
+    }
+
+    pub(crate) fn spawn_audio_list(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.audio_list().await;
+            if let Ok(list) = &result {
+                for name in list {
+                    if name.trim().is_empty() {
+                        continue;
+                    }
+                    match fetch_audio_bytes(&api, name).await {
+                        Ok(bytes) => events.send(AppEvent::AudioLoaded {
+                            name: name.clone(),
+                            result: Ok(bytes),
+                        }),
+                        Err(err) => events.send(AppEvent::AudioLoaded {
+                            name: name.clone(),
+                            result: Err(err),
+                        }),
+                    }
+                }
+            }
+            events.send(AppEvent::AudioList(result));
+        });
+    }
+
+    pub(crate) fn spawn_audio_fetch(&mut self, name: String) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = fetch_audio_bytes(&api, &name).await;
+            events.send(AppEvent::AudioLoaded { name, result });
+        });
+    }
+
+    pub(crate) fn spawn_silent_alarm_update(&mut self, alarm: Alarm) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        let attempted = alarm.clone();
+        self.runtime.spawn(async move {
+            let result = api.update_alarm(&alarm).await;
+            events.send(AppEvent::AlarmSynced {
+                alarm: attempted,
+                result,
+            });
+        });
+    }
+
+    fn spawn_offline_alarm_insert(&mut self, local_id: String, mut alarm: Alarm) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        alarm.id.clear();
+        alarm.offline = false;
+        self.runtime.spawn(async move {
+            let result = api.create_alarm(&alarm).await;
+            events.send(AppEvent::OfflineAlarmInserted { local_id, result });
+        });
+    }
+
+    fn spawn_offline_alarm_edit(&mut self, alarm: Alarm) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.update_alarm(&alarm).await;
+            events.send(AppEvent::OfflineAlarmEdited { alarm, result });
+        });
+    }
+
+    pub(crate) fn spawn_captcha(&mut self) {
+        if self.activate.fetching_captcha || self.activate.captcha_loaded {
+            return;
+        }
+        self.activate.fetching_captcha = true;
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.activation_captcha().await;
+            events.send(AppEvent::Captcha(result));
+        });
+    }
+
+    pub(crate) fn spawn_login(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        let email = self.login.email.trim().to_owned();
+        let password = self.login.password.clone();
+        self.session = SessionStatus::Validating;
+        self.runtime.spawn(async move {
+            let result = api.login(&email, &password).await;
+            events.send(AppEvent::Login(result));
+        });
+    }
+
+    pub(crate) fn spawn_register_check(&mut self) {
+        let password = self.register.password.clone();
+        let email = self.register.email.clone();
+        if password.chars().count() <= 4 || email.chars().count() <= 3 {
+            self.register.checking = false;
+            self.register.form_pass = false;
+            return;
+        }
+        self.register.check_seq += 1;
+        let seq = self.register.check_seq;
+        let request = RegisterRequest {
+            email,
+            password,
+            first_name: self.register.first_name.clone(),
+            last_name: self.register.last_name.clone(),
+            question: self.register.question.clone(),
+        };
+        let base = self.api.base().to_owned();
+        let events = self.events.clone();
+        self.register.checking = true;
+        self.runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let result = untamo_core::check_password_strength(&base, &request).await;
+            events.send(AppEvent::RegisterCheck { seq, result });
+        });
+    }
+
+    pub(crate) fn spawn_register_ui(&mut self) {
+        self.spawn_register();
+    }
+
+    pub(crate) fn spawn_activate_ui(&mut self) {
+        self.spawn_activate();
+    }
+
+    pub(crate) fn spawn_reset_password_ui(&mut self) {
+        self.spawn_reset_password();
+    }
+
+    pub(crate) fn spawn_forgot_ui(&mut self, email: String) {
+        self.spawn_forgot(email);
+    }
+
+    pub(crate) fn spawn_resend_ui(&mut self, email: String) {
+        self.spawn_resend(email);
+    }
+
+    pub(crate) fn spawn_ping_ui(&mut self, address: String) {
+        self.spawn_ping(address);
+    }
+
+    pub(crate) fn spawn_logout_ui(&mut self) {
+        self.spawn_logout();
+    }
+
+    pub(crate) fn spawn_edit_profile_ui(&mut self) {
+        self.spawn_edit_profile();
+    }
+
+    fn spawn_register(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        let request = RegisterRequest {
+            email: self.register.email.trim().to_owned(),
+            password: self.register.password.clone(),
+            first_name: self.register.first_name.clone(),
+            last_name: self.register.last_name.clone(),
+            question: self.register.question.clone(),
+        };
+        self.runtime.spawn(async move {
+            let result = api.register(&request).await;
+            events.send(AppEvent::Registered(result));
+        });
+    }
+
+    fn spawn_activate(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        let verification = self.activate.verification.clone();
+        let captcha = self.activate.captcha.clone();
+        if verification.trim().is_empty() {
+            self.notify(ToastKind::Error, "Activate", "Enter the activation code");
+            return;
+        }
+        if captcha.len() < 4 {
+            self.notify(ToastKind::Error, "Activate", "Captcha is not ready yet");
+            self.activate.captcha_loaded = false;
+            self.spawn_captcha();
+            return;
+        }
+        self.runtime.spawn(async move {
+            let result = api.activate_account(&verification, &captcha, true).await;
+            events.send(AppEvent::Activated(result));
+        });
+    }
+
+    fn spawn_forgot(&mut self, email: String) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.forgot_password(&email).await;
+            events.send(AppEvent::Forgot(result));
+        });
+    }
+
+    fn spawn_reset_password(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        let request = ResetPasswordRequest {
+            email: self.reset.email.trim().to_owned(),
+            password: self.reset.password.clone(),
+            confirm_password: self.reset.confirm_password.clone(),
+            password_reset_token: self.reset.token.trim().to_owned(),
+        };
+        self.runtime.spawn(async move {
+            let result = api.reset_password(&request).await;
+            events.send(AppEvent::ResetPassword(result));
+        });
+    }
+
+    fn spawn_resend(&mut self, email: String) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.resend_activation(&email).await;
+            events.send(AppEvent::Resend(result));
+        });
+    }
+
+    fn spawn_logout(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.logout().await;
+            events.send(AppEvent::LoggedOut(result));
+        });
+    }
+
+    pub(crate) fn spawn_refresh(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.refresh_token().await;
+            events.send(AppEvent::Refresh(result));
+        });
+    }
+
+    fn spawn_ping(&mut self, address: String) {
+        let events = self.events.clone();
+        self.server.testing = true;
+        self.runtime.spawn(async move {
+            let result = ApiClient::ping(&address).await;
+            events.send(AppEvent::Ping { address, result });
+        });
+    }
+
+    fn spawn_edit_profile(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        let request = EditUserRequest {
+            email: self.profile.email.trim().to_owned(),
+            first_name: self.profile.first_name.clone(),
+            last_name: self.profile.last_name.clone(),
+            screen_name: self.profile.screen_name.clone(),
+            password: self.profile.password.clone(),
+            change_password: if self.profile.change_password_enabled {
+                Some(self.profile.change_password.clone())
+            } else {
+                None
+            },
+        };
+        let path_email = self.state.user.email.clone();
+        self.runtime.spawn(async move {
+            let result = api.edit_user(&path_email, &request).await;
+            events.send(AppEvent::EditProfile { request, result });
+        });
+    }
+
+    fn handle_action(&mut self, event: ActionEvent) {
+        match event {
+            ActionEvent::Connected => {
+                self.ws_connected = true;
+                self.spawn_update();
+            }
+            ActionEvent::Disconnected => {
+                self.ws_connected = false;
+            }
+            ActionEvent::Envelope(envelope) => match envelope.kind.as_str() {
+                "alarmAdd" | "alarmEdit" => {
+                    if let Ok(alarm) = serde_json::from_value::<Alarm>(envelope.data) {
+                        if self.route == Route::PlayAlarm
+                            && self.ringing_alarm.as_deref() == Some(alarm.id.as_str())
+                        {
+                            self.stop_audio();
+                            self.ringing_alarm = None;
+                            self.ring_started_at = None;
+                            self.task = TaskUi::default();
+                            self.redirect(Route::Alarms);
+                        }
+                        if let Some(existing) =
+                            self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
+                        {
+                            *existing = alarm;
+                        } else {
+                            self.state.alarms.push(alarm);
+                        }
+                        self.save();
+                    }
+                }
+                "alarmDelete" => {
+                    if let Ok(id) = serde_json::from_value::<String>(envelope.data) {
+                        self.state.alarms.retain(|alarm| alarm.id != id);
+                        if self.ringing_alarm.as_deref() == Some(id.as_str()) {
+                            self.stop_audio();
+                            self.ringing_alarm = None;
+                            self.ring_started_at = None;
+                            self.task = TaskUi::default();
+                            if self.route == Route::PlayAlarm {
+                                self.redirect(Route::Alarms);
+                            }
+                        }
+                        self.save();
+                    }
+                }
+                "deviceAdd" => {
+                    if let Ok(device) = serde_json::from_value::<Device>(envelope.data) {
+                        let id = device.id.clone();
+                        self.state.devices = PersistedState::unique_devices(
+                            self.state
+                                .devices
+                                .iter()
+                                .cloned()
+                                .chain(std::iter::once(device))
+                                .collect(),
+                        );
+                        if !self.state.viewable_devices.contains(&id) {
+                            self.state.viewable_devices.push(id);
+                        }
+                        self.save();
+                    }
+                }
+                "deviceEdit" => {
+                    if let Ok(device) = serde_json::from_value::<Device>(envelope.data) {
+                        let id = device.id.clone();
+                        self.state.devices = PersistedState::unique_devices(
+                            self.state
+                                .devices
+                                .iter()
+                                .cloned()
+                                .chain(std::iter::once(device))
+                                .collect(),
+                        );
+                        let _ = id;
+                        self.save();
+                    }
+                }
+                "deviceDelete" => {
+                    if let Ok(id) = serde_json::from_value::<String>(envelope.data) {
+                        self.state.devices.retain(|device| device.id != id);
+                        self.state
+                            .viewable_devices
+                            .retain(|viewable| viewable != &id);
+                        if self.state.current_device.as_deref() == Some(id.as_str()) {
+                            self.state.current_device = None;
+                            if self.route == Route::Alarms || self.route == Route::PlayAlarm {
+                                self.stop_audio();
+                                self.ringing_alarm = None;
+                                self.ring_started_at = None;
+                                self.task = TaskUi::default();
+                                self.redirect(Route::Welcome);
+                            }
+                        }
+                        self.save();
+                    }
+                }
+                "userEdit" => {
+                    if let Ok(user) = serde_json::from_value::<UserInfo>(envelope.data) {
+                        self.state.user = user;
+                        self.save();
+                    }
+                }
+                "webColors" => {
+                    if let Ok(colors) = serde_json::from_value::<UserColors>(envelope.data) {
+                        self.state.web_colors = untamo_core::merge_web_colors(colors);
+                        self.save();
+                    }
+                }
+                _ => {}
+            },
+        }
+    }
+
+    fn handle_event(&mut self, ctx: &Context, event: AppEvent) {
+        match event {
+            AppEvent::Login(result) => match result {
+                Ok(response) => self.apply_login_response(response),
+                Err(_) => {
+                    self.session = SessionStatus::NotValid;
+                    self.notify(ToastKind::Error, "Log In", "Log In Failed");
+                }
+            },
+            AppEvent::SessionChecked(result) => match result {
+                Ok(()) => {
+                    self.session = SessionStatus::Valid;
+                    self.notify(ToastKind::Info, "Session", "Continuing session.");
+                    if self.ringing_alarm.is_none() && self.route != Route::PlayAlarm {
+                        self.redirect(if self.state.current_device.is_some() {
+                            Route::Alarms
+                        } else {
+                            Route::Welcome
+                        });
+                    }
+                    self.start_ws();
+                    self.spawn_update();
+                    self.spawn_web_colors();
+                    self.spawn_audio_list();
+                }
+                Err(err) if err.is_unauthorized() => {
+                    self.session = SessionStatus::NotValid;
+                    self.state.clear_session();
+                    self.stop_ws();
+                    self.reset_push_on_session_end();
+                    self.save();
+                    self.redirect(Route::Login);
+                    self.notify(ToastKind::Error, "Session", "Session invalid.");
+                }
+                Err(_) => {
+                    self.session = SessionStatus::Unknown;
+                    self.redirect(Route::Login);
+                    self.notify(ToastKind::Warning, "Session", "Can not contact server.");
+                }
+            },
+            AppEvent::Updated(result) => match result {
+                Ok(update) => {
+                    let old_devices = self.state.devices.clone();
+                    self.state.user = update.user;
+                    let local_alarms = std::mem::take(&mut self.state.alarms);
+                    let merged = merge_server_alarms(local_alarms, update.alarms);
+                    let offline_inserts = merged.offline_inserts;
+                    let offline_edits = merged.offline_edits;
+                    self.state.alarms = merged.alarms;
+                    self.state.devices = PersistedState::unique_devices(update.devices);
+                    if old_devices.is_empty() {
+                        self.state.viewable_devices = self
+                            .state
+                            .devices
+                            .iter()
+                            .map(|device| device.id.clone())
+                            .collect();
+                    }
+                    if self.session == SessionStatus::Valid {
+                        if self.route == Route::Welcome && self.state.current_device.is_some() {
+                            self.redirect(Route::Alarms);
+                        } else if self.route == Route::Alarms && self.state.current_device.is_none()
+                        {
+                            self.redirect(Route::Welcome);
+                        } else if self.route == Route::Login || self.route == Route::Register {
+                            self.redirect(if self.state.current_device.is_some() {
+                                Route::Alarms
+                            } else {
+                                Route::Welcome
+                            });
+                        }
+                    }
+                    self.save();
+                    for offline in offline_inserts {
+                        let local_id = offline.id.clone();
+                        self.spawn_offline_alarm_insert(local_id, offline);
+                    }
+                    for offline in offline_edits {
+                        self.spawn_offline_alarm_edit(offline);
+                    }
+                }
+                Err(err) if err.is_unauthorized() => {
+                    self.session = SessionStatus::NotValid;
+                    self.state.clear_session();
+                    self.stop_ws();
+                    self.reset_push_on_session_end();
+                    self.save();
+                    self.redirect(Route::Login);
+                    self.notify(ToastKind::Error, "Session", "Session invalid.");
+                }
+                Err(_) => {
+                    self.notify(ToastKind::Error, "Update", "Update failed");
+                }
+            },
+            AppEvent::WebColors(result) => match result {
+                Ok(colors) => {
+                    self.state.web_colors = untamo_core::merge_web_colors(colors);
+                    self.save();
+                }
+                Err(_) => self.notify(ToastKind::Error, "Web Colors", "Failed to get web colors"),
+            },
+            AppEvent::WebColorsSaved(result) => {
+                if result.is_err() {
+                    self.notify(ToastKind::Error, "Web Colors", "Failed to save web colors");
+                }
+            }
+            AppEvent::RegisterCheck { seq, result } => {
+                if seq == self.register.check_seq {
+                    self.register.checking = false;
+                    match result {
+                        Ok(response) => {
+                            self.register.form_pass = response.form_pass;
+                            self.register.feedback = response.feed_back;
+                        }
+                        Err(_) => {
+                            self.register.form_pass = false;
+                            self.register.feedback = vec!["Password check unavailable".to_owned()];
+                        }
+                    }
+                }
+            }
+            AppEvent::Registered(result) => match result {
+                Ok(_) => {
+                    self.register = RegisterUi::default();
+                    self.notify(ToastKind::Success, "Registration", "User was registered");
+                    self.redirect(Route::Login);
+                }
+                Err(err) => self.notify(
+                    ToastKind::Error,
+                    "Registration",
+                    format!("Registration failed: {}", err.message),
+                ),
+            },
+            AppEvent::Captcha(result) => {
+                self.activate.fetching_captcha = false;
+                match result {
+                    Ok(bytes) => {
+                        use sha2::{Digest, Sha512};
+                        let digest = hex::encode(Sha512::digest(&bytes));
+                        self.activate.captcha = digest.get(5..9).unwrap_or("").to_owned();
+                        self.activate.captcha_loaded = true;
+                    }
+                    Err(_) => {
+                        self.activate.captcha_loaded = false;
+                    }
+                }
+            }
+            AppEvent::Activated(result) => match result {
+                Ok(_) => {
+                    self.state.user.active = true;
+                    self.session = SessionStatus::Valid;
+                    self.notify(ToastKind::Info, "Activate", "Account activated");
+                    self.redirect(Route::Welcome);
+                    self.start_ws();
+                    self.spawn_update();
+                    self.spawn_web_colors();
+                    self.spawn_audio_list();
+                    self.save();
+                }
+                Err(_) => self.notify(ToastKind::Error, "Activate", "Account activation failed"),
+            },
+            AppEvent::LoggedOut(result) => {
+                if result.is_err() {
+                    self.notify(ToastKind::Error, "Logged out", "Failed to clear user info");
+                } else {
+                    self.notify(ToastKind::Info, "Logged out", "Logged out");
+                }
+            }
+            AppEvent::DeviceCreated(result) => match result {
+                Ok(device) => {
+                    let id = device.id.clone();
+                    if self.state.devices.is_empty() && self.state.current_device.is_none() {
+                        self.state.current_device = Some(id.clone());
+                    }
+                    self.state.devices = PersistedState::unique_devices(
+                        self.state
+                            .devices
+                            .iter()
+                            .cloned()
+                            .chain(std::iter::once(device))
+                            .collect(),
+                    );
+                    if !self.state.viewable_devices.contains(&id) {
+                        self.state.viewable_devices.push(id);
+                    }
+                    self.add_device = DeviceEditorUi::default();
+                    self.save();
+                    self.notify(ToastKind::Success, "Device", "A new device was added");
+                }
+                Err(_) => self.notify(ToastKind::Error, "Device", "Failed to add a device"),
+            },
+            AppEvent::DeviceUpdated(result) => match result {
+                Ok(device) => {
+                    self.state.devices = PersistedState::unique_devices(
+                        self.state
+                            .devices
+                            .iter()
+                            .cloned()
+                            .chain(std::iter::once(device))
+                            .collect(),
+                    );
+                    self.edit_device = DeviceEditorUi::default();
+                    self.save();
+                    self.notify(ToastKind::Success, "Device", "A device was updated");
+                }
+                Err(_) => self.notify(ToastKind::Error, "Device", "Failed to update a device"),
+            },
+            AppEvent::DeviceDeleted { id, result } => match result {
+                Ok(_) => {
+                    self.state.devices.retain(|device| device.id != id);
+                    self.state
+                        .viewable_devices
+                        .retain(|viewable| viewable != &id);
+                    if self.state.current_device.as_deref() == Some(id.as_str()) {
+                        self.state.current_device = None;
+                        if self.route == Route::Alarms {
+                            self.redirect(Route::Welcome);
+                        }
+                    }
+                    self.delete_device = DeleteDeviceUi::default();
+                    self.save();
+                }
+                Err(_) => self.notify(ToastKind::Error, "Device", "Can not delete device"),
+            },
+            AppEvent::AlarmCreated { alarm, result } => match result {
+                Ok(alarm) => {
+                    if let Some(existing) = self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
+                    {
+                        *existing = alarm;
+                    } else {
+                        self.state.alarms.push(alarm);
+                    }
+                    self.alarm_editor = AlarmEditorUi::default();
+                    self.save();
+                    self.notify(ToastKind::Success, "Alarm", "Alarm inserted");
+                }
+                Err(_) => {
+                    let mut offline = alarm;
+                    offline.id = format!("{}OFFLINE", untamo_core::state::generate_fingerprint());
+                    offline.offline = true;
+                    self.state.alarms.push(offline);
+                    self.alarm_editor = AlarmEditorUi::default();
+                    self.save();
+                    self.notify(
+                        ToastKind::Error,
+                        "Edit Alarm",
+                        "Alarm edit save failed (offline mode)",
+                    );
+                }
+            },
+            AppEvent::AlarmUpdated {
+                alarm,
+                result,
+                from_toggle,
+            } => match result {
+                Ok(alarm) => {
+                    if let Some(existing) = self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
+                    {
+                        *existing = alarm;
+                    } else {
+                        self.state.alarms.push(alarm);
+                    }
+                    if !from_toggle {
+                        self.alarm_editor = AlarmEditorUi::default();
+                    }
+                    self.save();
+                    self.notify(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                }
+                Err(_) => {
+                    let mut offline = alarm;
+                    offline.offline = true;
+                    if let Some(existing) =
+                        self.state.alarms.iter_mut().find(|a| a.id == offline.id)
+                    {
+                        *existing = offline;
+                    } else {
+                        self.state.alarms.push(offline);
+                    }
+                    if !from_toggle {
+                        self.alarm_editor = AlarmEditorUi::default();
+                    }
+                    self.save();
+                    self.notify(
+                        ToastKind::Error,
+                        "Edit Alarm",
+                        if from_toggle {
+                            "Alarm edit save failed (using offline)"
+                        } else {
+                            "Alarm edit save failed (offline mode)"
+                        },
+                    );
+                }
+            },
+            AppEvent::OfflineAlarmInserted { local_id, result } => match result {
+                Ok(alarm) => {
+                    self.state.alarms.retain(|a| a.id != local_id);
+                    if let Some(existing) = self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
+                    {
+                        *existing = alarm;
+                    } else {
+                        self.state.alarms.push(alarm);
+                    }
+                    self.save();
+                    self.notify(
+                        ToastKind::Success,
+                        "Alarm",
+                        "Offline Alarm inserted to an online database",
+                    );
+                }
+                Err(_) => self.notify(
+                    ToastKind::Error,
+                    "Edit Alarm",
+                    " Offline Alarm save failed ",
+                ),
+            },
+            AppEvent::OfflineAlarmEdited { alarm, result } => match result {
+                Ok(server_alarm) => {
+                    if let Some(existing) = self
+                        .state
+                        .alarms
+                        .iter_mut()
+                        .find(|a| a.id == server_alarm.id)
+                    {
+                        *existing = server_alarm;
+                    } else {
+                        self.state.alarms.retain(|a| a.id != alarm.id);
+                        self.state.alarms.push(server_alarm);
+                    }
+                    self.save();
+                    self.notify(
+                        ToastKind::Success,
+                        "Edit Alarm",
+                        "Offline edited Alarm updated online",
+                    );
+                }
+                Err(_) => self.notify(
+                    ToastKind::Error,
+                    "Edit Alarm",
+                    "Offline alarm edit save failed",
+                ),
+            },
+            AppEvent::AlarmDeleted { id, result } => match result {
+                Ok(_) => {
+                    self.state.alarms.retain(|alarm| alarm.id != id);
+                    self.delete_alarm = DeleteAlarmUi::default();
+                    self.save();
+                    self.notify(ToastKind::Success, "Delete Alarm", "Alarm removed");
+                }
+                Err(_) => self.notify(
+                    ToastKind::Error,
+                    "Delete alarm",
+                    "Delete alarm failed not supported offline",
+                ),
+            },
+            AppEvent::Refresh(result) => match result {
+                Ok(response) => {
+                    self.state.token = response.token;
+                    self.state.expire = response.time;
+                    self.state.ws_token = response.ws_token;
+                    self.state.ws_pair = response.ws_pair;
+                    self.state.token_time = Local::now().timestamp_millis();
+                    self.api.set_token(self.state.token.clone());
+                    self.save();
+                    self.start_ws();
+                    self.spawn_update();
+                }
+                Err(_) if self.session == SessionStatus::Valid => {
+                    self.notify(ToastKind::Error, "Session", "Failed to update token.");
+                }
+                Err(_) => {}
+            },
+            AppEvent::Action(action) => self.handle_action(action),
+            AppEvent::Forgot(result) => match result {
+                Ok(_) => self.notify(
+                    ToastKind::Success,
+                    "Reset Password",
+                    "Reset code for password was sent to email address",
+                ),
+                Err(_) => self.notify(ToastKind::Error, "Reset Password", "Password reset failed"),
+            },
+            AppEvent::ResetPassword(result) => match result {
+                Ok(_) => {
+                    self.notify(
+                        ToastKind::Success,
+                        "Reset Password",
+                        "Password reset successful",
+                    );
+                    self.reset = ResetUi::default();
+                    self.redirect(Route::Login);
+                }
+                Err(err) => self.notify(
+                    ToastKind::Error,
+                    "Reset Password",
+                    format!("Password reset failed: {}", err.message),
+                ),
+            },
+            AppEvent::Resend(result) => match result {
+                Ok(_) => self.notify(
+                    ToastKind::Success,
+                    "Resend Activation",
+                    "Activation code was sent to email address",
+                ),
+                Err(_) => self.notify(
+                    ToastKind::Error,
+                    "Resend Activation",
+                    "Activation resend failed",
+                ),
+            },
+            AppEvent::Ping { address, result } => {
+                self.server.testing = false;
+                match result {
+                    Ok(()) => {
+                        self.server.address = address;
+                        self.notify(ToastKind::Success, "Server Ping", "Server is online");
+                    }
+                    Err(_) => {
+                        self.notify(ToastKind::Error, "Server Ping", "Server is not responding")
+                    }
+                }
+            }
+            AppEvent::EditProfile { request, result } => match result {
+                Ok(_) => {
+                    self.state.user.email = request.email;
+                    self.state.user.first_name = request.first_name;
+                    self.state.user.last_name = request.last_name;
+                    self.state.user.screen_name = request.screen_name;
+                    self.profile.open = false;
+                    self.save();
+                    self.notify(
+                        ToastKind::Success,
+                        "Edit Profile",
+                        "User information modified",
+                    );
+                }
+                Err(err) => self.notify(
+                    ToastKind::Error,
+                    "Edit Profile",
+                    format!("Profile save failed: {}", err.message),
+                ),
+            },
+            AppEvent::AudioList(result) => {
+                if let Ok(tracks) = result
+                    && !tracks.is_empty()
+                {
+                    self.tracks = tracks;
+                }
+            }
+            AppEvent::AudioLoaded { name, result } => match result {
+                Ok(bytes) => {
+                    self.audio_cache.insert(name.clone(), bytes.clone());
+                    let _ = fs::create_dir_all(&self.audio_dir);
+                    let _ = fs::write(
+                        self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}")),
+                        &bytes,
+                    );
+                    if self.route == Route::PlayAlarm && !self.audio_playing {
+                        let should_play = self
+                            .ringing_alarm
+                            .as_ref()
+                            .and_then(|id| self.state.alarms.iter().find(|a| &a.id == id))
+                            .is_some_and(|alarm| alarm.tune == name);
+                        if should_play {
+                            self.play_alarm_tune(&name);
+                        }
+                    }
+                }
+                Err(_) => {
+                    if self.session == SessionStatus::Valid {
+                        self.notify(
+                            ToastKind::Error,
+                            "Audio File",
+                            format!("Couldn't download a file {name}"),
+                        );
+                    }
+                }
+            },
+            AppEvent::AudioPlaying(playing) => {
+                self.audio_playing = playing;
+                if !playing {
+                    self.audio_repeat = false;
+                }
+            }
+            AppEvent::AlarmSynced { alarm, result } => match result {
+                Ok(alarm) => {
+                    if let Some(existing) = self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
+                    {
+                        *existing = alarm;
+                    } else {
+                        self.state.alarms.push(alarm);
+                    }
+                    self.save();
+                }
+                Err(_) => {
+                    let mut offline = alarm;
+                    offline.offline = true;
+                    if let Some(existing) =
+                        self.state.alarms.iter_mut().find(|a| a.id == offline.id)
+                    {
+                        *existing = offline;
+                    } else {
+                        self.state.alarms.push(offline);
+                    }
+                    self.save();
+                }
+            },
+            AppEvent::QrToken(result) => {
+                self.qr.fetching = false;
+                match result {
+                    Ok(response) => {
+                        self.qr.token = response.qr_token;
+                        self.qr.last_fetch_ms = Local::now().timestamp_millis();
+                        self.qr.texture = None;
+                    }
+                    Err(_) => {
+                        if self.qr.pair_open && self.session == SessionStatus::Valid {
+                            self.notify(ToastKind::Error, "QR", "Failed to fetch QR code");
+                        }
+                    }
+                }
+            }
+            AppEvent::QrLogin(result) => match result {
+                Ok(response) => self.apply_login_response(response),
+                Err(_) => {
+                    self.session = SessionStatus::NotValid;
+                    self.notify(ToastKind::Error, "Log In", "Log In Failed");
+                }
+            },
+            AppEvent::EmojiData(result) => {
+                self.emoji.loading = false;
+                match result {
+                    Ok(value) => match serde_json::from_value::<crate::ui::emoji::EmojiData>(value)
+                    {
+                        Ok(data) => {
+                            self.emoji.data = Some(data);
+                            self.emoji.error = None;
+                        }
+                        Err(err) => {
+                            self.emoji.error = Some(err.to_string());
+                            self.notify(ToastKind::Error, "Emoji", "Failed to load emoji data");
+                        }
+                    },
+                    Err(err) => {
+                        self.emoji.error = Some(err.message);
+                        self.notify(ToastKind::Error, "Emoji", "Failed to load emoji data");
+                    }
+                }
+            }
+            AppEvent::CameraPreview {
+                generation,
+                width,
+                height,
+                rgba,
+            } => {
+                if self.qr.login_open && generation == self.qr.camera_generation {
+                    let image = egui::ColorImage::from_rgba_unmultiplied([width, height], &rgba);
+                    match &mut self.qr.camera_texture {
+                        Some(texture) if texture.resolution() == [width, height] => {
+                            texture.set(image, egui::TextureOptions::LINEAR);
+                        }
+                        _ => {
+                            self.qr.camera_texture = Some(ctx.load_texture(
+                                "qr-camera-preview",
+                                image,
+                                egui::TextureOptions::LINEAR,
+                            ));
+                        }
+                    }
+                    self.qr.camera_starting = false;
+                    self.qr.camera_active = true;
+                    self.qr.camera_error = None;
+                }
+            }
+            AppEvent::CameraCode { generation, code } => {
+                if self.qr.login_open && generation == self.qr.camera_generation {
+                    self.stop_qr_camera();
+                    if let Err(error) = self.submit_qr_login(&code) {
+                        self.qr.login_error = Some(error);
+                    }
+                }
+            }
+            AppEvent::CameraStopped { generation, error } => {
+                if generation == self.qr.camera_generation {
+                    self.qr.camera_starting = false;
+                    self.qr.camera_active = false;
+                    self.qr.camera_stop = None;
+                    self.qr.camera_texture = None;
+                    if let Some(error) = error
+                        && self.qr.login_open
+                    {
+                        self.qr.camera_error = Some(error.clone());
+                        self.notify(ToastKind::Error, "QR Scanner", error);
+                    }
+                }
+            }
+            AppEvent::AdminLogin(result) => match result {
+                Ok(response) => {
+                    self.admin.token = response.admin_token;
+                    self.admin.time = response.time;
+                    self.admin.show_pop = false;
+                    self.admin.users_loaded = false;
+                    self.user_menu.admin_password.clear();
+                    self.user_menu.show_admin_login = false;
+                    self.api.set_admin_token(self.admin.token.clone());
+                    self.notify(ToastKind::Success, "Admin", "Admin rights granted");
+                    self.navigate(Route::Admin);
+                    self.spawn_admin_users();
+                    self.admin.users_loaded = true;
+                }
+                Err(_) => self.notify(ToastKind::Error, "Admin", "Cannot get admin rights"),
+            },
+            AppEvent::AdminUsers(result) => match result {
+                Ok(users) => {
+                    self.admin.users = users;
+                    self.admin.users_loaded = true;
+                }
+                Err(err) => {
+                    self.admin.users_loaded = true;
+                    if err.is_unauthorized() {
+                        self.admin.token.clear();
+                        self.admin.time = 0;
+                        self.notify(ToastKind::Error, "Admin", "Admin session expired");
+                        self.redirect(Route::Alarms);
+                    }
+                }
+            },
+            AppEvent::AdminAction(result) => match result {
+                Ok(users) => {
+                    self.admin.users = users;
+                    self.admin.confirm = None;
+                    self.notify(ToastKind::Success, "Change", "Changed user");
+                }
+                Err(err) => {
+                    self.notify(
+                        ToastKind::Error,
+                        "Change",
+                        format!("Change failed: {}", err.message),
+                    );
+                    self.admin.confirm = None;
+                    self.spawn_admin_users();
+                }
+            },
+            AppEvent::OwnerLoaded(result) => match result {
+                Ok(config) => {
+                    self.owner.timing =
+                        crate::ui::state::OwnerTiming::from_ms(config.session_length);
+                    self.owner.config = Some(config);
+                    self.owner.error = None;
+                }
+                Err(err) => {
+                    self.owner.error = Some(err.message);
+                    self.notify(
+                        ToastKind::Error,
+                        "Owner Config",
+                        "Failed to load owner config",
+                    );
+                }
+            },
+            AppEvent::OwnerSaved(result) => match result {
+                Ok(config) => {
+                    self.owner.timing =
+                        crate::ui::state::OwnerTiming::from_ms(config.session_length);
+                    self.owner.config = Some(config);
+                    self.notify(
+                        ToastKind::Success,
+                        "Owner Config",
+                        "Owner config was changed",
+                    );
+                    self.redirect(Route::Admin);
+                }
+                Err(_) => {
+                    self.notify(
+                        ToastKind::Error,
+                        "Owner Config",
+                        "Owner config change failed",
+                    );
+                    self.spawn_owner_config();
+                }
+            },
+            AppEvent::PushConfig(result) => {
+                self.settings.push.config_loading = false;
+                match result {
+                    Ok(config) => {
+                        self.settings.push.config = Some(config);
+                        self.settings.push.config_loaded = true;
+                        self.settings.push.config_error = None;
+                    }
+                    Err(error) => {
+                        self.settings.push.config_loaded = false;
+                        self.settings.push.config_error = Some(error.message);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn spawn_admin_users(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.admin_users().await;
+            events.send(AppEvent::AdminUsers(result));
+        });
+    }
+
+    pub(crate) fn spawn_admin_action(&mut self, confirm: AdminConfirm) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        let action = match &confirm {
+            AdminConfirm::Delete(id) => AdminRequest::Delete(id.clone()),
+            AdminConfirm::ToggleActive(id) => {
+                let active = self
+                    .admin
+                    .users
+                    .iter()
+                    .find(|u| u.user == *id)
+                    .map(|u| !u.active)
+                    .unwrap_or(false);
+                let admin = self
+                    .admin
+                    .users
+                    .iter()
+                    .find(|u| u.user == *id)
+                    .map(|u| u.admin)
+                    .unwrap_or(false);
+                AdminRequest::Update {
+                    id: id.clone(),
+                    active,
+                    admin,
+                }
+            }
+            AdminConfirm::ToggleAdmin(id) => {
+                let active = self
+                    .admin
+                    .users
+                    .iter()
+                    .find(|u| u.user == *id)
+                    .map(|u| u.active)
+                    .unwrap_or(false);
+                let admin = self
+                    .admin
+                    .users
+                    .iter()
+                    .find(|u| u.user == *id)
+                    .map(|u| !u.admin)
+                    .unwrap_or(false);
+                AdminRequest::Update {
+                    id: id.clone(),
+                    active,
+                    admin,
+                }
+            }
+        };
+        self.runtime.spawn(async move {
+            let result = match action {
+                AdminRequest::Delete(id) => api.admin_delete_user(&id).await,
+                AdminRequest::Update { id, active, admin } => {
+                    api.admin_update_user(&id, active, admin).await
+                }
+            };
+            events.send(AppEvent::AdminAction(result));
+        });
+    }
+
+    pub(crate) fn spawn_owner_config(&mut self) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        self.runtime.spawn(async move {
+            let result = api.owner_settings().await;
+            events.send(AppEvent::OwnerLoaded(result));
+        });
+    }
+
+    pub(crate) fn spawn_owner_save(&mut self, config: OwnerConfig) {
+        let api = self.api.clone();
+        let events = self.events.clone();
+        let config_for_save = config.clone();
+        self.runtime.spawn(async move {
+            let result = api.set_owner_settings(&config_for_save).await;
+            events.send(AppEvent::OwnerSaved(result));
+        });
+    }
+
+    fn draw_toasts(&mut self, ctx: &Context, p: &Palette) {
+        let now = Local::now().timestamp_millis();
+        self.toasts.retain(|toast| toast.expires_at > now);
+        if self.toasts.is_empty() {
+            return;
+        }
+        let mut dismiss = Vec::new();
+        let insets = crate::platform::system_insets();
+        let toast_width =
+            (ctx.viewport_rect().width() - insets.left.max(0.0) - insets.right.max(0.0) - 48.0)
+                .clamp(180.0, 340.0);
+        egui::Area::new(Id::unique("toasts"))
+            .anchor(
+                Align2::RIGHT_TOP,
+                [-12.0 - insets.right.max(0.0), 12.0 + insets.top.max(0.0)],
+            )
+            .order(Order::Foreground)
+            .show(ctx, |ui| {
+                ui.with_layout(Layout::top_down(egui::Align::Max), |ui| {
+                    for toast in self.toasts.iter().rev().take(5) {
+                        let bg = match toast.kind {
+                            ToastKind::Success => p.success,
+                            ToastKind::Error => p.error,
+                            ToastKind::Warning => p.warning,
+                            ToastKind::Info => p.info,
+                        };
+                        let fg = match toast.kind {
+                            ToastKind::Success => p.success_content,
+                            ToastKind::Error => p.error_content,
+                            ToastKind::Warning => p.warning_content,
+                            ToastKind::Info => p.info_content,
+                        };
+                        let frame = egui::Frame::new()
+                            .fill(bg)
+                            .corner_radius(8)
+                            .inner_margin(Margin::symmetric(14, 10))
+                            .shadow(egui::epaint::Shadow {
+                                offset: [0, 4],
+                                blur: 12,
+                                spread: 0,
+                                color: Color32::from_black_alpha(50),
+                            });
+                        let response = frame.show(ui, |ui| {
+                            ui.set_max_width(toast_width);
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(
+                                        RichText::new(&toast.title)
+                                            .font(theme::semibold_font(14.0))
+                                            .color(fg),
+                                    );
+                                    if !toast.description.is_empty() {
+                                        ui.label(
+                                            RichText::new(&toast.description)
+                                                .font(theme::regular_font(12.0))
+                                                .color(fg.gamma_multiply(0.85)),
+                                        );
+                                    }
+                                });
+                                if widgets::icon_button(
+                                    ui,
+                                    p,
+                                    crate::ui::icons::Icon::Close,
+                                    widgets::ButtonVariant::Ghost,
+                                    widgets::ButtonSize::Xs,
+                                )
+                                .clicked()
+                                {
+                                    dismiss.push(toast.id);
+                                }
+                            });
+                        });
+                        let _ = response;
+                    }
+                });
+            });
+        self.toasts.retain(|toast| !dismiss.contains(&toast.id));
+    }
+
+    fn draw_navbar(&mut self, ui: &mut Ui, p: &Palette) {
+        let height = self.state.height.max(32) as f32;
+        let rect = ui.max_rect();
+        paint_navbar_gradient(ui.painter(), rect);
+
+        let insets = crate::platform::system_insets();
+        let nav_top_pad = if self.state.nav_bar_top {
+            insets.top.max(0.0)
+        } else {
+            0.0
+        };
+        let nav_bottom_pad = if self.state.nav_bar_top {
+            0.0
+        } else {
+            insets.bottom.max(insets.ime).max(0.0)
+        };
+        let content_rect = egui::Rect::from_min_max(
+            egui::pos2(
+                rect.left() + 8.0 + insets.left.max(0.0),
+                rect.top() + nav_top_pad,
+            ),
+            egui::pos2(
+                rect.right() - 8.0 - insets.right.max(0.0),
+                rect.bottom() - nav_bottom_pad,
+            ),
+        );
+        let viewport = ui.ctx().viewport_rect();
+        let is_mobile = crate::platform::push_supported() || viewport.width() < 600.0;
+        let show_brand = !is_mobile || viewport.width() > viewport.height();
+        let now_time = ui.input(|input| input.time) as f32;
+
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(content_rect)
+                .layout(Layout::left_to_right(egui::Align::Center)),
+            |ui| {
+                // Brand button (narrow clock logo + optional "Untamo" label).
+                let logo_height = height * 0.9;
+                // The logo SVG's viewBox is 128 x 172.3; keep its natural
+                // aspect ratio instead of stretching it into a square.
+                let logo_width = logo_height * (128.0 / 172.3);
+                let brand_galley = ui.painter().layout_no_wrap(
+                    "Untamo".to_owned(),
+                    theme::bold_font(16.0),
+                    p.base_content,
+                );
+                let brand_gap = 8.0;
+                let brand_pad_x = 8.0;
+                let brand_border = 1.0;
+                let brand_content_w = logo_width
+                    + if show_brand {
+                        brand_gap + brand_galley.size().x
+                    } else {
+                        0.0
+                    };
+                let brand_width = brand_content_w + (brand_pad_x + brand_border) * 2.0;
+                let (brand_rect, brand_resp) = ui.allocate_exact_size(
+                    egui::vec2(brand_width, content_rect.height()),
+                    egui::Sense::click(),
+                );
+                let motion = animations_enabled();
+                if brand_resp.hovered() && motion {
+                    if self.logo_anim_start.is_none()
+                        || self.logo_anim_until.is_none_or(|until| now_time >= until)
+                    {
+                        self.logo_anim_start = Some(now_time);
+                    }
+                    self.logo_anim_until = Some(now_time + 2.0);
+                }
+                let animate = motion
+                    && self.logo_anim_start.is_some()
+                    && self.logo_anim_until.is_some_and(|until| now_time < until);
+                let phase = if animate {
+                    let elapsed = now_time - self.logo_anim_start.unwrap_or(now_time);
+                    (elapsed.rem_euclid(2.0) / 2.0) * std::f32::consts::TAU
+                } else {
+                    0.0
+                };
+                let angle = if animate {
+                    -15.0_f32.to_radians() * phase.sin()
+                } else {
+                    0.0
+                };
+                let scale = if animate {
+                    1.0 - 0.08 * (0.5 - 0.5 * phase.cos())
+                } else {
+                    1.0
+                };
+                let logo_center = egui::pos2(
+                    brand_rect.left() + brand_border + brand_pad_x + logo_width / 2.0,
+                    brand_rect.center().y,
+                );
+                let logo_rect = egui::Rect::from_center_size(
+                    logo_center,
+                    egui::vec2(logo_width * scale, logo_height * scale),
+                );
+                ui.put(
+                    logo_rect,
+                    egui::Image::from_bytes(
+                        "bytes://logo.svg",
+                        include_bytes!("../assets/icons/logo.svg").as_slice(),
+                    )
+                    .fit_to_exact_size(egui::vec2(logo_width * scale, logo_height * scale))
+                    .rotate(angle, egui::Vec2::splat(0.5)),
+                );
+                if show_brand {
+                    let text_x =
+                        brand_rect.left() + brand_border + brand_pad_x + logo_width + brand_gap;
+                    let text_pos =
+                        egui::pos2(text_x, brand_rect.center().y - brand_galley.size().y / 2.0);
+                    ui.painter().galley(text_pos, brand_galley, p.base_content);
+                }
+                if brand_resp.clicked() {
+                    self.settings.show = !self.settings.show;
+                    if motion {
+                        self.logo_anim_start = Some(now_time);
+                        self.logo_anim_until = Some(now_time + 2.0);
+                    }
+                }
+                if brand_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let pointing_icon = if self.state.nav_bar_top {
+                        crate::ui::icons::Icon::ChevronDown
+                    } else {
+                        crate::ui::icons::Icon::ChevronUp
+                    };
+
+                    // Avatar sits at the far right (with an extra 4px left
+                    // margin, matching `ml-1` on the reference avatar).
+                    if self.session == SessionStatus::Valid
+                        || self.session == SessionStatus::Activate
+                    {
+                        let initials = self.state.user.initials();
+                        let avatar_size = if height < 30.0 {
+                            18.0
+                        } else if height < 35.0 {
+                            24.0
+                        } else if height < 51.0 {
+                            32.0
+                        } else if height < 68.0 {
+                            40.0
+                        } else {
+                            48.0
+                        };
+                        let (avatar_rect, avatar_resp) = ui.allocate_exact_size(
+                            egui::vec2(avatar_size, avatar_size),
+                            egui::Sense::click(),
+                        );
+                        ui.painter().circle_filled(
+                            avatar_rect.center(),
+                            avatar_size / 2.0,
+                            p.primary,
+                        );
+                        ui.painter().text(
+                            avatar_rect.center(),
+                            Align2::CENTER_CENTER,
+                            initials,
+                            theme::bold_font(avatar_size * 0.4),
+                            p.primary_content,
+                        );
+                        if avatar_resp.clicked() {
+                            self.user_menu.show = !self.user_menu.show;
+                        }
+                        if avatar_resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        ui.add_space(4.0);
+                    }
+
+                    if self.session == SessionStatus::Valid
+                        && self.admin.time > Local::now().timestamp_millis()
+                    {
+                        let remaining =
+                            (self.admin.time - Local::now().timestamp_millis()).max(0) / 1000;
+                        let label = format!("Admin ({:02}:{:02})", remaining / 60, remaining % 60);
+                        let resp =
+                            widgets::nav_link(ui, p, &label, p.error, &[(pointing_icon, 2.0)]);
+                        if resp.clicked() {
+                            if self.route == Route::Admin {
+                                self.admin.show_pop = !self.admin.show_pop;
+                            } else {
+                                self.navigate(Route::Admin);
+                            }
+                        }
+                    }
+
+                    match self.session {
+                        SessionStatus::Valid => {
+                            if widgets::nav_link(ui, p, "Devices", p.base_content, &[]).clicked() {
+                                self.show_device_menu = !self.show_device_menu;
+                            }
+                            let mut trailing = Vec::new();
+                            if self.audio_playing {
+                                trailing.push((crate::ui::icons::Icon::Play, 4.0));
+                            }
+                            if self.route == Route::Alarms {
+                                trailing.push((pointing_icon, 2.0));
+                            }
+                            if widgets::nav_link(ui, p, "Alarms", p.base_content, &trailing)
+                                .clicked()
+                            {
+                                if self.route == Route::Alarms {
+                                    self.alarm_pop = !self.alarm_pop;
+                                } else {
+                                    self.navigate(Route::Alarms);
+                                }
+                            }
+                        }
+                        SessionStatus::Activate => {}
+                        _ => {
+                            if widgets::nav_link(ui, p, "About", p.base_content, &[]).clicked() {
+                                self.user_menu.show_about = true;
+                            }
+                            let server_label = if crate::platform::push_supported() {
+                                "Server"
+                            } else {
+                                "Server Location"
+                            };
+                            if widgets::nav_link(ui, p, server_label, p.base_content, &[]).clicked()
+                            {
+                                self.server.address = self.state.address.clone();
+                                self.show_server = true;
+                            }
+                            if self.route == Route::Login {
+                                if widgets::nav_link(ui, p, "Register", p.base_content, &[])
+                                    .clicked()
+                                {
+                                    self.redirect(Route::Register);
+                                }
+                            } else if widgets::nav_link(ui, p, "LogIn", p.base_content, &[])
+                                .clicked()
+                            {
+                                self.redirect(Route::Login);
+                            }
+                        }
+                    }
+                });
+            },
+        );
+    }
+
+    fn draw_page(&mut self, ui: &mut Ui, p: &Palette) {
+        match self.route {
+            Route::Login => self.page_login(ui, p),
+            Route::Register => self.page_register(ui, p),
+            Route::Welcome => self.page_welcome(ui, p),
+            Route::Alarms => self.page_alarms(ui, p),
+            Route::Activate => self.page_activate(ui, p),
+            Route::ResetPassword => self.page_reset_password(ui, p),
+            Route::Clueless => {
+                ui.label(
+                    RichText::new("We have no idea how you ended up here. Just click any of the links above.. or not.")
+                        .font(theme::regular_font(16.0))
+                        .color(p.base_content),
+                );
+            }
+            Route::Admin => self.page_admin(ui, p),
+            Route::Owner => self.page_owner(ui, p),
+            Route::PlayAlarm => self.page_play_alarm(ui, p),
+        }
+    }
+
+    fn draw_overlays(&mut self, ctx: &Context, p: &Palette) {
+        self.show_alarm_pop(ctx, p);
+        self.show_admin_pop(ctx, p);
+        self.show_settings_modal(ctx, p);
+        self.show_color_modal(ctx, p);
+        self.show_user_menu_modal(ctx, p);
+        self.show_profile_modal(ctx, p);
+        self.show_server_modal(ctx, p);
+        self.show_about_modal(ctx, p);
+        self.show_logout_modal(ctx, p);
+        self.show_clear_settings_modal(ctx, p);
+        self.show_change_colors_modal(ctx, p);
+        self.show_admin_login_modal(ctx, p);
+        self.show_device_menu_modal(ctx, p);
+        self.show_add_device_modal(ctx, p);
+        self.show_edit_device_modal(ctx, p);
+        self.show_delete_device_modal(ctx, p);
+        self.show_qr_pairing_modal(ctx, p);
+        self.show_qr_login_modal(ctx, p);
+        self.show_emoji_picker_modal(ctx, p);
+    }
+}
+
+struct AlarmMerge {
+    alarms: Vec<Alarm>,
+    offline_inserts: Vec<Alarm>,
+    offline_edits: Vec<Alarm>,
+}
+
+fn merge_server_alarms(local_alarms: Vec<Alarm>, server_alarms: Vec<Alarm>) -> AlarmMerge {
+    let mut merged: Vec<Alarm> = Vec::new();
+    let mut offline_inserts: Vec<Alarm> = Vec::new();
+    let mut offline_edits: Vec<Alarm> = Vec::new();
+    for server_alarm in server_alarms {
+        if let Some(local) = local_alarms.iter().find(|a| a.id == server_alarm.id)
+            && local.offline
+            && local.modified > server_alarm.modified
+        {
+            merged.push(local.clone());
+            offline_edits.push(local.clone());
+        } else {
+            merged.push(server_alarm);
+        }
+    }
+    for local in &local_alarms {
+        if local.id.ends_with("OFFLINE") {
+            merged.push(local.clone());
+            offline_inserts.push(local.clone());
+        }
+    }
+    AlarmMerge {
+        alarms: PersistedState::unique_alarms(merged),
+        offline_inserts,
+        offline_edits,
+    }
+}
+
+enum AdminRequest {
+    Delete(String),
+    Update {
+        id: String,
+        active: bool,
+        admin: bool,
+    },
+}
+
+/// Paints the navbar's radial blue wash. The CSS reference is
+/// `radial-gradient(circle, rgba(52,124,228,0.57) 50%, rgba(157,182,225,0) 100%)`
+/// (interpolated premultiplied, so the un-premultiplied color stays constant
+/// while alpha fades to zero at the farthest corner).
+fn paint_navbar_gradient(painter: &egui::Painter, rect: egui::Rect) {
+    use egui::epaint::Mesh;
+    let w = rect.width();
+    let h = rect.height();
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let center = rect.center();
+    let radius = ((w * 0.5).powi(2) + (h * 0.5).powi(2)).sqrt().max(1.0);
+    let color_at = |pos: egui::Pos2| -> Color32 {
+        let dist = pos.distance(center) / radius;
+        let mut alpha = 0.570_448_3_f32;
+        if dist > 0.5 {
+            alpha *= ((1.0 - dist) / 0.5).clamp(0.0, 1.0);
+        }
+        Color32::from_rgba_unmultiplied(52, 124, 228, (alpha * 255.0).round() as u8)
+    };
+    let cols = ((w / 10.0).ceil() as usize).clamp(16, 128);
+    let rows = 4usize;
+    let mut mesh = Mesh::default();
+    for row in 0..=rows {
+        let y = rect.top() + h * row as f32 / rows as f32;
+        for col in 0..=cols {
+            let x = rect.left() + w * col as f32 / cols as f32;
+            let pos = egui::pos2(x, y);
+            mesh.colored_vertex(pos, color_at(pos));
+        }
+    }
+    let stride = (cols + 1) as u32;
+    for row in 0..rows as u32 {
+        for col in 0..cols as u32 {
+            let tl = row * stride + col;
+            let tr = tl + 1;
+            let bl = tl + stride;
+            let br = bl + 1;
+            mesh.add_triangle(tl, bl, tr);
+            mesh.add_triangle(tr, bl, br);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+impl eframe::App for UntamoApp {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.tick_background(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let p = self.palette(&ctx);
+
+        // Backspace/Escape navigation when no modal handles it
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && !self.any_modal_open()
+            && !self.go_back()
+            && self.route == Route::Login
+        {
+            // nothing
+        }
+
+        // Background
+        let screen = ui.max_rect();
+        ui.painter().rect_filled(screen, 0.0, p.base_100);
+
+        let insets = crate::platform::system_insets();
+        let inset = |value: f32| value.max(0.0).round().clamp(0.0, 120.0) as i8;
+        let safe_top = insets.top.max(0.0);
+        let safe_bottom = insets.bottom.max(insets.ime).max(0.0);
+        let safe_left = insets.left.max(0.0);
+        let safe_right = insets.right.max(0.0);
+        let nav_height = self.state.height.max(32) as f32;
+        let nav_frame = egui::Frame::new().fill(Color32::TRANSPARENT);
+        if self.state.nav_bar_top {
+            egui::Panel::top("navbar")
+                .exact_size(nav_height + safe_top)
+                .frame(nav_frame)
+                .show(ui, |ui| self.draw_navbar(ui, &p));
+        } else {
+            egui::Panel::bottom("navbar")
+                .exact_size(nav_height + safe_bottom)
+                .frame(nav_frame)
+                .show(ui, |ui| self.draw_navbar(ui, &p));
+        }
+
+        let content_margin = if self.state.nav_bar_top {
+            Margin {
+                left: inset(16.0 + safe_left),
+                right: inset(16.0 + safe_right),
+                top: inset(16.0),
+                bottom: inset(16.0 + safe_bottom),
+            }
+        } else {
+            Margin {
+                left: inset(16.0 + safe_left),
+                right: inset(16.0 + safe_right),
+                top: inset(16.0 + safe_top),
+                bottom: inset(16.0),
+            }
+        };
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(p.base_100)
+                    .inner_margin(content_margin),
+            )
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("page_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.draw_page(ui, &p);
+                    });
+            });
+
+        // Navigation redirects
+        if self.session != SessionStatus::Valid
+            && self.session != SessionStatus::Activate
+            && self.route == Route::Alarms
+        {
+            self.redirect(Route::Login);
+        }
+
+        self.draw_overlays(&ctx, &p);
+        self.draw_toasts(&ctx, &p);
+
+        let anim_time = ui.input(|input| input.time) as f32;
+        if self.logo_anim_until.is_some_and(|until| anim_time < until) {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else if self.logo_anim_until.is_some() {
+            self.logo_anim_until = None;
+            self.logo_anim_start = None;
+        }
+        if self.route == Route::PlayAlarm || self.task.show || self.any_modal_open() {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        } else if !self.toasts.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else if self.session == SessionStatus::Valid || self.session == SessionStatus::Activate {
+            let mut repaint_ms = 1000;
+            if let Some((_, due)) = self.scheduled_alarm {
+                let remaining = (due - Local::now().timestamp_millis()).max(0) as u64;
+                repaint_ms = repaint_ms.min(remaining.max(25));
+            }
+            ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+        }
+    }
+}
+
+impl UntamoApp {
+    pub(crate) fn tick_background(&mut self, ctx: &Context) {
+        while let Ok(event) = self.rx.try_recv() {
+            self.handle_event(ctx, event);
+        }
+        self.handle_push_sync_event(ctx);
+        self.poll_android_push();
+        if crate::platform::take_back_request() && !self.go_back() {
+            crate::platform::move_task_to_back();
+        }
+        if let Some(granted) = crate::platform::take_camera_permission_result()
+            && self.qr.login_open
+            && self.qr.camera_waiting_permission
+        {
+            self.qr.camera_waiting_permission = false;
+            self.qr.camera_starting = false;
+            if granted {
+                self.start_qr_camera();
+            } else {
+                let message = "Camera permission was denied. Allow camera access in system settings and try again.".to_owned();
+                self.qr.camera_error = Some(message.clone());
+                self.notify(ToastKind::Error, "QR Scanner", message);
+            }
+        }
+        if let Some(alarm_id) = crate::platform::take_launch_alarm()
+            && !self.state.token.is_empty()
+            && self.session != SessionStatus::NotValid
+            && self.ringing_alarm.as_deref() != Some(alarm_id.as_str())
+            && let Some(alarm) = self
+                .state
+                .alarms
+                .iter()
+                .find(|alarm| alarm.id == alarm_id)
+                .cloned()
+        {
+            self.start_ringing(ctx, alarm);
+        }
+
+        self.tick_desktop_window(ctx);
+
+        // Resolve system theme changes for System mode (only while a window
+        // exists; reopening recomputes the current system theme).
+        if !self.desktop_window_detached {
+            let light = self.light(ctx);
+            if self.applied_light != Some(light) {
+                self.applied_light = Some(light);
+                self.state.is_light = light;
+                theme::apply_theme(ctx, light);
+            } else if self.state.is_light != light {
+                self.state.is_light = light;
+            }
+        }
+
+        // Admin session expiry
+        let now_ms = Local::now().timestamp_millis();
+        if self.admin.time > 0 && self.admin.time <= now_ms {
+            self.admin.time = 0;
+            self.admin.token.clear();
+            self.admin.users.clear();
+            self.api.set_admin_token("");
+            if self.route == Route::Admin || self.route == Route::Owner {
+                self.redirect(Route::Alarms);
+            }
+        }
+
+        self.tick_alarm_watcher(ctx);
+        if !self.desktop_window_detached {
+            self.schedule_background_repaint(ctx);
+        }
+    }
+
+    pub(crate) fn on_window_reopened(&mut self, ctx: &Context) {
+        theme::install_fonts(ctx);
+        egui_extras::install_image_loaders(ctx);
+        self.events.set_context(ctx.clone());
+        let light = self.light(ctx);
+        self.applied_light = Some(light);
+        self.state.is_light = light;
+        theme::apply_theme(ctx, light);
+        self.desktop_hidden = false;
+        self.desktop_minimized_prev = false;
+        self.desktop_window_detached = false;
+        self.desktop_show_requested = false;
+    }
+
+    pub(crate) fn enter_hidden_mode(&mut self, ctx: &Context) {
+        self.stop_qr_camera();
+        self.qr.texture = None;
+        self.colors.picker.clear_textures();
+        self.events.set_context(ctx.clone());
+        self.desktop_window_detached = true;
+        self.desktop_show_requested = false;
+        self.desktop_minimized_prev = false;
+        self.applied_light = None;
+    }
+
+    fn tick_desktop_window(&mut self, ctx: &Context) {
+        let (close_requested, minimized) = ctx.input(|input| {
+            let viewport = input.viewport();
+            (viewport.close_requested(), viewport.minimized == Some(true))
+        });
+        let tray_ready = crate::platform::desktop_tray_available();
+        let recreate = crate::platform::desktop_window_recreate_required();
+        let actions = crate::platform::take_desktop_tray_actions();
+        if self.desktop_window_detached {
+            for action in actions {
+                match action {
+                    crate::platform::TrayAction::Toggle | crate::platform::TrayAction::Show => {
+                        self.show_desktop_window(ctx)
+                    }
+                    crate::platform::TrayAction::Quit => {
+                        self.save();
+                        std::process::exit(0);
+                    }
+                }
+            }
+            return;
+        }
+        if tray_ready {
+            if close_requested {
+                if recreate {
+                    // Let the window close so it disappears from the taskbar
+                    // and alt-tab list; run_desktop keeps the app alive and
+                    // opens a fresh window on tray/alarm activation.
+                    self.desktop_hidden = true;
+                } else {
+                    self.hide_desktop_window(ctx);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                }
+            }
+            if !recreate && minimized && !self.desktop_minimized_prev && !self.desktop_hidden {
+                self.hide_desktop_window(ctx);
+            }
+            for action in actions {
+                match action {
+                    crate::platform::TrayAction::Toggle => {
+                        if tray_toggle_shows_window(true, self.desktop_hidden, minimized) {
+                            self.show_desktop_window(ctx);
+                        } else {
+                            self.hide_desktop_window(ctx);
+                        }
+                    }
+                    crate::platform::TrayAction::Show => self.show_desktop_window(ctx),
+                    crate::platform::TrayAction::Quit => {
+                        self.save();
+                        std::process::exit(0);
+                    }
+                }
+            }
+        }
+        self.desktop_minimized_prev = minimized;
+    }
+
+    pub(crate) fn show_desktop_window(&mut self, ctx: &Context) {
+        if self.desktop_window_detached {
+            self.desktop_show_requested = true;
+            return;
+        }
+        self.desktop_hidden = false;
+        crate::platform::show_desktop_window(ctx);
+    }
+
+    pub(crate) fn hide_desktop_window(&mut self, ctx: &Context) {
+        if self.desktop_window_detached {
+            return;
+        }
+        self.desktop_hidden = true;
+        if crate::platform::desktop_window_recreate_required() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            crate::platform::hide_desktop_window(ctx);
+        }
+    }
+
+    fn schedule_background_repaint(&self, ctx: &Context) {
+        if self.route == Route::PlayAlarm || self.task.show || self.any_modal_open() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        } else if !self.toasts.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else if self.session == SessionStatus::Valid || self.session == SessionStatus::Activate {
+            let mut repaint_ms = 1000;
+            if let Some((_, due)) = self.scheduled_alarm {
+                let remaining = (due - Local::now().timestamp_millis()).max(0) as u64;
+                repaint_ms = repaint_ms.min(remaining.max(25));
+            }
+            ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+        } else if crate::platform::desktop_tray_available()
+            && crate::platform::desktop_window_hide_supported()
+        {
+            // Poll the viewport minimized state even on screens without an
+            // active alarm/session repaint loop, so minimize-to-tray reacts.
+            ctx.request_repaint_after(Duration::from_millis(1000));
+        }
+    }
+
+    fn any_modal_open(&self) -> bool {
+        self.settings.show
+            || self.colors.open
+            || self.profile.open
+            || self.user_menu.show
+            || self.user_menu.show_about
+            || self.user_menu.show_logout
+            || self.user_menu.show_clear_settings
+            || self.user_menu.show_change_colors
+            || self.user_menu.show_admin_login
+            || self.show_server
+            || self.show_forgot
+            || self.show_resend
+            || self.show_device_menu
+            || self.add_device.open
+            || self.edit_device.open
+            || self.delete_device.open
+            || self.alarm_editor.open
+            || self.delete_alarm.open
+            || self.qr.pair_open
+            || self.qr.login_open
+            || self.emoji.picker_open
+            || self.task.show
+    }
+}
+
+pub(crate) fn animations_enabled() -> bool {
+    !matches!(
+        std::env::var("UNTAMO_REDUCED_MOTION").as_deref(),
+        Ok("1" | "true" | "TRUE" | "yes" | "on")
+    )
+}
+
+pub(crate) fn tray_toggle_shows_window(
+    hide_supported: bool,
+    hidden: bool,
+    minimized: bool,
+) -> bool {
+    !hide_supported || hidden || minimized
+}
+
+struct SharedAppWindow {
+    app: Arc<std::sync::Mutex<UntamoApp>>,
+}
+
+fn lock_app(app: &Arc<std::sync::Mutex<UntamoApp>>) -> std::sync::MutexGuard<'_, UntamoApp> {
+    app.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl eframe::App for SharedAppWindow {
+    fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        let mut app = lock_app(&self.app);
+        <UntamoApp as eframe::App>::logic(&mut app, ctx, frame);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let mut app = lock_app(&self.app);
+        <UntamoApp as eframe::App>::ui(&mut app, ui, frame);
+    }
+}
+
+pub fn run_desktop() -> eframe::Result {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+    let app_cell: Rc<RefCell<Option<Arc<std::sync::Mutex<UntamoApp>>>>> =
+        Rc::new(RefCell::new(None));
+    loop {
+        let mut viewport = egui::ViewportBuilder::default()
+            .with_title("Untamo")
+            .with_app_id("untamo")
+            .with_inner_size([1000.0, 800.0])
+            .with_min_inner_size([410.0, 600.0]);
+        if let Some(icon) = crate::platform::desktop_app_icon() {
+            viewport = viewport.with_icon(icon);
+        }
+        let options = eframe::NativeOptions {
+            viewport,
+            renderer: eframe::Renderer::Wgpu,
+            ..Default::default()
+        };
+        let cell = app_cell.clone();
+        let result = eframe::run_native(
+            "Untamo",
+            options,
+            Box::new(move |cc| {
+                crate::platform::set_desktop_tray_context(Some(cc.egui_ctx.clone()));
+                let existing = cell.borrow().clone();
+                let app = if let Some(existing) = existing {
+                    {
+                        let mut guard = lock_app(&existing);
+                        guard.on_window_reopened(&cc.egui_ctx);
+                    }
+                    existing
+                } else {
+                    let app = Arc::new(std::sync::Mutex::new(UntamoApp::new(cc)));
+                    *cell.borrow_mut() = Some(app.clone());
+                    app
+                };
+                #[cfg(target_os = "linux")]
+                if let Some(window) = cc.winit_window()
+                    && let Err(err) = crate::platform::apply_desktop_window_icon(window)
+                {
+                    tracing::debug!("Wayland toplevel icon not set: {err}");
+                }
+                Ok(Box::new(SharedAppWindow { app }))
+            }),
+        );
+        result?;
+        let Some(shared) = app_cell.borrow().clone() else {
+            return Ok(());
+        };
+        let should_hide = {
+            let guard = lock_app(&shared);
+            guard.desktop_hidden
+        };
+        if !should_hide {
+            return Ok(());
+        }
+
+        // The window has been destroyed so the app is no longer in the
+        // taskbar/alt-tab list. Keep background logic, audio, alarms and the
+        // tray alive until Show or an alarm requests a fresh window.
+        let dummy_ctx = egui::Context::default();
+        {
+            let mut guard = lock_app(&shared);
+            guard.enter_hidden_mode(&dummy_ctx);
+        }
+        crate::platform::set_desktop_tray_context(None);
+        loop {
+            {
+                let mut guard = lock_app(&shared);
+                guard.tick_background(&dummy_ctx);
+                if guard.desktop_show_requested {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+pub fn run_android(app: winit::platform::android::activity::AndroidApp) {
+    use std::sync::OnceLock;
+    use tracing_subscriber::prelude::*;
+
+    static LOGGING: OnceLock<()> = OnceLock::new();
+    LOGGING.get_or_init(|| {
+        let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,wgpu_hal=warn"));
+        let android_layer = paranoid_android::layer(env!("CARGO_PKG_NAME"))
+            .with_ansi(false)
+            .with_thread_names(true);
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(android_layer)
+            .init();
+    });
+
+    // SAFETY: android_main runs before eframe/wgpu spawn threads for this
+    // process and this is the only place that sets these process env vars.
+    unsafe {
+        std::env::set_var("RUST_BACKTRACE", "full");
+        std::env::set_var("WGPU_BACKEND", "vulkan");
+        if std::env::var_os("UNTAMO_EGUI_STATE").is_none()
+            && let Some(dir) = app.internal_data_path()
+        {
+            let path = dir.join("untamo-egui").join("state.json");
+            std::env::set_var("UNTAMO_EGUI_STATE", path);
+        }
+    }
+
+    let platform_app = app.clone();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_title("Untamo"),
+        renderer: eframe::Renderer::Wgpu,
+        android_app: Some(app),
+        ..Default::default()
+    };
+    if let Err(err) = eframe::run_native(
+        "Untamo",
+        options,
+        Box::new(move |cc| {
+            crate::platform::init_android(platform_app, cc.egui_ctx.clone());
+            Ok(Box::new(UntamoApp::new(cc)))
+        }),
+    ) {
+        tracing::error!("Android eframe run failed: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_alarm(id: &str, modified: i64, offline: bool) -> Alarm {
+        let mut alarm = Alarm::new_draft(Some("dev-1"), Local::now());
+        alarm.id = id.to_owned();
+        alarm.modified = modified;
+        alarm.offline = offline;
+        alarm
+    }
+
+    #[test]
+    fn merges_offline_alarms_and_edits_against_server_snapshot() {
+        let original = test_alarm("a", 100, false);
+        let local_edit = test_alarm("a", 200, true);
+        let stale_local_edit = test_alarm("b", 50, true);
+        let server_b = test_alarm("b", 100, false);
+        let local_new = test_alarm("newOFFLINE", 300, true);
+        let deleted_server = test_alarm("gone", 10, true);
+
+        let result = merge_server_alarms(
+            vec![
+                local_edit.clone(),
+                stale_local_edit,
+                local_new.clone(),
+                deleted_server,
+            ],
+            vec![original, server_b],
+        );
+        assert_eq!(result.alarms.len(), 3);
+        let a = result.alarms.iter().find(|a| a.id == "a").unwrap();
+        assert!(a.offline);
+        assert_eq!(a.modified, 200);
+        let b = result.alarms.iter().find(|b| b.id == "b").unwrap();
+        assert!(!b.offline);
+        assert_eq!(b.modified, 100);
+        assert!(result.alarms.iter().any(|a| a.id == "newOFFLINE"));
+        assert!(!result.alarms.iter().any(|a| a.id == "gone"));
+        assert_eq!(result.offline_edits.len(), 1);
+        assert_eq!(result.offline_edits[0].id, "a");
+        assert_eq!(result.offline_inserts.len(), 1);
+        assert_eq!(result.offline_inserts[0].id, local_new.id);
+    }
+
+    #[test]
+    fn tray_toggle_shows_hidden_minimized_or_wayland_windows() {
+        assert!(tray_toggle_shows_window(true, true, false));
+        assert!(tray_toggle_shows_window(true, false, true));
+        assert!(!tray_toggle_shows_window(true, false, false));
+        assert!(tray_toggle_shows_window(false, false, false));
+    }
+}

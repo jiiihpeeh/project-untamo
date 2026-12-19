@@ -1,0 +1,398 @@
+use chrono::{Datelike, Local};
+use eframe::egui::{self, Color32, Context, Grid, Pos2, RichText, Sense, Shape, Stroke, Ui};
+
+use crate::app::UntamoApp;
+use crate::ui::icons::Icon;
+use crate::ui::theme::{self, Palette};
+use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
+
+pub(crate) fn parse_iso_date(value: &str) -> Option<[u16; 3]> {
+    let value = value.trim();
+    let mut parts = value.split('-');
+    let year = parts.next()?;
+    let month = parts.next()?;
+    let day = parts.next()?;
+    if parts.next().is_some()
+        || year.len() != 4
+        || month.len() != 2
+        || day.len() != 2
+        || !year.bytes().all(|b| b.is_ascii_digit())
+        || !month.bytes().all(|b| b.is_ascii_digit())
+        || !day.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let year: u16 = year.parse().ok()?;
+    let month: u16 = month.parse().ok()?;
+    let day: u16 = day.parse().ok()?;
+    if year == 0 || !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    Some([year, month, day])
+}
+
+pub(crate) fn today_iso_date() -> [u16; 3] {
+    let now = Local::now();
+    [now.year() as u16, now.month() as u16, now.day() as u16]
+}
+
+fn days_in_month(year: u16, month: u16) -> u16 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+fn is_leap_year(year: u16) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+}
+
+// Geometry and colours mirror `react-circular-slider-svg` as used by the
+// reference `ClockWindow`: 125px SVG, 4px track, 20px reserved shadow band,
+// 8px white handle, value 0 at the bottom increasing clockwise.
+const SLIDER_SIZE: f32 = 125.0;
+const SLIDER_TRACK_WIDTH: f32 = 4.0;
+const SLIDER_SHADOW_WIDTH: f32 = 20.0;
+const SLIDER_TRACK_INNER_RADIUS: f32 = SLIDER_SIZE / 2.0 - SLIDER_TRACK_WIDTH - SLIDER_SHADOW_WIDTH;
+const SLIDER_TRACK_RADIUS: f32 = SLIDER_TRACK_INNER_RADIUS + SLIDER_TRACK_WIDTH / 2.0;
+const SLIDER_HANDLE_RADIUS: f32 = 8.0;
+
+const HOURS_ARC_COLOR: Color32 = Color32::from_rgb(0x66, 0x99, 0x00);
+const HOURS_BG_COLOR: Color32 = Color32::from_rgb(0xaa, 0xaa, 0xaa);
+const MINUTES_ARC_COLOR: Color32 = Color32::from_rgb(0x00, 0x00, 0xff);
+const MINUTES_BG_COLOR: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
+
+/// Clockwise angle from the bottom (6 o'clock) in `[0, TAU)`.
+fn slider_angle_at(center: Pos2, pos: Pos2) -> f32 {
+    let dx = pos.x - center.x;
+    let dy = pos.y - center.y;
+    let mut angle = (-dx).atan2(dy);
+    if angle < 0.0 {
+        angle += std::f32::consts::TAU;
+    }
+    angle
+}
+
+fn slider_point(center: Pos2, radius: f32, angle: f32) -> Pos2 {
+    center + egui::vec2(-angle.sin() * radius, angle.cos() * radius)
+}
+
+fn paint_slider_arc(painter: &egui::Painter, center: Pos2, start: f32, end: f32, color: Color32) {
+    if end <= start {
+        return;
+    }
+    let span = end - start;
+    let steps = (((span / std::f32::consts::TAU) * 128.0).ceil() as usize).max(2);
+    let mut points = Vec::with_capacity(steps + 1);
+    for index in 0..=steps {
+        let angle = start + span * (index as f32 / steps as f32);
+        points.push(slider_point(center, SLIDER_TRACK_RADIUS, angle));
+    }
+    painter.add(Shape::line(points, Stroke::new(SLIDER_TRACK_WIDTH, color)));
+    let cap = SLIDER_TRACK_WIDTH / 2.0;
+    painter.circle_filled(slider_point(center, SLIDER_TRACK_RADIUS, start), cap, color);
+    painter.circle_filled(slider_point(center, SLIDER_TRACK_RADIUS, end), cap, color);
+}
+
+fn paint_slider_background(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let steps = 128;
+    let points = (0..steps)
+        .map(|index| {
+            let angle = std::f32::consts::TAU * index as f32 / steps as f32;
+            slider_point(center, SLIDER_TRACK_RADIUS, angle)
+        })
+        .collect();
+    painter.add(Shape::closed_line(
+        points,
+        Stroke::new(SLIDER_TRACK_WIDTH, color),
+    ));
+}
+
+fn paint_slider_handle(painter: &egui::Painter, center: Pos2) {
+    // Approximate the SVG handle's 25%-black Gaussian drop shadow
+    // (`feGaussianBlur stdDeviation=5`) with stacked translucent discs.
+    let mut previous_alpha = 0.0f32;
+    for step in 0..=22 {
+        let radius = 19.0 - step as f32 * 0.5;
+        let distance = (radius - SLIDER_HANDLE_RADIUS).max(0.0);
+        let target_alpha = 0.125 * (-(distance * (0.18 + 0.01 * distance))).exp();
+        let alpha = ((target_alpha - previous_alpha) / (1.0 - previous_alpha)).max(0.0);
+        if alpha > 0.001 {
+            painter.circle_filled(
+                center,
+                radius,
+                Color32::from_rgba_unmultiplied(0, 0, 0, (alpha * 255.0).round() as u8),
+            );
+        }
+        previous_alpha = target_alpha;
+    }
+    painter.circle_filled(center, SLIDER_HANDLE_RADIUS, Color32::WHITE);
+}
+
+fn circular_slider(
+    ui: &mut Ui,
+    value: &mut f32,
+    max: f32,
+    arc_color: Color32,
+    background_color: Color32,
+) {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(SLIDER_SIZE, SLIDER_SIZE),
+        Sense::click_and_drag(),
+    );
+    let center = rect.center();
+    if let Some(pos) = response.interact_pointer_pos() {
+        let t = slider_angle_at(center, pos) / std::f32::consts::TAU;
+        *value = t * max;
+    }
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        paint_slider_background(painter, center, background_color);
+        let t = (*value / max).clamp(0.0, 1.0);
+        let angle = t * std::f32::consts::TAU;
+        if angle > 0.0001 {
+            paint_slider_arc(painter, center, 0.0, angle, arc_color);
+        }
+        let handle = slider_point(center, SLIDER_TRACK_RADIUS, angle);
+        paint_slider_handle(painter, handle);
+    }
+}
+
+fn spin_button_height(ui: &Ui, label: &str) -> f32 {
+    let number_height = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::bold_font(32.0), Color32::WHITE)
+        .size()
+        .y;
+    // Two buttons plus the 4px gap should equal the big number's line height.
+    ((number_height - 4.0) / 2.0).max(16.0)
+}
+
+fn number_control(ui: &mut Ui, p: &Palette, value: &mut f32, clock24: bool) {
+    let display_hours = (*value).floor().clamp(0.0, 23.0) as i64;
+    let label = if clock24 {
+        format!("{:02}", display_hours)
+    } else {
+        format!("{:02}", untamo_core::domain::h24_to_h12(display_hours))
+    };
+    let button_height = spin_button_height(ui, &label);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.label(
+            RichText::new(label)
+                .font(theme::bold_font(32.0))
+                .color(p.base_content),
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if widgets::icon_button_natural_sized(
+                ui,
+                p,
+                Icon::ChevronUp,
+                ButtonVariant::Default,
+                ButtonSize::Sm,
+                16.0,
+                button_height,
+            )
+            .clicked()
+            {
+                *value = ((display_hours + 1).rem_euclid(24)) as f32;
+            }
+            if widgets::icon_button_natural_sized(
+                ui,
+                p,
+                Icon::ChevronDown,
+                ButtonVariant::Default,
+                ButtonSize::Sm,
+                16.0,
+                button_height,
+            )
+            .clicked()
+            {
+                *value = ((display_hours + 23).rem_euclid(24)) as f32;
+            }
+        });
+    });
+}
+
+fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32) {
+    let display_minutes = (*value).floor().clamp(0.0, 59.0) as i64;
+    let label = format!("{display_minutes:02}");
+    let button_height = spin_button_height(ui, &label);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.label(
+            RichText::new(label)
+                .font(theme::bold_font(32.0))
+                .color(p.base_content),
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if widgets::icon_button_natural_sized(
+                ui,
+                p,
+                Icon::ChevronUp,
+                ButtonVariant::Default,
+                ButtonSize::Sm,
+                16.0,
+                button_height,
+            )
+            .clicked()
+            {
+                *value = ((display_minutes + 1).rem_euclid(60)) as f32;
+            }
+            if widgets::icon_button_natural_sized(
+                ui,
+                p,
+                Icon::ChevronDown,
+                ButtonVariant::Default,
+                ButtonSize::Sm,
+                16.0,
+                button_height,
+            )
+            .clicked()
+            {
+                *value = ((display_minutes + 59).rem_euclid(60)) as f32;
+            }
+        });
+    });
+}
+
+impl UntamoApp {
+    pub(crate) fn open_time_picker(&mut self) {
+        let time = self.alarm_editor.alarm.time;
+        self.alarm_editor.picker_hours = time[0] as f32;
+        self.alarm_editor.picker_minutes = time[1] as f32;
+        self.alarm_editor.timepicker_open = true;
+    }
+
+    pub(crate) fn show_time_picker_modal(&mut self, ctx: &Context, p: &Palette) {
+        if !self.alarm_editor.open || !self.alarm_editor.timepicker_open {
+            return;
+        }
+        let clock24 = self.state.clock24;
+        let mut hours = self.alarm_editor.picker_hours;
+        let mut minutes = self.alarm_editor.picker_minutes;
+        let mut accepted = false;
+        let outcome = widgets::modal(ctx, p, "clock-window", 400.0, 380.0, |ui| {
+            let mut close = widgets::modal_header(ui, p, "Set Time", 18.0);
+            ui.add_space(6.0);
+            Grid::new("clock_window_grid")
+                .num_columns(3)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        circular_slider(ui, &mut hours, 24.0, HOURS_ARC_COLOR, HOURS_BG_COLOR);
+                    });
+                    ui.label("");
+                    ui.vertical_centered(|ui| {
+                        circular_slider(
+                            ui,
+                            &mut minutes,
+                            60.0,
+                            MINUTES_ARC_COLOR,
+                            MINUTES_BG_COLOR,
+                        );
+                    });
+                    ui.end_row();
+
+                    ui.vertical_centered(|ui| {
+                        number_control(ui, p, &mut hours, clock24);
+                    });
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(":")
+                                .font(theme::bold_font(30.0))
+                                .color(p.base_content),
+                        );
+                    });
+                    ui.vertical_centered(|ui| {
+                        minute_control(ui, p, &mut minutes);
+                        if !clock24 {
+                            ui.label(
+                                RichText::new(if hours.floor() >= 12.0 { "PM" } else { "AM" })
+                                    .font(theme::bold_font(15.0))
+                                    .color(p.base_content),
+                            );
+                        }
+                    });
+                    ui.end_row();
+                });
+            ui.add_space(14.0);
+            widgets::modal_actions(ui, |ui| {
+                if widgets::button(ui, p, "OK", ButtonVariant::Primary, ButtonSize::Md).clicked() {
+                    accepted = true;
+                    close = true;
+                }
+                if widgets::button(ui, p, "Cancel", ButtonVariant::Ghost, ButtonSize::Md).clicked()
+                {
+                    close = true;
+                }
+            });
+            close
+        });
+        let closed = outcome.close || outcome.inner;
+        if closed {
+            if accepted {
+                let hour = (hours.floor() as i64).clamp(0, 23) as u8;
+                let minute = (minutes.floor() as i64).clamp(0, 59) as u8;
+                self.alarm_editor.alarm.time = [hour, minute];
+            }
+            self.alarm_editor.timepicker_open = false;
+        } else {
+            // Keep slider/arrow changes between frames; `hours`/`minutes` are
+            // only frame-local copies of the picker state.
+            self.alarm_editor.picker_hours = hours;
+            self.alarm_editor.picker_minutes = minutes;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slider_angle_is_zero_at_bottom_and_increases_clockwise() {
+        let center = Pos2::new(62.5, 62.5);
+        let bottom = slider_point(center, 40.5, 0.0);
+        let left = slider_point(center, 40.5, std::f32::consts::FRAC_PI_2);
+        let top = slider_point(center, 40.5, std::f32::consts::PI);
+        let right = slider_point(center, 40.5, std::f32::consts::TAU * 0.75);
+        assert!((bottom.x - 62.5).abs() < 1e-4);
+        assert!((bottom.y - 103.0).abs() < 1e-4);
+        assert!((left.x - 22.0).abs() < 1e-4);
+        assert!((left.y - 62.5).abs() < 1e-4);
+        assert!((top.y - 22.0).abs() < 1e-4);
+        assert!((right.x - 103.0).abs() < 1e-4);
+        assert!(slider_angle_at(center, bottom) < 1e-5);
+        assert!((slider_angle_at(center, left) - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        assert!((slider_angle_at(center, top) - std::f32::consts::PI).abs() < 1e-5);
+        assert!((slider_angle_at(center, right) - std::f32::consts::TAU * 0.75).abs() < 1e-5);
+    }
+
+    #[test]
+    fn slider_track_geometry_matches_reference_125px_svg() {
+        assert!((SLIDER_TRACK_INNER_RADIUS - 38.5).abs() < 1e-4);
+        assert!((SLIDER_TRACK_RADIUS - 40.5).abs() < 1e-4);
+        assert!((SLIDER_TRACK_RADIUS + SLIDER_TRACK_WIDTH / 2.0 - 42.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn parses_strict_iso_dates_and_leap_years() {
+        assert_eq!(parse_iso_date("2026-12-19"), Some([2026, 12, 19]));
+        assert_eq!(parse_iso_date("2024-02-29"), Some([2024, 2, 29]));
+        assert_eq!(parse_iso_date("2026-02-29"), None);
+        assert_eq!(parse_iso_date("2026-13-01"), None);
+        assert_eq!(parse_iso_date("2026-1-01"), None);
+        assert_eq!(parse_iso_date("0000-01-01"), None);
+        assert_eq!(parse_iso_date("not-a-date"), None);
+    }
+}

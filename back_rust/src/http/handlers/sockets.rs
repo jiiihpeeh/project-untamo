@@ -1,0 +1,150 @@
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use futures_util::{SinkExt, StreamExt};
+use laravel::http::{Response, StatusCode};
+use laravel::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::http::auth::find_session_by_ws_token;
+use crate::http::handlers::auth::RegisterRequest;
+use crate::http::response::message;
+use crate::models::User;
+use crate::services::ws_hub::WsHub;
+use crate::support::is_valid_email;
+use crate::support::strength::{check_registration_password, estimate};
+use crate::support::token::WS_TOKEN_STRING_LENGTH;
+
+#[derive(Debug, Deserialize)]
+pub struct ActionParams {
+    pub token: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisterWsResponse {
+    pub form_pass: bool,
+    pub server_minimum: f64,
+    pub guesses: f64,
+    pub score: u8,
+    pub feed_back: Vec<String>,
+}
+
+pub async fn action(hub: Inject<WsHub>, Params(param): Params<ActionParams>, ws: WebSocketUpgrade) -> Response {
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    if param.token.len() < WS_TOKEN_STRING_LENGTH as usize {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    let found = match find_session_by_ws_token(&param.token).await {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::error!(%error, "failed to look up websocket session");
+            return message(401, "Unauthorized");
+        }
+    };
+    let Some((session, user)) = found else {
+        return message(401, "Unauthorized");
+    };
+
+    let hub = (*hub).clone();
+    let token = session.ws_token;
+    let user_id = user.id;
+    let ws_pair = session.ws_pair;
+
+    let response = ws.on_upgrade(move |socket| async move {
+        hub.serve_action(socket, token, user_id, ws_pair).await;
+    });
+    Response::from_http(response)
+}
+
+pub async fn register_check(ws: WebSocketUpgrade) -> Response {
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _worker = laravel::task::spawn(async move {
+        if let Ok(socket) = rx.await {
+            serve_register(socket).await;
+        }
+    });
+
+    let response = ws.on_upgrade(move |socket| async move {
+        let _ = tx.send(socket);
+    });
+    Response::from_http(response)
+}
+
+async fn serve_register(socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+
+    while let Some(message) = stream.next().await {
+        match message {
+            Ok(Message::Text(text)) => {
+                let request: RegisterRequest = serde_json::from_str(text.as_str()).unwrap_or_default();
+                let mut response = handle_register_message(&request).await;
+
+                if !is_valid_email(&request.email) {
+                    response.form_pass = false;
+                    response.feed_back.push("Email is not valid".to_owned());
+                } else if response.form_pass {
+                    let exists = User::query()
+                        .filter(User::email.eq(&request.email))
+                        .first()
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some();
+                    if exists {
+                        response.form_pass = false;
+                        response.feed_back.push("Email is already in use".to_owned());
+                    }
+                }
+
+                if let Ok(json) = serde_json::to_string(&response)
+                    && sink.send(Message::Text(json.into())).await.is_err()
+                {
+                    break;
+                }
+            }
+            Ok(Message::Ping(data)) => {
+                if sink.send(Message::Pong(data)).await.is_err() {
+                    break;
+                }
+            }
+            Ok(Message::Close(_)) | Err(_) => break,
+            _ => {}
+        }
+    }
+}
+
+async fn handle_register_message(request: &RegisterRequest) -> RegisterWsResponse {
+    let password_check = check_registration_password(
+        &request.password,
+        &request.email,
+        &request.first_name,
+        &request.last_name,
+    );
+    let estimate = estimate(&request.password);
+    let mut response = RegisterWsResponse {
+        form_pass: password_check,
+        server_minimum: 1_000_000_000.0,
+        guesses: estimate.guesses,
+        score: estimate.score,
+        feed_back: Vec::new(),
+    };
+
+    if request.password.len() < 6 {
+        response
+            .feed_back
+            .push("Password must be at least 6 characters long".to_owned());
+        response.form_pass = false;
+    }
+    if response.guesses < response.server_minimum {
+        response.feed_back.push("Password is too weak".to_owned());
+        response.form_pass = false;
+    }
+    if response.score < 3 {
+        response.feed_back.push("Password is too weak".to_owned());
+        response.form_pass = false;
+    }
+
+    response
+}
