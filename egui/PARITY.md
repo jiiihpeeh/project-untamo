@@ -30,9 +30,9 @@ Implemented in the first slice:
   inline AM/PM, wheel on time field) and validated `YYYY-MM-DD` date field; AlarmPop overlay with
   coming-up/edit/reset-snooze/time-left/add-alarm actions; offline alarm
   create/edit/toggle/snooze queueing and server merge/resync toasts.
-  Alarm cards match the DaisyUI card metrics: centered container
-  `mx-auto w-full max-w-[80%] px-4`, `card-body p-2` (8px padding) with 8px
-  child gap, 4px `mb-1` spacing, shadow-sm, centered baseline time/device/
+  Alarm cards match the DaisyUI card metrics: centered 80% content width
+  container, `card-body p-2` (8px padding) with 8px child gap, 4px `mb-1`
+  spacing, shadow-sm, centered header/column text and baseline time/device/
   occurrence columns (wrapping to additional lines when content is too wide),
   and the hover row (8px gap + `mt-2` + 1px black/10 top
   border + `pt-2`) with 12px semibold labels above `btn-xs` edit/delete and
@@ -174,7 +174,8 @@ Implemented in the first slice:
   live `front/` against a seeded temporary `back_rust` server with
   animations disabled. Known reference differences are documented there
   (updated native logo, native responsive narrow modals/forms, Android-only
-  settings rows, HTML/CSS vs egui painting).
+  settings rows, HTML/CSS vs egui painting). A comparison pass aligned alarm
+  card width/centering and the Log Out error-outline button with the reference.
 - `egui_kittest` wgpu snapshot harness: shared `UntamoApp::draw` plus a
   test-only constructor drives the real app under golden snapshots. 20
   snapshots cover login, register, activate, reset password, alarm list,
@@ -233,7 +234,10 @@ verification.
   worker and an egui preview texture instead of the browser `qr-scanner`
   library; manual token/JSON entry remains as a camera-less fallback. Desktop
   webcam scanning and Android runtime CAMERA permission + Camera2 preview are
-  verified.
+  verified. Android prefers the back-facing camera with a default-selector
+  fallback, bounds open/session/first-frame waits with timeouts and logs, and
+  accepts YUV_420_888 chroma plane lengths that end at the last sample byte
+  (fixing real-device previews stuck on "Starting camera…").
 - **Emoji picker placement:** the reference embeds emoji-mart inline below the
   input and lets the modal grow; our picker is an anchored floating panel below
   the field so the parent modal keeps its size. Data/categories/search/append

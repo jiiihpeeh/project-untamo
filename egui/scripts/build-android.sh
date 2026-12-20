@@ -29,20 +29,19 @@ NDK_PLATFORM="${NDK_PLATFORM:-26}"
 if [[ "$PROFILE" == "release" ]]; then
     CARGO_PROFILE_ARGS=(--release)
     GRADLE_TARGET="${GRADLE_TARGET:-assembleRelease}"
-    DEFAULT_ABI="arm64-v8a"
-    DEFAULT_SPLIT_ABIS=1
 else
     CARGO_PROFILE_ARGS=()
     GRADLE_TARGET="${GRADLE_TARGET:-assembleDebug}"
-    DEFAULT_ABI="x86_64"
-    DEFAULT_SPLIT_ABIS=0
 fi
-ABI_SPLITS="${ABI_SPLITS:-$DEFAULT_SPLIT_ABIS}"
+# Build all supported Android ABIs at once by default and emit one split APK
+# per ABI. Pass explicit ABI names to limit the build, or ABI_SPLITS=0 for a
+# single universal APK.
+ABI_SPLITS="${ABI_SPLITS:-1}"
 
 if [[ $# -gt 0 ]]; then
     ABIS=("$@")
 else
-    ABIS=("$DEFAULT_ABI")
+    ABIS=(arm64-v8a armeabi-v7a x86_64)
 fi
 
 NDK_BIN_DIR="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -mindepth 1 -maxdepth 2 -type d -name bin | head -1)"
@@ -94,13 +93,19 @@ cd "$ANDROID_DIR"
 
 OUTPUT_DIR="$ANDROID_DIR/app/build/outputs"
 echo "Android build complete (profile=$PROFILE, ABIs=${ABIS[*]})."
-if [[ -d "$OUTPUT_DIR/apk/$PROFILE" ]]; then
-    for apk in "$OUTPUT_DIR/apk/$PROFILE"/*.apk; do
-        [[ -f "$apk" ]] && echo "  APK: $apk"
-    done
-fi
-if [[ -d "$OUTPUT_DIR/bundle/$PROFILE" ]]; then
-    for aab in "$OUTPUT_DIR/bundle/$PROFILE"/*.aab; do
-        [[ -f "$aab" ]] && echo "  AAB: $aab"
-    done
-fi
+case "$GRADLE_TARGET" in
+    *[Bb]undle*)
+        if [[ -d "$OUTPUT_DIR/bundle/$PROFILE" ]]; then
+            for aab in "$OUTPUT_DIR/bundle/$PROFILE"/*.aab; do
+                [[ -f "$aab" ]] && echo "  AAB: $aab"
+            done
+        fi
+        ;;
+    *)
+        if [[ -d "$OUTPUT_DIR/apk/$PROFILE" ]]; then
+            for apk in "$OUTPUT_DIR/apk/$PROFILE"/*.apk; do
+                [[ -f "$apk" ]] && echo "  APK: $apk"
+            done
+        fi
+        ;;
+esac

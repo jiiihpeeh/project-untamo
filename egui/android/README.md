@@ -11,25 +11,33 @@ export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" # or let the script au
 rustup target add x86_64-linux-android aarch64-linux-android
 cargo install cargo-ndk --locked
 
-# From the repository root
-./egui/scripts/build-android.sh x86_64
-adb install -r egui/android/app/build/outputs/apk/debug/app-debug.apk
+# From the repository root: builds split APKs for arm64-v8a, armeabi-v7a,
+# and x86_64 in one run.
+./egui/scripts/build-android.sh
+adb install -r egui/android/app/build/outputs/apk/debug/app-x86_64-debug.apk
 adb shell am start -n com.untamo.app/.MainActivity
+
+# Or build just one ABI (output: app-x86_64-debug.apk)
+./egui/scripts/build-android.sh x86_64
 ```
 
 `build-android.sh` accepts Android ABI names (`arm64-v8a`, `arm64-v8a x86_64`,
-etc.). It runs `cargo-ndk --locked`, copies `libuntamo_egui.so` and the NDK's
-`libc++_shared.so` into `app/src/main/jniLibs/<abi>/`, strips debug symbols,
-and invokes Gradle. Debug builds default to `x86_64` and produce a single
-installable `app-debug.apk`.
+etc.). With no ABI arguments it builds all supported ABIs at once
+(`arm64-v8a armeabi-v7a x86_64`) and, with the default `ABI_SPLITS=1`, emits a
+separate installable APK per ABI. It runs `cargo-ndk --locked`, copies
+`libuntamo_egui.so` and the NDK's `libc++_shared.so` into
+`app/src/main/jniLibs/<abi>/`, strips debug symbols, and invokes Gradle.
+`ABI_SPLITS=0` produces a single universal APK instead (`app-debug.apk` /
+`app-release-unsigned.apk`).
 
 ### Release / arm64 packaging
 
 ```bash
-# Release arm64 APK (default release ABI; R8 minify + resource shrinking)
-PROFILE=release ./egui/scripts/build-android.sh arm64-v8a
+# Release split APKs for all supported ABIs in one run
+# (arm64-v8a, armeabi-v7a, x86_64; R8 minify + resource shrinking)
+PROFILE=release ./egui/scripts/build-android.sh
 
-# Per-ABI split APKs (release defaults to ABI_SPLITS=1)
+# Only specific ABIs
 PROFILE=release ./egui/scripts/build-android.sh arm64-v8a x86_64
 
 # Android App Bundle for Play (all built ABIs inside the bundle)
@@ -39,9 +47,11 @@ PROFILE=release GRADLE_TARGET=bundleRelease \
 
 Outputs:
 
-- `egui/android/app/build/outputs/apk/debug/app-debug.apk`
+- `egui/android/app/build/outputs/apk/debug/app-<abi>-debug.apk`
+  (or `app-debug.apk` with `ABI_SPLITS=0`)
 - `egui/android/app/build/outputs/apk/release/app-<abi>-release.apk`
-  (or `app-<abi>-release-unsigned.apk` when no release keystore is configured)
+  (or `app-<abi>-release-unsigned.apk` when no release keystore is configured;
+  `app-release-unsigned.apk` with `ABI_SPLITS=0`)
 - `egui/android/app/build/outputs/bundle/release/app-release.aab`
 
 Release builds use R8 (`isMinifyEnabled = true`, `isShrinkResources = true`)
@@ -72,11 +82,11 @@ debug keystore (`~/.android/debug.keystore`, alias `androiddebugkey`, password
 `-PuntamoVersionCode=... -PuntamoVersionName=...`; bump `versionCode`
 monotonically for every release.
 
-**ABI splits:** `ABI_SPLITS=1` (default for `PROFILE=release`) enables Gradle
-ABI splits for the ABIs present in `jniLibs`; `ABI_SPLITS=0` produces one
-universal APK. Debug builds default to `ABI_SPLITS=0` so
-`app-debug.apk` stays at the usual path. `arm64-v8a` is the required release
-ABI, `armeabi-v7a` is optional, and `x86_64` is for the emulator.
+**ABI splits:** `ABI_SPLITS=1` is the default for both debug and release
+builds and enables Gradle ABI splits for every ABI present in `jniLibs`.
+`ABI_SPLITS=0` produces one universal APK instead. `arm64-v8a` is the required
+release ABI, `armeabi-v7a` is optional, and `x86_64` is for the emulator; with
+no ABI arguments the script builds all three at once.
 
 - eframe uses `wgpu_no_default_features` plus explicit wgpu Vulkan/Metal/DX12
   features (no `glow` dependency).

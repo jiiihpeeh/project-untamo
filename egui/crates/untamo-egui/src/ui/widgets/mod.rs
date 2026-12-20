@@ -14,6 +14,7 @@ pub enum ButtonVariant {
     Ghost,
     Outline,
     Error,
+    ErrorOutline,
     Success,
     Warning,
     Info,
@@ -68,6 +69,7 @@ fn button_colors(p: &Palette, variant: ButtonVariant) -> (Color32, Color32, Opti
         ButtonVariant::Ghost => (Color32::TRANSPARENT, p.base_content, None),
         ButtonVariant::Outline => (Color32::TRANSPARENT, p.base_content, Some(p.border())),
         ButtonVariant::Error => (p.error, p.error_content, None),
+        ButtonVariant::ErrorOutline => (Color32::TRANSPARENT, p.error, Some(p.error)),
         ButtonVariant::Success => (p.success, p.success_content, None),
         ButtonVariant::Warning => (p.warning, p.warning_content, None),
         ButtonVariant::Info => (p.info, p.info_content, None),
@@ -190,14 +192,19 @@ pub fn button_sized(
         (p.disabled_bg, p.disabled_fg, Some(p.disabled_border))
     };
     let bg = if pressed {
-        if matches!(variant, ButtonVariant::Ghost | ButtonVariant::Outline) {
+        if matches!(
+            variant,
+            ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::ErrorOutline
+        ) {
             p.base_300
         } else {
             shade(base_bg, 0.84)
         }
     } else if hovered {
         match variant {
-            ButtonVariant::Ghost | ButtonVariant::Outline => p.base_200,
+            ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::ErrorOutline => {
+                p.base_200
+            }
             _ => shade(base_bg, 0.93),
         }
     } else {
@@ -247,14 +254,19 @@ pub fn icon_button(
         (p.disabled_bg, p.disabled_fg, Some(p.disabled_border))
     };
     let bg = if pressed {
-        if matches!(variant, ButtonVariant::Ghost | ButtonVariant::Outline) {
+        if matches!(
+            variant,
+            ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::ErrorOutline
+        ) {
             p.base_300
         } else {
             shade(base_bg, 0.84)
         }
     } else if hovered {
         match variant {
-            ButtonVariant::Ghost | ButtonVariant::Outline => p.base_200,
+            ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::ErrorOutline => {
+                p.base_200
+            }
             _ => shade(base_bg, 0.93),
         }
     } else {
@@ -358,14 +370,19 @@ fn icon_button_natural_impl(
         (p.disabled_bg, p.disabled_fg, Some(p.disabled_border))
     };
     let bg = if pressed {
-        if matches!(variant, ButtonVariant::Ghost | ButtonVariant::Outline) {
+        if matches!(
+            variant,
+            ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::ErrorOutline
+        ) {
             p.base_300
         } else {
             shade(base_bg, 0.84)
         }
     } else if hovered {
         match variant {
-            ButtonVariant::Ghost | ButtonVariant::Outline => p.base_200,
+            ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::ErrorOutline => {
+                p.base_200
+            }
             _ => shade(base_bg, 0.93),
         }
     } else {

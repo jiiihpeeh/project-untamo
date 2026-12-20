@@ -75,6 +75,7 @@ async function openPage({ width, height, theme, store }) {
 }
 
 async function shot(page, name, { theme, width, height, state }) {
+    await page.setViewport({ width, height, deviceScaleFactor: 1 });
     await delay(450);
     const file = path.join(OUT_DIR, `${name}.png`);
     await page.screenshot({ path: file });
@@ -143,7 +144,7 @@ try {
     await shot(loginPage, 'settings_light_desktop', {
         theme: 'light',
         width: 900,
-        height: 700,
+        height: 760,
         state: 'Settings modal open',
     });
     await loginPage.evaluate(() => window.__store.getState().setShowSettings(false));
@@ -153,7 +154,7 @@ try {
     await shot(loginPage, 'alarm_editor_light_desktop', {
         theme: 'light',
         width: 900,
-        height: 700,
+        height: 760,
         state: 'Add alarm modal open',
     });
     await loginPage.evaluate(() => window.__store.getState().setShowAddAlarm(false));
@@ -163,7 +164,7 @@ try {
     await shot(loginPage, 'alarm_colors_light_desktop', {
         theme: 'light',
         width: 900,
-        height: 700,
+        height: 760,
         state: 'Alarm colors modal open',
     });
     await loginPage.evaluate(() => window.__store.getState().setShowColor(false));
@@ -248,13 +249,25 @@ try {
     });
     await lightMobile.close();
 
-    // Register page (dark mobile, logged out).
+    // Register page (dark mobile, logged out). Navigator redirects direct
+    // loads to /login, so reach it through the navbar Register link.
     const registerPage = await openPage({ width: 390, height: 844, theme: 'dark' });
-    await registerPage.goto(`${FRONT_URL}/register`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 20000,
+    await registerPage.goto(FRONT_URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await registerPage.waitForFunction(() => location.pathname === '/login', { timeout: 15000 });
+    // Wait for the initial 600ms session validation cycle to settle so the
+    // Navigator does not redirect away from /register while capturing.
+    await delay(1300);
+    await registerPage.evaluate(() => {
+        window.history.pushState(null, '', '/register');
+        window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    await delay(800);
+    await registerPage.waitForFunction(
+        () =>
+            location.pathname === '/register' &&
+            document.body.innerText.includes('First name (Optional)'),
+        { timeout: 15000 },
+    );
+    await delay(400);
     await shot(registerPage, 'register_dark_mobile', {
         theme: 'dark',
         width: 390,

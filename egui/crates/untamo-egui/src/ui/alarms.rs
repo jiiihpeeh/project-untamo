@@ -86,9 +86,7 @@ impl UntamoApp {
         // 80% of the viewport width (capped to available width) with 16px
         // horizontal padding, and cards fill the resulting content width.
         let viewport_width = ui.ctx().content_rect().width();
-        let card_width = ((viewport_width * 0.8) - 32.0)
-            .max(120.0)
-            .min(ui.available_width());
+        let card_width = (viewport_width * 0.8).max(120.0).min(ui.available_width());
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), 0.0),
             Layout::top_down(egui::Align::Center),
@@ -280,42 +278,57 @@ impl UntamoApp {
                                         let strong_font = theme::bold_font(14.0);
                                         let timing_font = theme::regular_font(12.0);
                                         let header_width = ui.available_width();
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.set_max_width(header_width);
-                                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(format!(
-                                                        "{}: ",
-                                                        capitalize(alarm.occurrence.as_str())
-                                                    ))
-                                                    .font(header_font.clone())
-                                                    .color(text_color),
-                                                )
-                                                .wrap(),
+                                        let timing_color = text_color
+                                            .gamma_multiply(0.7 * action_open.clamp(0.0, 1.0));
+                                        let mut header_job = egui::text::LayoutJob::default();
+                                        header_job.wrap.max_width = header_width;
+                                        header_job.halign = egui::Align::Center;
+                                        header_job.append(
+                                            &format!("{}: ", capitalize(alarm.occurrence.as_str())),
+                                            0.0,
+                                            egui::TextFormat {
+                                                font_id: header_font.clone(),
+                                                color: text_color,
+                                                ..Default::default()
+                                            },
+                                        );
+                                        header_job.append(
+                                            &alarm.label,
+                                            0.0,
+                                            egui::TextFormat {
+                                                font_id: strong_font,
+                                                color: text_color,
+                                                ..Default::default()
+                                            },
+                                        );
+                                        if !timing.is_empty() {
+                                            header_job.append(
+                                                " ",
+                                                0.0,
+                                                egui::TextFormat {
+                                                    font_id: timing_font.clone(),
+                                                    color: timing_color,
+                                                    ..Default::default()
+                                                },
                                             );
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(alarm.label.clone())
-                                                        .font(strong_font)
-                                                        .color(text_color),
-                                                )
-                                                .wrap(),
+                                            header_job.append(
+                                                &timing,
+                                                0.0,
+                                                egui::TextFormat {
+                                                    font_id: timing_font,
+                                                    color: timing_color,
+                                                    ..Default::default()
+                                                },
                                             );
-                                            if !timing.is_empty() {
-                                                ui.add_space(4.0);
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(timing)
-                                                            .font(timing_font)
-                                                            .color(text_color.gamma_multiply(
-                                                                0.7 * action_open.clamp(0.0, 1.0),
-                                                            )),
-                                                    )
-                                                    .wrap(),
-                                                );
-                                            }
-                                        });
+                                        }
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(header_width, 0.0),
+                                            Layout::top_down(egui::Align::Center),
+                                            |ui| {
+                                                ui.set_width(header_width);
+                                                ui.add(egui::Label::new(header_job).wrap());
+                                            },
+                                        );
                                         ui.add_space(8.0);
 
                                         let (display_time, suffix) = if self.state.clock24 {
@@ -406,14 +419,14 @@ impl UntamoApp {
 
                                             ui.allocate_ui_with_layout(
                                                 egui::vec2(devices_col_w, row_h),
-                                                Layout::top_down(egui::Align::Min)
+                                                Layout::top_down(egui::Align::Center)
                                                     .with_main_align(egui::Align::Min),
                                                 |ui| {
                                                     ui.set_width(devices_col_w);
                                                     ui.add_space(text_offset);
                                                     ui.allocate_ui_with_layout(
                                                         egui::vec2(devices_col_w, heading_h),
-                                                        Layout::left_to_right(egui::Align::Center),
+                                                        Layout::top_down(egui::Align::Center),
                                                         |ui| {
                                                             ui.set_width(devices_col_w);
                                                             ui.set_height(heading_h);
@@ -439,14 +452,14 @@ impl UntamoApp {
 
                                             ui.allocate_ui_with_layout(
                                                 egui::vec2(occurrence_col_w, row_h),
-                                                Layout::top_down(egui::Align::Min)
+                                                Layout::top_down(egui::Align::Center)
                                                     .with_main_align(egui::Align::Min),
                                                 |ui| {
                                                     ui.set_width(occurrence_col_w);
                                                     ui.add_space(text_offset);
                                                     ui.allocate_ui_with_layout(
                                                         egui::vec2(occurrence_col_w, heading_h),
-                                                        Layout::left_to_right(egui::Align::Center),
+                                                        Layout::top_down(egui::Align::Center),
                                                         |ui| {
                                                             ui.set_width(occurrence_col_w);
                                                             ui.set_height(heading_h);

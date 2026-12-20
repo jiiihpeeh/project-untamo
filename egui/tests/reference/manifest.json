@@ -2,7 +2,7 @@
   "reference": "front/ (TypeScript + Preact + DaisyUI)",
   "frontendUrl": "http://127.0.0.1:5192",
   "serverUrl": "http://127.0.0.1:3002",
-  "capturedAt": "2026-12-20T14:45:44.425Z",
+  "capturedAt": "2026-12-20T14:58:37.059Z",
   "seed": {
     "user": "demo@example.com",
     "devices": [
@@ -57,7 +57,7 @@
       "name": "settings_light_desktop",
       "file": "settings_light_desktop.png",
       "width": 900,
-      "height": 700,
+      "height": 760,
       "theme": "light",
       "state": "Settings modal open"
     },
@@ -65,7 +65,7 @@
       "name": "alarm_editor_light_desktop",
       "file": "alarm_editor_light_desktop.png",
       "width": 900,
-      "height": 700,
+      "height": 760,
       "theme": "light",
       "state": "Add alarm modal open"
     },
@@ -73,7 +73,7 @@
       "name": "alarm_colors_light_desktop",
       "file": "alarm_colors_light_desktop.png",
       "width": 900,
-      "height": 700,
+      "height": 760,
       "theme": "light",
       "state": "Alarm colors modal open"
     },

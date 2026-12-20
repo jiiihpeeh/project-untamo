@@ -22,7 +22,10 @@ Date: 2026-12-19
       with animations disabled. Documented known differences (old TS logo,
       narrow Settings overflow in TS vs native responsive layout, dense TS Add
       Alarm grid vs native stacked form, Android-only settings rows); pixel
-      diff comparison remains manual.
+      diff comparison remains manual. Comparison pass aligned alarm-card width
+      (80% content-box reference width) and centered header/column text, and
+      changed the User Actions Log Out button to the reference error-outline
+      style.
 - [x] `egui_kittest` snapshot harness: `UntamoApp::draw` is shared with the
       desktop eframe loop and a test-only constructor drives the real app UI
       under wgpu snapshots. 20 checked-in golden snapshots cover login,
@@ -59,10 +62,11 @@ Date: 2026-12-19
       PNGs + anydpi-v26 XML), `version.properties` with env/Gradle version
       overrides, R8 minify + resource shrinking with JNI/GameActivity/
       WorkManager/Room keep rules, env-configured release signing, per-ABI
-      split APKs (`arm64-v8a` default release ABI, optional `armeabi-v7a`,
-      `x86_64` emulator) and AAB output, reproducible `--locked` build script
-      with output paths. Verified release x86_64 installs/launches on API 35
-      emulator and arm64-v8a release APK is a valid signed aarch64 package.
+      split APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64` all built at once by
+      default; `ABI_SPLITS=0` universal fallback) and AAB output, reproducible
+      `--locked` build script with output paths. Verified release x86_64
+      installs/launches on API 35 emulator and arm64-v8a release APK is a
+      valid signed aarch64 package.
 - [x] Android baseline background sync: WorkManager 15-minute periodic
       `BaselineSyncWorker` (network-constrained, always available regardless of
       push opt-in) plus on-demand one-time syncs, calling headless Rust
@@ -1246,10 +1250,11 @@ Android when logged in (record in `PARITY.md`).
       activate, reset password, alarms, settings, device options, alarm editor,
       welcome, play alarm, user menu, profile, alarm colors, about, QR
       login/pairing, add device, and delete alarm, plus admin/owner narrow
-      semantic tests (see progress snapshot). [ ] Complete a manual/pixel
-      comparison pass against the captured TS reference baseline with a
-      documented tolerance for font rasterisation/antialiasing; Android-only
-      push rows tested separately.
+      semantic tests (see progress snapshot). [ ] Complete the remaining
+      manual/pixel comparison pass against the captured TS reference baseline
+      (alarm-card width/centering and Log Out outline already aligned); document
+      tolerance for font rasterisation/antialiasing; Android-only push rows
+      tested separately.
 - [ ] Integration tests against a temp `back_rust` instance covering all REST
       endpoints, auth/activation/reset/QR, offline alarms, two-session WS sync,
       audio downloads, admin/owner flows, and push config/subscription flows.

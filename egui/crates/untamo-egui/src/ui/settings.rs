@@ -1107,7 +1107,7 @@ impl UntamoApp {
                     self.user_menu.show = false;
                     self.user_menu.show_admin_login = true;
                 }
-                if btn(ui, p, "Log Out", ButtonVariant::Error, true).clicked() {
+                if btn(ui, p, "Log Out", ButtonVariant::ErrorOutline, true).clicked() {
                     self.user_menu.show = false;
                     self.user_menu.show_logout = true;
                 }

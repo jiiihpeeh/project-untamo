@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use camera::{
-    CameraError, CameraErrorKind, CameraSystem, CaptureFormat, CaptureRequest, ColorRange,
-    DeviceSelector, Frame, FrameRate, NegotiationPriority, Orientation, PixelFormat, SessionEvent,
-    SessionState, SubscriptionOptions,
+    CameraError, CameraErrorKind, CameraFacing, CameraSystem, CaptureFormat, CaptureRequest,
+    ColorRange, DeviceSelector, Frame, FrameRate, NegotiationPriority, Orientation, PixelFormat,
+    SessionEvent, SessionState, SubscriptionOptions,
 };
 use tokio::sync::watch;
 
@@ -64,16 +64,50 @@ pub(crate) async fn run_qr_camera(
     events.send(AppEvent::CameraStopped { generation, error });
 }
 
+async fn open_camera(
+    system: &CameraSystem,
+    stop: &mut watch::Receiver<bool>,
+) -> Result<Option<camera::Device>, String> {
+    let timeout = Duration::from_secs(6);
+    let back = tokio::select! {
+        _ = wait_stop(stop) => return Ok(None),
+        result = system.open_timeout(DeviceSelector::Facing(CameraFacing::Back), timeout) => result,
+    };
+    match back {
+        Ok(device) => Ok(Some(device)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                CameraErrorKind::DeviceNotFound
+                    | CameraErrorKind::AmbiguousDevice
+                    | CameraErrorKind::UnsupportedTarget
+                    | CameraErrorKind::Timeout
+            ) =>
+        {
+            tracing::info!(
+                "qr camera: back-facing open failed ({error}); falling back to default selector"
+            );
+            let default = tokio::select! {
+                _ = wait_stop(stop) => return Ok(None),
+                result = system.open_timeout(DeviceSelector::Default, timeout) => result,
+            };
+            default.map(Some).map_err(|err| camera_error_message(&err))
+        }
+        Err(error) => Err(camera_error_message(&error)),
+    }
+}
+
 async fn scan_camera(
     generation: u64,
     stop: &mut watch::Receiver<bool>,
     events: &EventSender,
 ) -> Result<(), String> {
     let system = CameraSystem::new();
-    let mut device = tokio::select! {
-        _ = wait_stop(stop) => return Ok(()),
-        result = system.open(DeviceSelector::Default) => result.map_err(|err| camera_error_message(&err))?,
+    tracing::info!("qr camera: opening");
+    let Some(mut device) = open_camera(&system, stop).await? else {
+        return Ok(());
     };
+    tracing::info!("qr camera: opened {:?}", device.device().id);
     let request = CaptureRequest::builder()
         .preferred_resolution(640, 480)
         .preferred_formats([
@@ -88,10 +122,12 @@ async fn scan_camera(
         .startup_timeout(Duration::from_secs(5))
         .build()
         .map_err(|err| camera_error_message(&err))?;
+    tracing::info!("qr camera: starting session");
     let session = tokio::select! {
         _ = wait_stop(stop) => return Ok(()),
         result = device.start(request) => result.map_err(|err| camera_error_message(&err))?,
     };
+    tracing::info!("qr camera: session started");
     let result = scan_session(&session, generation, stop, events).await;
     let _ = session.close().await;
     result
@@ -108,14 +144,38 @@ async fn scan_session(
         .subscribe(SubscriptionOptions::latest().max_rate(max_rate))
         .map_err(|err| camera_error_message(&err))?;
     let mut session_events = session.events();
+    let first_frame_deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut received_frame = false;
+    let mut conversion_errors = 0usize;
     loop {
         tokio::select! {
             _ = wait_stop(stop) => return Ok(()),
+            _ = tokio::time::sleep_until(first_frame_deadline), if !received_frame => {
+                return Err("Timed out waiting for the camera to deliver frames.".to_owned());
+            }
             frame = frames.next() => {
                 let frame = frame.map_err(|err| camera_error_message(&err))?;
-                let Ok(image) = rgba_from_frame(&frame) else {
-                    continue;
+                let image = match rgba_from_frame(&frame) {
+                    Ok(image) => image,
+                    Err(error) => {
+                        conversion_errors += 1;
+                        if conversion_errors == 1 {
+                            tracing::warn!("qr camera: frame conversion failed: {error}");
+                        }
+                        if conversion_errors >= 4 {
+                            return Err(format!("Could not read camera frames: {error}"));
+                        }
+                        continue;
+                    }
                 };
+                if !received_frame {
+                    received_frame = true;
+                    tracing::info!(
+                        "qr camera: first frame {}x{}",
+                        image.width,
+                        image.height
+                    );
+                }
                 if let Some(code) = decode_qr(&image) {
                     events.send(AppEvent::CameraCode { generation, code });
                     return Ok(());
@@ -178,8 +238,9 @@ pub(crate) fn rgba_from_frame(frame: &Frame) -> Result<RgbaFrame, String> {
                 _ => 4,
             };
             let step = plane_layout.pixel_stride.max(channels);
-            let stride = plane_layout.row_stride.max(width * step);
-            validate_plane(plane, stride, width * step, height)?;
+            let row_bytes = (width.saturating_sub(1)) * step + channels;
+            let stride = plane_layout.row_stride.max(row_bytes);
+            validate_plane(plane, stride, row_bytes, height)?;
             let mut out = vec![0u8; width * height * 4];
             for y in 0..height {
                 let source_y = source_row(y, height, layout.bottom_up);
@@ -212,8 +273,9 @@ pub(crate) fn rgba_from_frame(frame: &Frame) -> Result<RgbaFrame, String> {
                 .first()
                 .ok_or_else(|| "Camera frame is missing plane metadata".to_owned())?;
             let step = plane_layout.pixel_stride.max(1);
-            let stride = plane_layout.row_stride.max(width * step);
-            validate_plane(plane, stride, width * step, height)?;
+            let row_bytes = (width.saturating_sub(1)) * step + 1;
+            let stride = plane_layout.row_stride.max(row_bytes);
+            validate_plane(plane, stride, row_bytes, height)?;
             let mut out = vec![0u8; width * height * 4];
             for y in 0..height {
                 let source_y = source_row(y, height, layout.bottom_up);
@@ -326,10 +388,15 @@ pub(crate) fn rgba_from_frame(frame: &Frame) -> Result<RgbaFrame, String> {
             let chroma_height = height.div_ceil(2);
             let u_step = u_layout.pixel_stride.max(1);
             let v_step = v_layout.pixel_stride.max(1);
-            let u_stride = u_layout.row_stride.max(chroma_width * u_step);
-            let v_stride = v_layout.row_stride.max(chroma_width * v_step);
-            validate_plane(u_plane, u_stride, chroma_width * u_step, chroma_height)?;
-            validate_plane(v_plane, v_stride, chroma_width * v_step, chroma_height)?;
+            // AImage_getPlaneData lengths end at the last sample byte, which
+            // for interleaved pixel_stride=2 U/V planes is one byte shorter
+            // than row_stride * height.
+            let u_row_bytes = (chroma_width.saturating_sub(1)) * u_step + 1;
+            let v_row_bytes = (chroma_width.saturating_sub(1)) * v_step + 1;
+            let u_stride = u_layout.row_stride.max(u_row_bytes);
+            let v_stride = v_layout.row_stride.max(v_row_bytes);
+            validate_plane(u_plane, u_stride, u_row_bytes, chroma_height)?;
+            validate_plane(v_plane, v_stride, v_row_bytes, chroma_height)?;
             let mut out = vec![0u8; width * height * 4];
             for y in 0..height {
                 let source_y = source_row(y, height, layout.bottom_up);
@@ -567,6 +634,15 @@ mod tests {
             height,
             rgba,
         }
+    }
+
+    #[test]
+    fn yuv_chroma_plane_length_allows_last_sample_only() {
+        // 640x480 YUV_420_888 interleaved U/V planes can report a length that
+        // ends at the final sample byte rather than the full row stride.
+        let plane = vec![128u8; 240 * 640 - 1];
+        assert!(validate_plane(&plane, 640, 639, 240).is_ok());
+        assert!(validate_plane(&plane[..plane.len() - 1], 640, 639, 240).is_err());
     }
 
     #[test]
