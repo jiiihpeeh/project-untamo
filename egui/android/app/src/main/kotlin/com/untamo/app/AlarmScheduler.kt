@@ -30,7 +30,7 @@ object AlarmScheduler {
     private const val REQUEST_CODE = 9001
     private const val REQUEST_ALARM_SNOOZE = 9005
     private const val REQUEST_ALARM_STOP = 9006
-    private const val ALARM_CHANNEL_ID = "untamo_alarms"
+    const val ALARM_CHANNEL_ID = "untamo_alarms"
     private const val ALARM_CHANNEL_NAME = "Alarms"
     private const val FIRING_NOTIFICATION_ID = 4202
     private const val PREFS = "untamo_alarm_scheduler"
@@ -271,9 +271,9 @@ object AlarmScheduler {
         return null
     }
 
-    private fun createAlarmChannel(context: Context) {
+    fun ensureAlarmChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(NotificationManager::class.java)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(ALARM_CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             ALARM_CHANNEL_ID,
@@ -287,13 +287,25 @@ object AlarmScheduler {
         manager.createNotificationChannel(channel)
     }
 
+    /**
+     * Validates that the alarm notification channel is still allowed at high
+     * importance (required for heads-up/full-screen alarm alerts). Missing
+     * channels on fresh installs are treated as allowed and created on demand.
+     */
+    fun alarmChannelAllowed(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val channel = manager.getNotificationChannel(ALARM_CHANNEL_ID) ?: return true
+        return channel.importance >= NotificationManager.IMPORTANCE_HIGH
+    }
+
     private fun postAlarmNotification(
         context: Context,
         launchIntent: Intent,
         alarmId: String,
         label: String,
     ) {
-        createAlarmChannel(context)
+        ensureAlarmChannel(context)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_FIRING_ALARM_ID, alarmId)

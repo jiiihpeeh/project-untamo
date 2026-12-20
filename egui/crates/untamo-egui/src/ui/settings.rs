@@ -463,6 +463,36 @@ impl UntamoApp {
                 }
             }
         });
+        setting_row(ui, p, dialog_size, "Alarm channel", |ui| {
+            match status.as_ref() {
+                None => {
+                    ui.label(
+                        RichText::new("Checking…")
+                            .font(theme::regular_font(14.0))
+                            .color(p.muted_text()),
+                    );
+                }
+                Some(status) if status.alarm_channel_allowed => {
+                    ui.label(
+                        RichText::new("High importance")
+                            .font(theme::regular_font(14.0))
+                            .color(p.success),
+                    );
+                }
+                Some(_) => {
+                    ui.label(
+                        RichText::new("Limited")
+                            .font(theme::regular_font(14.0))
+                            .color(p.error),
+                    );
+                    if widgets::button(ui, p, "Open", ButtonVariant::Primary, ButtonSize::Xs)
+                        .clicked()
+                    {
+                        crate::platform::android_open_alarm_channel_settings();
+                    }
+                }
+            }
+        });
         setting_row(
             ui,
             p,
@@ -501,12 +531,13 @@ impl UntamoApp {
             !status.notifications_allowed
                 || !status.full_screen_allowed
                 || !status.exact_alarm_allowed
+                || !status.alarm_channel_allowed
                 || !status.battery_unrestricted
         });
         if needs_attention {
             ui.label(
                 RichText::new(
-                    "Allow these permissions and disable battery optimization so alarms can ring on time and show over the lock screen.",
+                    "Allow these permissions, keep the alarm channel at high importance, and disable battery optimization so alarms can ring on time and show over the lock screen.",
                 )
                 .font(theme::regular_font(12.0))
                 .color(p.muted_text()),

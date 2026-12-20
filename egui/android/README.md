@@ -226,16 +226,18 @@ open.
   emulator) plus AAB output. Verified release x86_64 (signed with debug key)
   installs/launches on the API 35 emulator; arm64-v8a release APK verified
   statically (ELF aarch64, libs, signature, adaptive icon, version metadata).
-- **Battery optimization / alert channel:** Settings shows live Battery
-  optimization status (`Optimized`/`Unrestricted`) with an Allow button that
-  opens the system ignore-battery-optimizations request (fallback to the
-  settings list); generic app notifications validate the
-  `untamo_notifications` channel importance and fall back to toast if blocked.
+- **Battery optimization / notification channels:** Settings shows live
+  Battery optimization status (`Optimized`/`Unrestricted`) with an Allow
+  button that opens the system ignore-battery-optimizations request (fallback
+  to the settings list), validates the `untamo_alarms` channel is high
+  importance (with an Open button to channel settings when limited), and
+  generic app notifications validate the `untamo_notifications` channel
+  importance with toast fallback if blocked.
 - **Mobile responsive polish:** Device Options wraps long device names with
   dynamic row heights, Admin stacks header actions/ID/Email on narrow screens
   and aligns user controls, and Owner stretches inputs, stacks Server/Port and
   SMTP toggles, uses a responsive Session Length grid with touch-safe value
   boxes on Android, and full-width Apply/Cancel actions.
-- **Still planned:** reminder channel validation, real-device FCM/Doze
-  verification, and kittest/golden snapshots (see
+- **Still planned:** dedicated reminder scheduling, expanded kittest coverage
+  for remaining auth/QR screens, and real-device FCM/Doze verification (see
   `EGUI_AND_ANDROID_TODO.md`).

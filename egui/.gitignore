@@ -9,3 +9,5 @@
 google-services.json
 .env
 !Cargo.lock
+crates/untamo-egui/tests/snapshots/**/*.diff.png
+crates/untamo-egui/tests/snapshots/**/*.new.png

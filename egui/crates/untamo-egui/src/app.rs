@@ -2327,6 +2327,12 @@ impl eframe::App for UntamoApp {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl UntamoApp {
+    pub(crate) fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let p = self.palette(&ctx);
 
@@ -2422,6 +2428,105 @@ impl eframe::App for UntamoApp {
                 repaint_ms = repaint_ms.min(remaining.max(25));
             }
             ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(ctx: &Context, mut state: PersistedState) -> Self {
+        if state.fingerprint.is_empty() {
+            state.fingerprint = untamo_core::state::generate_fingerprint();
+        }
+        let state_path = std::env::temp_dir().join(format!(
+            "untamo-kittest-{}-{}.json",
+            std::process::id(),
+            state.fingerprint
+        ));
+        let mut api = ApiClient::new(state.address.clone());
+        if !state.token.is_empty() {
+            api.set_token(state.token.clone());
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .worker_threads(1)
+            .build()
+            .expect("failed to create tokio runtime");
+        let (tx, rx) = mpsc::unbounded_channel();
+        let events = EventSender {
+            tx,
+            ctx: Arc::new(RwLock::new(ctx.clone())),
+        };
+        let audio = AudioHandle::spawn(events.clone());
+        let audio_dir = std::env::temp_dir().join("untamo-kittest-audio");
+        let initial_light = match state.theme {
+            ColorMode::Light => true,
+            ColorMode::Dark => false,
+            ColorMode::System => !matches!(ctx.system_theme(), Some(egui::Theme::Dark)),
+        };
+        state.is_light = initial_light;
+        theme::apply_theme(ctx, initial_light);
+        Self {
+            runtime,
+            api,
+            state,
+            state_path,
+            session: SessionStatus::NotValid,
+            route: Route::Login,
+            history: Vec::new(),
+            events,
+            rx,
+            toasts: Vec::new(),
+            next_toast_id: 1,
+            applied_light: Some(initial_light),
+            tracks: vec!["rooster".to_owned()],
+            audio,
+            audio_cache: HashMap::new(),
+            audio_dir,
+            audio_playing: false,
+            audio_track: String::new(),
+            audio_repeat: false,
+            scheduled_alarm: None,
+            ringing_alarm: None,
+            ring_started_at: None,
+            play_press_start: None,
+            turn_off_toggle: false,
+            task: TaskUi::default(),
+            last_tick_ms: 0,
+            qr: QrUi::default(),
+            emoji: EmojiUi::default(),
+            emoji_search: crate::ui::emoji::EmojiSearch::new(ctx),
+            emoji_warm_next: 0,
+            ws_stop: None,
+            ws_connected: false,
+            login: LoginUi::default(),
+            register: RegisterUi::default(),
+            activate: ActivateUi::default(),
+            reset: ResetUi::default(),
+            server: ServerUi::default(),
+            show_server: false,
+            show_forgot: false,
+            forgot: ForgotUi::default(),
+            show_resend: false,
+            resend: ResendUi::default(),
+            show_device_menu: false,
+            add_device: DeviceEditorUi::default(),
+            edit_device: DeviceEditorUi::default(),
+            delete_device: DeleteDeviceUi::default(),
+            alarm_editor: AlarmEditorUi::default(),
+            delete_alarm: DeleteAlarmUi::default(),
+            expanded_alarm: None,
+            settings: SettingsUi::default(),
+            colors: ColorEditorUi::default(),
+            user_menu: UserMenuUi::default(),
+            profile: ProfileUi::default(),
+            admin: AdminUi::default(),
+            owner: OwnerUi::default(),
+            alarm_pop: false,
+            logo_anim_until: None,
+            logo_anim_start: None,
+            desktop_hidden: false,
+            desktop_minimized_prev: false,
+            desktop_window_detached: false,
+            desktop_show_requested: false,
         }
     }
 }

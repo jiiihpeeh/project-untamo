@@ -13,14 +13,26 @@ Date: 2026-12-19
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
 - [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
 - [x] Android host bring-up (`egui/android/` + `egui/scripts/build-android.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
-- [x] Android battery-optimization education + alert channel validation:
-      Settings shows live Battery optimization status (`Optimized` /
-      `Unrestricted`, `PowerManager.isIgnoringBatteryOptimizations`) with an
+- [x] `egui_kittest` snapshot harness: `UntamoApp::draw` is shared with the
+      desktop eframe loop and a test-only constructor drives the real app UI
+      under wgpu snapshots. 13 checked-in golden snapshots cover login, alarm
+      list (light desktop/dark mobile), settings (light desktop/dark mobile),
+      device options (long wrapped name), alarm editor, welcome, play alarm,
+      user menu, profile, alarm colors, and about; admin/owner narrow layouts
+      are covered by accessibility/semantic kittest assertions. Update goldens
+      with `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`
+      from `egui/`.
+- [x] Android battery-optimization education + notification channel
+      validation: Settings shows live Battery optimization status (`Optimized`
+      / `Unrestricted`, `PowerManager.isIgnoringBatteryOptimizations`) with an
       Allow button that opens the system ignore-battery-optimizations request
       dialog (falling back to the settings list), plus updated guidance text;
-      generic app alerts validate the `untamo_notifications` channel importance
-      and fall back to toast when the channel is blocked. Verified on API 35
-      x86_64 emulator (status updates live after allowing).
+      the `untamo_alarms` channel is created at startup and validated for high
+      importance in Settings (`High importance` / `Limited` with an Open button
+      to channel settings); generic app alerts validate the
+      `untamo_notifications` channel importance and fall back to toast when the
+      channel is blocked. Verified on API 35 x86_64 emulator (status updates
+      live after allowing).
 - [x] Android mobile responsive polish: Device Options table wraps long
       device names with dynamic row heights and compact narrow columns;
       Admin page stacks buttons/ID/Email and aligns Active/Admin/Delete
@@ -61,8 +73,8 @@ Date: 2026-12-19
       20ms debounce, 150ms 3x/4x acceleration, left-hours/right-minutes split
       and midnight wrap. Verified with headless labwc + virtual pointer
       click/drag/wheel and unit tests.
-- [ ] Remaining items: reminder channel validation, kittest/golden snapshots,
-      real-device FCM smoke.
+- [ ] Remaining items: dedicated reminder scheduling, expanded kittest
+      coverage for remaining auth/QR screens, real-device FCM smoke.
 - [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
@@ -1110,11 +1122,12 @@ Android when logged in (record in `PARITY.md`).
 - [x] **Permissions onboarding:** runtime CAMERA on first QR use and
       POST_NOTIFICATIONS prompt implemented; Android Settings shows live
       Notification permission, Full-screen alarms (`canUseFullScreenIntent`),
-      Exact alarms (`canScheduleExactAlarms`), and Battery optimization
-      (`isIgnoringBatteryOptimizations`) statuses with Allow buttons opening the
-      relevant system settings/dialog, plus denied-state guidance. Generic
-      alert notifications validate the `untamo_notifications` channel
-      importance and fall back to toast when blocked.
+      Exact alarms (`canScheduleExactAlarms`), Alarm channel high-importance
+      validation, and Battery optimization (`isIgnoringBatteryOptimizations`)
+      statuses with Allow/Open buttons opening the relevant system
+      settings/dialog, plus denied-state guidance. Generic alert notifications
+      validate the `untamo_notifications` channel importance and fall back to
+      toast when blocked.
 - [x] **WorkManager periodic refresh / offline queue:** periodic snapshot sync
       and queued offline alarm edit/insert flush are implemented via
       `BaselineSyncWorker` + Rust `sync_baseline`; notification Snooze/Stop
@@ -1211,10 +1224,13 @@ Android when logged in (record in `PARITY.md`).
 
 - [ ] Unit tests: domain parity fixtures, formatting, storage round-trip/lock,
       API error mapping, token refresh scheduling, push client state machine.
-- [ ] `egui_kittest` widget/snapshot tests for all screens/overlays in light/
-      dark and mobile/desktop widths (using wgpu snapshot harness); compare
-      against TS reference captures with a documented tolerance for font
-      rasterisation/antialiasing; Android-only push rows tested separately.
+- [x] `egui_kittest` widget/snapshot harness with wgpu golden comparisons:
+      representative light/dark and desktop/mobile goldens for login, alarms,
+      settings, device options, alarm editor, welcome, play alarm, user menu,
+      profile, alarm colors, and about, plus admin/owner narrow semantic tests
+      (see progress snapshot). [ ] Extend snapshots to remaining auth/QR screens
+      and compare against TS reference captures with a documented tolerance for
+      font rasterisation/antialiasing; Android-only push rows tested separately.
 - [ ] Integration tests against a temp `back_rust` instance covering all REST
       endpoints, auth/activation/reset/QR, offline alarms, two-session WS sync,
       audio downloads, admin/owner flows, and push config/subscription flows.

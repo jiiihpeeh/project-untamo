@@ -1,0 +1,444 @@
+use std::cell::RefCell;
+
+use eframe::egui;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use untamo_core::PersistedState;
+use untamo_core::models::{
+    AdminUser, Alarm, AlarmCases, ColorMode, Device, DeviceType, OwnerConfig, SessionStatus,
+    UserInfo,
+};
+
+use crate::app::UntamoApp;
+use crate::ui::state::{AdminUi, AlarmEditorUi, OwnerTiming, OwnerUi, Route};
+
+fn base_state(theme: ColorMode) -> PersistedState {
+    PersistedState {
+        token: "test-token".to_owned(),
+        user: UserInfo {
+            user: "user-1".to_owned(),
+            email: "demo@example.com".to_owned(),
+            screen_name: "Demo User".to_owned(),
+            first_name: "Demo".to_owned(),
+            last_name: "User".to_owned(),
+            admin: true,
+            owner: true,
+            active: true,
+        },
+        devices: vec![
+            Device {
+                id: "dev-desktop".to_owned(),
+                device_name: "Desktop".to_owned(),
+                device_type: DeviceType::Desktop,
+            },
+            Device {
+                id: "dev-phone".to_owned(),
+                device_name: "Phone".to_owned(),
+                device_type: DeviceType::Phone,
+            },
+        ],
+        viewable_devices: vec!["dev-desktop".to_owned(), "dev-phone".to_owned()],
+        current_device: Some("dev-desktop".to_owned()),
+        theme,
+        is_light: matches!(theme, ColorMode::Light),
+        nav_bar_top: true,
+        height: 56,
+        mt: 56,
+        mb: 0,
+        clock24: true,
+        ..PersistedState::default()
+    }
+}
+
+fn test_alarm(id: &str, label: &str, time: [u8; 2], date: [u16; 3]) -> Alarm {
+    Alarm {
+        id: id.to_owned(),
+        occurrence: AlarmCases::Once,
+        time,
+        weekdays: 0,
+        date,
+        label: label.to_owned(),
+        devices: vec!["dev-desktop".to_owned()],
+        snooze: vec![0],
+        tune: "rooster".to_owned(),
+        active: true,
+        modified: 1,
+        fingerprint: String::new(),
+        close_task: false,
+        offline: false,
+    }
+}
+
+fn with_alarms(mut state: PersistedState) -> PersistedState {
+    state.alarms = vec![
+        test_alarm("alarm-1", "Morning alarm", [7, 30], [2099, 1, 1]),
+        test_alarm("alarm-2", "Evening alarm", [19, 10], [2099, 1, 2]),
+    ];
+    state
+}
+
+fn render_snapshot(
+    state: PersistedState,
+    setup: impl FnOnce(&mut UntamoApp) + 'static,
+    size: egui::Vec2,
+    name: &str,
+) {
+    let theme = match state.theme {
+        ColorMode::Dark => egui::Theme::Dark,
+        _ => egui::Theme::Light,
+    };
+    let state_slot = RefCell::new(Some(state));
+    let mut app: Option<UntamoApp> = None;
+    let mut setup = Some(setup);
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(1.0)
+        .with_theme(theme)
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            crate::ui::theme::install_fonts(ctx);
+            egui_extras::install_image_loaders(ctx);
+        })
+        .build_ui(move |ui| {
+            if app.is_none() {
+                let state = state_slot.borrow_mut().take().expect("state");
+                let mut created = UntamoApp::new_for_test(ui.ctx(), state);
+                if let Some(setup) = setup.take() {
+                    setup(&mut created);
+                }
+                app = Some(created);
+            }
+            app.as_mut().expect("app").draw(ui);
+        });
+    harness.run();
+    harness.snapshot(name);
+}
+
+fn build_harness(
+    state: PersistedState,
+    setup: impl FnOnce(&mut UntamoApp) + 'static,
+    size: egui::Vec2,
+) -> Harness<'static, ()> {
+    let state_slot = RefCell::new(Some(state));
+    let mut app: Option<UntamoApp> = None;
+    let mut setup = Some(setup);
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(1.0)
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            crate::ui::theme::install_fonts(ctx);
+            egui_extras::install_image_loaders(ctx);
+        })
+        .build_ui(move |ui| {
+            if app.is_none() {
+                let state = state_slot.borrow_mut().take().expect("state");
+                let mut created = UntamoApp::new_for_test(ui.ctx(), state);
+                if let Some(setup) = setup.take() {
+                    setup(&mut created);
+                }
+                app = Some(created);
+            }
+            app.as_mut().expect("app").draw(ui);
+        });
+    harness.run();
+    harness
+}
+
+#[test]
+fn snapshot_login_light_desktop() {
+    let state = PersistedState {
+        theme: ColorMode::Light,
+        is_light: true,
+        ..PersistedState::default()
+    };
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::NotValid;
+            app.route = Route::Login;
+        },
+        egui::vec2(900.0, 700.0),
+        "login_light_desktop",
+    );
+}
+
+#[test]
+fn snapshot_alarm_list_light_desktop() {
+    let state = with_alarms(base_state(ColorMode::Light));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+        },
+        egui::vec2(900.0, 700.0),
+        "alarm_list_light_desktop",
+    );
+}
+
+#[test]
+fn snapshot_alarm_list_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+        },
+        egui::vec2(390.0, 844.0),
+        "alarm_list_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_settings_light_desktop() {
+    let state = with_alarms(base_state(ColorMode::Light));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.settings.show = true;
+            app.settings.dialog_size = 1;
+        },
+        egui::vec2(900.0, 760.0),
+        "settings_light_desktop",
+    );
+}
+
+#[test]
+fn snapshot_settings_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.settings.show = true;
+            app.settings.dialog_size = 1;
+        },
+        egui::vec2(390.0, 844.0),
+        "settings_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_device_options_dark_mobile() {
+    let mut state = with_alarms(base_state(ColorMode::Dark));
+    state.devices.push(Device {
+        id: "dev-tablet".to_owned(),
+        device_name: "Living Room Tablet".to_owned(),
+        device_type: DeviceType::Tablet,
+    });
+    state.viewable_devices.push("dev-tablet".to_owned());
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.show_device_menu = true;
+        },
+        egui::vec2(390.0, 844.0),
+        "device_options_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_alarm_editor_light_desktop() {
+    let state = with_alarms(base_state(ColorMode::Light));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            let mut draft = test_alarm("alarm-1", "Work", [8, 0], [0, 0, 0]);
+            draft.occurrence = AlarmCases::Weekly;
+            draft.weekdays = 0b0011111;
+            app.alarm_editor = AlarmEditorUi::for_alarm(None, draft);
+        },
+        egui::vec2(900.0, 760.0),
+        "alarm_editor_light_desktop",
+    );
+}
+
+#[test]
+fn snapshot_welcome_light_mobile() {
+    let state = base_state(ColorMode::Light);
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Welcome;
+            app.state.current_device = None;
+        },
+        egui::vec2(390.0, 844.0),
+        "welcome_light_mobile",
+    );
+}
+
+#[test]
+fn snapshot_play_alarm_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::PlayAlarm;
+            app.ringing_alarm = Some("alarm-1".to_owned());
+        },
+        egui::vec2(390.0, 844.0),
+        "play_alarm_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_user_menu_light_mobile() {
+    let state = with_alarms(base_state(ColorMode::Light));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.user_menu.show = true;
+        },
+        egui::vec2(390.0, 844.0),
+        "user_menu_light_mobile",
+    );
+}
+
+#[test]
+fn snapshot_profile_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.profile.open = true;
+            app.profile.screen_name = "Demo User".to_owned();
+            app.profile.first_name = "Demo".to_owned();
+            app.profile.last_name = "User".to_owned();
+            app.profile.email = "demo@example.com".to_owned();
+        },
+        egui::vec2(390.0, 844.0),
+        "profile_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_alarm_colors_light_desktop() {
+    let state = with_alarms(base_state(ColorMode::Light));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.colors.open = true;
+            app.colors.colors = app.state.card_colors.clone();
+            app.colors.target = 0;
+        },
+        egui::vec2(900.0, 760.0),
+        "alarm_colors_light_desktop",
+    );
+}
+
+#[test]
+fn snapshot_about_light_desktop() {
+    let state = with_alarms(base_state(ColorMode::Light));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.user_menu.show_about = true;
+        },
+        egui::vec2(900.0, 700.0),
+        "about_light_desktop",
+    );
+}
+
+#[test]
+fn admin_page_renders_on_narrow_screen() {
+    let mut state = base_state(ColorMode::Dark);
+    state.theme = ColorMode::Dark;
+    let harness = build_harness(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Admin;
+            app.admin = AdminUi {
+                time: i64::MAX / 2,
+                token: "admin-token".to_owned(),
+                users_loaded: true,
+                users: vec![
+                    AdminUser {
+                        user: "user-1".to_owned(),
+                        email: "demo@example.com".to_owned(),
+                        active: true,
+                        admin: true,
+                        owner: true,
+                    },
+                    AdminUser {
+                        user: "user-2".to_owned(),
+                        email: "second@example.com".to_owned(),
+                        active: true,
+                        admin: false,
+                        owner: false,
+                    },
+                ],
+                ..AdminUi::default()
+            };
+        },
+        egui::vec2(390.0, 844.0),
+    );
+    let _ = harness.get_by_label("Update User List");
+    let _ = harness.get_by_label("Server Configuration (Owner Only)");
+    assert!(harness.get_all_by_label("Active:").count() >= 2);
+    let _ = harness.get_by_label_contains("demo@example.com");
+}
+
+#[test]
+fn owner_page_renders_on_narrow_screen() {
+    let state = base_state(ColorMode::Light);
+    let harness = build_harness(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Owner;
+            app.admin.time = i64::MAX / 2;
+            app.owner = OwnerUi {
+                config: Some(OwnerConfig {
+                    owner_id: "owner-id".to_owned(),
+                    url_db: "sqlite:///tmp/untamo.sqlite".to_owned(),
+                    custom_uri: String::new(),
+                    user_db: String::new(),
+                    use_custom_uri: false,
+                    password_db: String::new(),
+                    email: "demo@example.com".to_owned(),
+                    email_identity: "Demo".to_owned(),
+                    password: String::new(),
+                    email_port: 587,
+                    email_server: "smtp.example.com".to_owned(),
+                    email_plain_auth: false,
+                    activate_auto: true,
+                    activate_email: false,
+                    session_length: 31_536_000_000,
+                    database_path: "/tmp/untamo.sqlite".to_owned(),
+                }),
+                error: None,
+                timing: OwnerTiming::from_ms(31_536_000_000),
+                port_text: "587".to_owned(),
+                show_owner_id: false,
+                show_custom_uri: false,
+                show_password_db: false,
+                show_password_email: false,
+            };
+        },
+        egui::vec2(390.0, 844.0),
+    );
+    let _ = harness.get_by_label("Database Type: SQLite");
+    let _ = harness.get_by_label("Session Length");
+    let _ = harness.get_by_label("Apply");
+    let _ = harness.get_by_label("Cancel");
+}

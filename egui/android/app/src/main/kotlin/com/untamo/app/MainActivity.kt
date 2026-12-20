@@ -115,6 +115,7 @@ class MainActivity : GameActivity() {
         )
 
         handleAlarmLaunch(intent)
+        AlarmScheduler.ensureAlarmChannel(this)
         AlarmScheduler.sync(this)
         BaselineSync.ensureScheduled(this)
         PushManager.start(applicationContext)
@@ -216,6 +217,7 @@ class MainActivity : GameActivity() {
             put("notificationsAllowed", notificationsAllowed())
             put("fullScreenAllowed", fullScreenAllowed())
             put("exactAlarmAllowed", exactAlarmAllowed())
+            put("alarmChannelAllowed", AlarmScheduler.alarmChannelAllowed(applicationContext))
             put("batteryUnrestricted", batteryOptimizationIgnored())
         }.toString()
         try {
@@ -256,6 +258,23 @@ class MainActivity : GameActivity() {
                 )
             } catch (_: Throwable) {
             }
+        }
+    }
+
+    fun openAlarmChannelSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        putExtra(Settings.EXTRA_CHANNEL_ID, AlarmScheduler.ALARM_CHANNEL_ID)
+                    },
+                )
+            } catch (_: Throwable) {
+                openNotificationSettings()
+            }
+        } else {
+            openNotificationSettings()
         }
     }
 
