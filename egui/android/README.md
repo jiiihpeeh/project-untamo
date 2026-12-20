@@ -18,8 +18,65 @@ adb shell am start -n com.untamo.app/.MainActivity
 ```
 
 `build-android.sh` accepts Android ABI names (`arm64-v8a`, `arm64-v8a x86_64`,
-etc.). It runs `cargo-ndk`, copies `libuntamo_egui.so` and the NDK's
-`libc++_shared.so` into `app/src/main/jniLibs/<abi>/`, and invokes Gradle.
+etc.). It runs `cargo-ndk --locked`, copies `libuntamo_egui.so` and the NDK's
+`libc++_shared.so` into `app/src/main/jniLibs/<abi>/`, strips debug symbols,
+and invokes Gradle. Debug builds default to `x86_64` and produce a single
+installable `app-debug.apk`.
+
+### Release / arm64 packaging
+
+```bash
+# Release arm64 APK (default release ABI; R8 minify + resource shrinking)
+PROFILE=release ./egui/scripts/build-android.sh arm64-v8a
+
+# Per-ABI split APKs (release defaults to ABI_SPLITS=1)
+PROFILE=release ./egui/scripts/build-android.sh arm64-v8a x86_64
+
+# Android App Bundle for Play (all built ABIs inside the bundle)
+PROFILE=release GRADLE_TARGET=bundleRelease \
+    ./egui/scripts/build-android.sh arm64-v8a
+```
+
+Outputs:
+
+- `egui/android/app/build/outputs/apk/debug/app-debug.apk`
+- `egui/android/app/build/outputs/apk/release/app-<abi>-release.apk`
+  (or `app-<abi>-release-unsigned.apk` when no release keystore is configured)
+- `egui/android/app/build/outputs/bundle/release/app-release.aab`
+
+Release builds use R8 (`isMinifyEnabled = true`, `isShrinkResources = true`)
+with `app/proguard-rules.pro` keeping JNI callback names, GameActivity,
+WorkManager/Room database implementations, and app components. The launcher
+icon has legacy PNGs plus API 26+ adaptive icon XML with a transparent
+foreground in each density.
+
+**Signing:** create/keep a release keystore outside the repository (e.g.
+`~/.android/untamo-release.jks`, never commit `*.jks`/`*.keystore`) and pass:
+
+```bash
+export UNTAMO_KEYSTORE_PATH="$HOME/.android/untamo-release.jks"
+export UNTAMO_KEYSTORE_PASSWORD='...'
+export UNTAMO_KEY_ALIAS='untamo'
+export UNTAMO_KEY_PASSWORD='...'
+PROFILE=release ./egui/scripts/build-android.sh arm64-v8a
+```
+
+If `UNTAMO_KEYSTORE_PATH` is unset or the file is missing, Gradle emits an
+unsigned release APK/AAB. For local release testing you can point it at the
+debug keystore (`~/.android/debug.keystore`, alias `androiddebugkey`, password
+`android`), but production releases need a dedicated key.
+
+**Versioning:** `egui/android/version.properties` holds `VERSION_CODE` and
+`VERSION_NAME` (currently `1` / `0.1.0`). Override per build with
+`UNTAMO_VERSION_CODE` / `UNTAMO_VERSION_NAME` environment variables or
+`-PuntamoVersionCode=... -PuntamoVersionName=...`; bump `versionCode`
+monotonically for every release.
+
+**ABI splits:** `ABI_SPLITS=1` (default for `PROFILE=release`) enables Gradle
+ABI splits for the ABIs present in `jniLibs`; `ABI_SPLITS=0` produces one
+universal APK. Debug builds default to `ABI_SPLITS=0` so
+`app-debug.apk` stays at the usual path. `arm64-v8a` is the required release
+ABI, `armeabi-v7a` is optional, and `x86_64` is for the emulator.
 
 - eframe uses `wgpu_no_default_features` plus explicit wgpu Vulkan/Metal/DX12
   features (no `glow` dependency).
@@ -79,6 +136,19 @@ How it works:
 - When opt-in is off no registration/keepalive/sync jobs or push network calls
   are scheduled; the Settings panel only reads `/api/push/config` when opened
   to show availability.
+
+### Always-available baseline sync / offline queue
+
+Independent of opt-in push, `BaselineSyncWorker` runs a unique 15-minute
+periodic network-constrained WorkManager job (scheduled on app start/login/
+session-valid/boot/package-replaced and canceled on logout/session end). It
+calls headless Rust `sync_baseline`, which refreshes `/api/update` and web
+colors, merges local offline alarm edits/inserts, flushes them to the server
+(keeping pending entries offline on failure), and reschedules `AlarmManager`.
+Offline notification Snooze/Stop actions queue an immediate one-time sync
+retry; the running egui UI reloads the persisted snapshot when a sync event
+arrives. The foreground WebSocket still provides live updates while the app is
+open.
 
 ## Host bridge (`MainActivity.kt`)
 
@@ -141,10 +211,22 @@ How it works:
   high-priority alarm notification with full-screen intent, and launches the
   activity with an alarm deep-link extra that routes Rust directly to
   `PlayAlarm`. Notification taps deliver the same deep link via `onNewIntent`.
-- **Still planned:** WorkManager baseline periodic refresh/offline queue (alarm
-  snapshot resync independent of push), notification type mapping and reminder
-  channels, lock-screen full-screen-intent validation and exact-alarm rationale
-  UI, release/ABI packaging and signing, and real-device FCM/Doze verification
-  (see `EGUI_AND_ANDROID_TODO.md`).
-- Debug x86_64 builds are large; release x86_64/arm64 builds were not packaged
-  in this slice.
+- **Notifications / lock screen / permissions:** alarm notifications expose
+  remote Snooze/Stop actions (UI-attached or headless snapshot sync + server
+  PUT + AlarmManager reschedule); the alarm activity requests show-when-locked/
+  turn-screen-on only for alarm launches and clears them when the alarm ends.
+  Android Settings shows live Notification permission, Full-screen alarms
+  (`canUseFullScreenIntent`), and Exact alarms (`canScheduleExactAlarms`)
+  statuses with Allow buttons opening system settings; denied full-screen
+  intent falls back to the high-priority heads-up notification.
+- **Release packaging:** adaptive launcher icon, `version.properties` with
+  env/Gradle overrides, R8 minify + resource shrinking with JNI/GameActivity/
+  WorkManager keep rules, optional release signing via env, and per-ABI split
+  APKs (`arm64-v8a` default release ABI, optional `armeabi-v7a`, `x86_64` for
+  emulator) plus AAB output. Verified release x86_64 (signed with debug key)
+  installs/launches on the API 35 emulator; arm64-v8a release APK verified
+  statically (ELF aarch64, libs, signature, adaptive icon, version metadata).
+- **Still planned:** battery-optimization education, reminder channel
+  validation, wide-screen device/admin/owner polish, real-device FCM/Doze
+  verification, and kittest/golden snapshots (see
+  `EGUI_AND_ANDROID_TODO.md`).

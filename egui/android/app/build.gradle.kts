@@ -1,7 +1,45 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("com.google.gms.google-services")
 }
+
+val versionProps = Properties().apply {
+    val file = rootProject.file("version.properties")
+    if (file.isFile) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun configValue(envName: String, propertyName: String, fallback: String): String =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty(propertyName) as String?)?.takeIf { it.isNotBlank() }
+        ?: fallback
+
+val appVersionCode = configValue(
+    "UNTAMO_VERSION_CODE",
+    "untamoVersionCode",
+    versionProps.getProperty("VERSION_CODE", "1"),
+).toInt()
+val appVersionName = configValue(
+    "UNTAMO_VERSION_NAME",
+    "untamoVersionName",
+    versionProps.getProperty("VERSION_NAME", "0.1.0"),
+)
+
+val releaseKeystorePath = configValue("UNTAMO_KEYSTORE_PATH", "untamoKeystorePath", "")
+val releaseKeystore = if (releaseKeystorePath.isNotBlank()) {
+    rootProject.file(releaseKeystorePath)
+} else {
+    null
+}
+val hasReleaseSigning = releaseKeystore?.isFile == true
+
+val splitAbisEnabled = configValue("UNTAMO_ABI_SPLITS", "untamoAbiSplits", "false")
+    .toBoolean()
+val bundledAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+    .filter { file("src/main/jniLibs/$it").isDirectory }
 
 android {
     namespace = "com.untamo.app"
@@ -11,8 +49,19 @@ android {
         applicationId = "com.untamo.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = configValue("UNTAMO_KEYSTORE_PASSWORD", "untamoKeystorePassword", "")
+                keyAlias = configValue("UNTAMO_KEY_ALIAS", "untamoKeyAlias", "untamo")
+                keyPassword = configValue("UNTAMO_KEY_PASSWORD", "untamoKeyPassword", "")
+            }
+        }
     }
 
     buildTypes {
@@ -20,11 +69,26 @@ android {
             isMinifyEnabled = false
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
+    if (splitAbisEnabled && bundledAbis.isNotEmpty()) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include(*bundledAbis.toTypedArray())
+                isUniversalApk = false
+            }
         }
     }
 

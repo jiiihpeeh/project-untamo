@@ -167,11 +167,17 @@ Implemented in the first slice:
   headless `nativeSyncFromPush` snapshot sync (update + web colors + 401
   clearing) with running-UI refresh signalling, and AlarmManager rescheduling.
   Verified emulator fallback states; real Firebase/autopush-rs smoke pending.
+- Android release packaging: adaptive launcher icon, versioned builds
+  (`version.properties` + env/Gradle overrides), R8 minify/resource shrinking
+  with JNI/GameActivity/WorkManager/Room keep rules, optional env-configured
+  release signing, per-ABI split APKs (`arm64-v8a` release default, `x86_64`
+  emulator, optional `armeabi-v7a`) and AAB output via a reproducible
+  `--locked` `build-android.sh`. Verified signed release x86_64 install/launch
+  on API 35 and arm64-v8a APK contents/signature statically.
 
 Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual baseline/golden
-review and colored emoji font, baseline WorkManager periodic sync/offline
-queue, Android notification actions, lock-screen full-screen-intent
-validation/permission onboarding polish, release/ABI packaging, real-device
+review and colored emoji font, battery-optimization education, reminder
+channel validation, wide-screen device/admin/owner mobile polish, real-device
 FCM/Play services smoke and Doze verification, kittest goldens.
 
 ## Deliberate/known divergences

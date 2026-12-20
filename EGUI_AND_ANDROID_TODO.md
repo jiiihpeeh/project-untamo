@@ -13,6 +13,14 @@ Date: 2026-12-19
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
 - [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
 - [x] Android host bring-up (`egui/android/` + `egui/scripts/build-android.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
+- [x] Android release/arm64 packaging: adaptive launcher icon (foreground
+      PNGs + anydpi-v26 XML), `version.properties` with env/Gradle version
+      overrides, R8 minify + resource shrinking with JNI/GameActivity/
+      WorkManager/Room keep rules, env-configured release signing, per-ABI
+      split APKs (`arm64-v8a` default release ABI, optional `armeabi-v7a`,
+      `x86_64` emulator) and AAB output, reproducible `--locked` build script
+      with output paths. Verified release x86_64 installs/launches on API 35
+      emulator and arm64-v8a release APK is a valid signed aarch64 package.
 - [x] Android baseline background sync: WorkManager 15-minute periodic
       `BaselineSyncWorker` (network-constrained, always available regardless of
       push opt-in) plus on-demand one-time syncs, calling headless Rust
@@ -39,9 +47,8 @@ Date: 2026-12-19
       and midnight wrap. Verified with headless labwc + virtual pointer
       click/drag/wheel and unit tests.
 - [ ] Remaining items: reminder channel validation, battery-optimization
-      education, kittest/golden snapshots, release/arm64 packaging,
-      real-device FCM smoke, more mobile polish (device table/admin/owner wide
-      screens).
+      education, kittest/golden snapshots, real-device FCM smoke, more mobile
+      polish (device table/admin/owner wide screens).
 - [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
@@ -1103,10 +1110,14 @@ Android when logged in (record in `PARITY.md`).
       modal/popover/history then backgrounds; alarm deep link (cold start from
       notification/receiver and `onNewIntent`) restores state and enters
       PlayAlarm. [ ] Non-alarm notification deep links (reminders) pending.
-- [ ] Release packaging: app icon/adaptive icon, versioning, ProGuard keep
-      rules for JNI/GameActivity, ABI splits (`arm64-v8a` required,
-      `armeabi-v7a` optional, `x86_64` for emulator), debug/release signing
-      docs, reproducible `build-android.sh`, README instructions.
+- [x] Release packaging: adaptive launcher icon, versioning
+      (`version.properties` + env/Gradle overrides), R8 minify/resource
+      shrinking with ProGuard keep rules for JNI/GameActivity/WorkManager/Room,
+      per-ABI split APKs (`arm64-v8a` required, `armeabi-v7a` optional,
+      `x86_64` for emulator), env-configured release signing, AAB output,
+      reproducible `--locked` `build-android.sh`, and `egui/android/README.md`
+      instructions. Verified release x86_64 install/launch on API 35 emulator
+      and arm64-v8a release APK contents/signature/ELF statically.
 
 ### M6 — Opt-in autopush-rs push sync (Android background freshness)
 

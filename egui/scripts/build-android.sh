@@ -29,15 +29,20 @@ NDK_PLATFORM="${NDK_PLATFORM:-26}"
 if [[ "$PROFILE" == "release" ]]; then
     CARGO_PROFILE_ARGS=(--release)
     GRADLE_TARGET="${GRADLE_TARGET:-assembleRelease}"
+    DEFAULT_ABI="arm64-v8a"
+    DEFAULT_SPLIT_ABIS=1
 else
     CARGO_PROFILE_ARGS=()
     GRADLE_TARGET="${GRADLE_TARGET:-assembleDebug}"
+    DEFAULT_ABI="x86_64"
+    DEFAULT_SPLIT_ABIS=0
 fi
+ABI_SPLITS="${ABI_SPLITS:-$DEFAULT_SPLIT_ABIS}"
 
 if [[ $# -gt 0 ]]; then
     ABIS=("$@")
 else
-    ABIS=(x86_64)
+    ABIS=("$DEFAULT_ABI")
 fi
 
 NDK_BIN_DIR="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -mindepth 1 -maxdepth 2 -type d -name bin | head -1)"
@@ -62,7 +67,7 @@ JNI_DIR="$ANDROID_DIR/app/src/main/jniLibs"
 rm -rf "$JNI_DIR"
 (
     cd "$EGUI_DIR"
-    cargo ndk "${ndk_target_args[@]}" -P "$NDK_PLATFORM" -o "$JNI_DIR" build --lib -p untamo-egui "${CARGO_PROFILE_ARGS[@]}"
+    cargo ndk "${ndk_target_args[@]}" -P "$NDK_PLATFORM" -o "$JNI_DIR" build --locked --lib -p untamo-egui "${CARGO_PROFILE_ARGS[@]}"
 )
 
 for abi in "${ABIS[@]}"; do
@@ -79,5 +84,23 @@ for abi in "${ABIS[@]}"; do
     fi
 done
 
+GRADLE_ARGS=(--console=plain)
+if [[ "$ABI_SPLITS" == "1" ]]; then
+    GRADLE_ARGS+=(-PuntamoAbiSplits=true)
+fi
+
 cd "$ANDROID_DIR"
-./gradlew "$GRADLE_TARGET" --console=plain
+./gradlew "$GRADLE_TARGET" "${GRADLE_ARGS[@]}"
+
+OUTPUT_DIR="$ANDROID_DIR/app/build/outputs"
+echo "Android build complete (profile=$PROFILE, ABIs=${ABIS[*]})."
+if [[ -d "$OUTPUT_DIR/apk/$PROFILE" ]]; then
+    for apk in "$OUTPUT_DIR/apk/$PROFILE"/*.apk; do
+        [[ -f "$apk" ]] && echo "  APK: $apk"
+    done
+fi
+if [[ -d "$OUTPUT_DIR/bundle/$PROFILE" ]]; then
+    for aab in "$OUTPUT_DIR/bundle/$PROFILE"/*.aab; do
+        [[ -f "$aab" ]] && echo "  AAB: $aab"
+    done
+fi
