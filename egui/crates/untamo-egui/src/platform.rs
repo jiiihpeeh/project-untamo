@@ -25,6 +25,7 @@ pub struct AndroidPermissionStatus {
     pub notifications_allowed: bool,
     pub full_screen_allowed: bool,
     pub exact_alarm_allowed: bool,
+    pub battery_unrestricted: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,6 +354,10 @@ mod android {
 
     pub(super) fn open_exact_alarm_settings() {
         call_activity_no_args("openExactAlarmSettings");
+    }
+
+    pub(super) fn open_battery_optimization_settings() {
+        call_activity_no_args("openBatteryOptimizationSettings");
     }
 
     pub(super) fn ensure_baseline_sync() {
@@ -956,6 +961,11 @@ pub fn android_open_full_screen_intent_settings() {
 pub fn android_open_exact_alarm_settings() {
     #[cfg(target_os = "android")]
     android::open_exact_alarm_settings();
+}
+
+pub fn android_open_battery_optimization_settings() {
+    #[cfg(target_os = "android")]
+    android::open_battery_optimization_settings();
 }
 
 pub fn android_ensure_baseline_sync() {

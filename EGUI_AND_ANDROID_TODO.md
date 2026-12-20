@@ -13,6 +13,14 @@ Date: 2026-12-19
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
 - [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
 - [x] Android host bring-up (`egui/android/` + `egui/scripts/build-android.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
+- [x] Android battery-optimization education + alert channel validation:
+      Settings shows live Battery optimization status (`Optimized` /
+      `Unrestricted`, `PowerManager.isIgnoringBatteryOptimizations`) with an
+      Allow button that opens the system ignore-battery-optimizations request
+      dialog (falling back to the settings list), plus updated guidance text;
+      generic app alerts validate the `untamo_notifications` channel importance
+      and fall back to toast when the channel is blocked. Verified on API 35
+      x86_64 emulator (status updates live after allowing).
 - [x] Android mobile responsive polish: Device Options table wraps long
       device names with dynamic row heights and compact narrow columns;
       Admin page stacks buttons/ID/Email and aligns Active/Admin/Delete
@@ -53,8 +61,8 @@ Date: 2026-12-19
       20ms debounce, 150ms 3x/4x acceleration, left-hours/right-minutes split
       and midnight wrap. Verified with headless labwc + virtual pointer
       click/drag/wheel and unit tests.
-- [ ] Remaining items: reminder channel validation, battery-optimization
-      education, kittest/golden snapshots, real-device FCM smoke.
+- [ ] Remaining items: reminder channel validation, kittest/golden snapshots,
+      real-device FCM smoke.
 - [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
@@ -1099,12 +1107,14 @@ Android when logged in (record in `PARITY.md`).
       headless snooze -> queued flush to server and alarm reschedule. Without
       opt-in push this is the fallback path; edits from other devices may wait
       up to the periodic interval or next app foreground sync.
-- [x] **Permissions onboarding (core):** runtime CAMERA on first QR use and
-      POST_NOTIFICATIONS prompt implemented; Android Settings now shows live
-      Notification permission, Full-screen alarms
-      (`canUseFullScreenIntent`), and Exact alarms (`canScheduleExactAlarms`)
-      statuses with Allow buttons opening the relevant system settings, plus
-      denied-state guidance. [ ] Remaining: battery-optimization education.
+- [x] **Permissions onboarding:** runtime CAMERA on first QR use and
+      POST_NOTIFICATIONS prompt implemented; Android Settings shows live
+      Notification permission, Full-screen alarms (`canUseFullScreenIntent`),
+      Exact alarms (`canScheduleExactAlarms`), and Battery optimization
+      (`isIgnoringBatteryOptimizations`) statuses with Allow buttons opening the
+      relevant system settings/dialog, plus denied-state guidance. Generic
+      alert notifications validate the `untamo_notifications` channel
+      importance and fall back to toast when blocked.
 - [x] **WorkManager periodic refresh / offline queue:** periodic snapshot sync
       and queued offline alarm edit/insert flush are implemented via
       `BaselineSyncWorker` + Rust `sync_baseline`; notification Snooze/Stop

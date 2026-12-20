@@ -463,15 +463,50 @@ impl UntamoApp {
                 }
             }
         });
+        setting_row(
+            ui,
+            p,
+            dialog_size,
+            "Battery optimization",
+            |ui| match status.as_ref() {
+                None => {
+                    ui.label(
+                        RichText::new("Checking…")
+                            .font(theme::regular_font(14.0))
+                            .color(p.muted_text()),
+                    );
+                }
+                Some(status) if status.battery_unrestricted => {
+                    ui.label(
+                        RichText::new("Unrestricted")
+                            .font(theme::regular_font(14.0))
+                            .color(p.success),
+                    );
+                }
+                Some(_) => {
+                    ui.label(
+                        RichText::new("Optimized")
+                            .font(theme::regular_font(14.0))
+                            .color(p.warning),
+                    );
+                    if widgets::button(ui, p, "Allow", ButtonVariant::Primary, ButtonSize::Xs)
+                        .clicked()
+                    {
+                        crate::platform::android_open_battery_optimization_settings();
+                    }
+                }
+            },
+        );
         let needs_attention = status.as_ref().is_some_and(|status| {
             !status.notifications_allowed
                 || !status.full_screen_allowed
                 || !status.exact_alarm_allowed
+                || !status.battery_unrestricted
         });
         if needs_attention {
             ui.label(
                 RichText::new(
-                    "Allow these permissions so alarms can ring on time and show over the lock screen.",
+                    "Allow these permissions and disable battery optimization so alarms can ring on time and show over the lock screen.",
                 )
                 .font(theme::regular_font(12.0))
                 .color(p.muted_text()),

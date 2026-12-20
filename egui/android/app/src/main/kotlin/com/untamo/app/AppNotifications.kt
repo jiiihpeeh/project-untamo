@@ -32,7 +32,15 @@ object AppNotifications {
             return false
         }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-        return manager.areNotificationsEnabled()
+        if (!manager.areNotificationsEnabled()) return false
+        createChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = manager.getNotificationChannel(CHANNEL_ID)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) {
+                return false
+            }
+        }
+        return true
     }
 
     fun show(context: Context, title: String, body: String): Boolean {

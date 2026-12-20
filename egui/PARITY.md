@@ -167,6 +167,11 @@ Implemented in the first slice:
   headless `nativeSyncFromPush` snapshot sync (update + web colors + 401
   clearing) with running-UI refresh signalling, and AlarmManager rescheduling.
   Verified emulator fallback states; real Firebase/autopush-rs smoke pending.
+- Android battery-optimization education and alert channel validation:
+  Settings shows live Battery optimization status (`Optimized`/`Unrestricted`)
+  with an Allow button opening the system ignore-battery-optimizations request
+  (fallback to settings list); generic app notifications validate the
+  `untamo_notifications` channel importance and fall back to toast when blocked.
 - Android mobile responsive polish: Device Options rows wrap long device
   names with dynamic heights and compact narrow columns; Admin page stacks
   top buttons/ID/Email and aligns Active/Admin/Delete columns; Owner page
@@ -182,9 +187,8 @@ Implemented in the first slice:
   on API 35 and arm64-v8a APK contents/signature statically.
 
 Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual baseline/golden
-review and colored emoji font, battery-optimization education, reminder
-channel validation, real-device FCM/Play services smoke and Doze verification,
-kittest goldens.
+review and colored emoji font, reminder channel validation, real-device
+FCM/Play services smoke and Doze verification, kittest goldens.
 
 ## Deliberate/known divergences
 
@@ -281,6 +285,9 @@ kittest goldens.
   checked via `canUseFullScreenIntent()` and surfaced in Android Settings with
   Notification permission / Exact alarms statuses and system-settings links
   (denied full-screen falls back to the high-priority heads-up notification).
+  Battery optimization status/onboarding is surfaced in the same section, and
+  generic app alerts validate the `untamo_notifications` channel importance
+  with toast fallback when blocked.
   Baseline background sync runs an always-available 15-minute WorkManager
   periodic job (plus on-demand retries) that calls headless Rust
   `sync_baseline`: refreshes `/api/update` + web colors, preserves and flushes

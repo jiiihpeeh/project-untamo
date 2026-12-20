@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.view.WindowManager
@@ -202,11 +203,20 @@ class MainActivity : GameActivity() {
             true
         }
 
+    private fun batteryOptimizationIgnored(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(packageName) == true
+        } else {
+            true
+        }
+
     fun emitPermissionStatus() {
         val json = JSONObject().apply {
             put("notificationsAllowed", notificationsAllowed())
             put("fullScreenAllowed", fullScreenAllowed())
             put("exactAlarmAllowed", exactAlarmAllowed())
+            put("batteryUnrestricted", batteryOptimizationIgnored())
         }.toString()
         try {
             nativeOnPermissionStatus(json)
@@ -244,6 +254,28 @@ class MainActivity : GameActivity() {
                         Uri.parse("package:$packageName"),
                     ),
                 )
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun openBatteryOptimizationSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val power = getSystemService(PowerManager::class.java)
+        if (power?.isIgnoringBatteryOptimizations(packageName) == true) {
+            emitPermissionStatus()
+            return
+        }
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             } catch (_: Throwable) {
             }
         }
