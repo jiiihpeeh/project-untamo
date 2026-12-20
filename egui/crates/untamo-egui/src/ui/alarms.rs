@@ -103,6 +103,12 @@ impl UntamoApp {
                         .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
                         .size()
                 };
+                let max_token_width = |ui: &Ui, text: &str, font: egui::FontId| -> f32 {
+                    text.split(|c: char| c.is_whitespace() || c == ',')
+                        .filter(|token| !token.is_empty())
+                        .map(|token| measure(ui, token, font.clone()).x)
+                        .fold(0.0_f32, f32::max)
+                };
                 let action_label_font = theme::semibold_font(12.0);
                 let action_label_height = ui
                     .painter()
@@ -146,11 +152,17 @@ impl UntamoApp {
                     let occ_heading_size = measure(ui, occ_heading, heading_font.clone());
                     let occ_value_size = measure(ui, &occ_value, value_font.clone());
                     let occ_w = occ_heading_size.x.max(occ_value_size.x).max(1.0);
+                    let devices_token_w = max_token_width(ui, &names, value_font.clone()) + 2.0;
+                    let occ_token_w = max_token_width(ui, &occ_value, value_font.clone()) + 2.0;
                     max_time_w = max_time_w.max(time_w);
                     max_devices_w = max_devices_w.max(devices_w);
                     max_occurrence_w = max_occurrence_w.max(occ_w);
-                    min_devices_w = min_devices_w.max(devices_heading_size.x);
-                    min_occurrence_w = min_occurrence_w.max(occ_heading_size.x);
+                    min_devices_w = min_devices_w
+                        .max(devices_heading_size.x)
+                        .max(devices_token_w.min(card_inner_width));
+                    min_occurrence_w = min_occurrence_w
+                        .max(occ_heading_size.x)
+                        .max(occ_token_w.min(card_inner_width));
                     heading_h = heading_h
                         .max(devices_heading_size.y)
                         .max(occ_heading_size.y);

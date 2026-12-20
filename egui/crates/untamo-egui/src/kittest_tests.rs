@@ -1,5 +1,7 @@
 use std::cell::RefCell;
+use std::sync::{Mutex, MutexGuard};
 
+use chrono::Local;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -11,6 +13,14 @@ use untamo_core::models::{
 
 use crate::app::UntamoApp;
 use crate::ui::state::{AdminUi, AlarmEditorUi, OwnerTiming, OwnerUi, Route};
+
+/// wgpu/llvmpipe snapshot rendering is not safe to drive concurrently from
+/// multiple test threads in the same process; serialize harness runs.
+static KITTEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn test_guard() -> MutexGuard<'static, ()> {
+    KITTEST_LOCK.lock().unwrap_or_else(|err| err.into_inner())
+}
 
 fn base_state(theme: ColorMode) -> PersistedState {
     PersistedState {
@@ -83,6 +93,7 @@ fn render_snapshot(
     size: egui::Vec2,
     name: &str,
 ) {
+    let _guard = test_guard();
     let theme = match state.theme {
         ColorMode::Dark => egui::Theme::Dark,
         _ => egui::Theme::Light,
@@ -359,7 +370,142 @@ fn snapshot_about_light_desktop() {
 }
 
 #[test]
+fn snapshot_register_dark_mobile() {
+    let state = PersistedState {
+        theme: ColorMode::Dark,
+        is_light: false,
+        ..PersistedState::default()
+    };
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::NotValid;
+            app.route = Route::Register;
+            app.register.first_name = "Demo".to_owned();
+            app.register.last_name = "User".to_owned();
+            app.register.email = "demo@example.com".to_owned();
+            app.register.password = "correct-horse".to_owned();
+            app.register.confirm_password = "correct-horse".to_owned();
+            app.register.form_pass = true;
+            app.register.last_check_key =
+                "correct-horse\u{1f}demo@example.com\u{1f}Demo\u{1f}User".to_owned();
+        },
+        egui::vec2(390.0, 844.0),
+        "register_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_activate_light_mobile() {
+    let state = PersistedState {
+        theme: ColorMode::Light,
+        is_light: true,
+        ..PersistedState::default()
+    };
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Activate;
+            app.route = Route::Activate;
+            app.activate.captcha_loaded = true;
+            app.activate.captcha = "1234".to_owned();
+            app.activate.verification = "AB12-CD34".to_owned();
+        },
+        egui::vec2(390.0, 844.0),
+        "activate_light_mobile",
+    );
+}
+
+#[test]
+fn snapshot_reset_password_dark_mobile() {
+    let state = PersistedState {
+        theme: ColorMode::Dark,
+        is_light: false,
+        ..PersistedState::default()
+    };
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::NotValid;
+            app.route = Route::ResetPassword;
+            app.reset.email = "demo@example.com".to_owned();
+            app.reset.password = "new-password".to_owned();
+            app.reset.confirm_password = "new-password".to_owned();
+            app.reset.token = "reset-token".to_owned();
+        },
+        egui::vec2(390.0, 844.0),
+        "reset_password_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_qr_login_light_mobile() {
+    let state = base_state(ColorMode::Light);
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::NotValid;
+            app.route = Route::Login;
+            app.qr.login_open = true;
+        },
+        egui::vec2(390.0, 844.0),
+        "qr_login_light_mobile",
+    );
+}
+
+#[test]
+fn snapshot_qr_pairing_dark_mobile() {
+    let state = base_state(ColorMode::Dark);
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.qr.pair_open = true;
+            app.qr.token = "pair-token".to_owned();
+            app.qr.last_fetch_ms = Local::now().timestamp_millis();
+        },
+        egui::vec2(390.0, 844.0),
+        "qr_pairing_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_add_device_light_mobile() {
+    let state = with_alarms(base_state(ColorMode::Light));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.add_device.open = true;
+            app.add_device.name = "Bedroom Speaker".to_owned();
+            app.add_device.device_type = DeviceType::IoT;
+        },
+        egui::vec2(390.0, 844.0),
+        "add_device_light_mobile",
+    );
+}
+
+#[test]
+fn snapshot_delete_alarm_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.delete_alarm.open = true;
+            app.delete_alarm.id = Some("alarm-1".to_owned());
+        },
+        egui::vec2(390.0, 844.0),
+        "delete_alarm_dark_mobile",
+    );
+}
+
+#[test]
 fn admin_page_renders_on_narrow_screen() {
+    let _guard = test_guard();
     let mut state = base_state(ColorMode::Dark);
     state.theme = ColorMode::Dark;
     let harness = build_harness(
@@ -400,6 +546,7 @@ fn admin_page_renders_on_narrow_screen() {
 
 #[test]
 fn owner_page_renders_on_narrow_screen() {
+    let _guard = test_guard();
     let state = base_state(ColorMode::Light);
     let harness = build_harness(
         state,

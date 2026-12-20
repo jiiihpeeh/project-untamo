@@ -42,7 +42,9 @@ Implemented in the first slice:
   columns are rendered in a fixed-height top-aligned inner row with one shared
   heading row height and vertical offset, so headings and the start of
   descriptions align vertically; descriptions wrap to multiple lines as
-  needed and each card grows to fit the tallest description. Every card keeps the same fixed container width
+  needed and each card grows to fit the tallest description. Minimum column
+  widths also keep single device-name words intact while dates may wrap at
+  spaces. Every card keeps the same fixed container width
   and wraps long labels/devices/weekdays instead of widening the card. The
   add/edit alarm time digit screen is horizontally centered in its column. Hover hit-testing uses the previous frame's
   complete card rect so the expanded action row stays reachable instead of
@@ -168,13 +170,15 @@ Implemented in the first slice:
   clearing) with running-UI refresh signalling, and AlarmManager rescheduling.
   Verified emulator fallback states; real Firebase/autopush-rs smoke pending.
 - `egui_kittest` wgpu snapshot harness: shared `UntamoApp::draw` plus a
-  test-only constructor drives the real app under golden snapshots. 13
-  snapshots cover login, alarm list, settings, device options, alarm editor,
-  welcome, play alarm, user menu, profile, alarm colors, and about across
-  light/dark and desktop/mobile widths; admin/owner narrow layouts have
+  test-only constructor drives the real app under golden snapshots. 20
+  snapshots cover login, register, activate, reset password, alarm list,
+  settings, device options, alarm editor, welcome, play alarm, user menu,
+  profile, alarm colors, about, QR login/pairing, add device, and delete alarm
+  across light/dark and desktop/mobile widths; admin/owner narrow layouts have
   accessibility/semantic assertions. Goldens live under
   `egui/crates/untamo-egui/tests/snapshots` and are refreshed with
-  `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`.
+  `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`. Harness
+  runs are serialized to avoid concurrent llvmpipe context crashes.
 - Android battery-optimization education and notification channel validation:
   Settings shows live Battery optimization status (`Optimized`/`Unrestricted`)
   with an Allow button opening the system ignore-battery-optimizations request
@@ -197,9 +201,9 @@ Implemented in the first slice:
   on API 35 and arm64-v8a APK contents/signature statically.
 
 Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual baseline/golden
-review against captured reference screenshots and colored emoji font,
-dedicated reminder scheduling, real-device FCM/Play services smoke and Doze
-verification, and expanded kittest snapshots for remaining auth/QR screens.
+review against captured TS reference screenshots and colored emoji font,
+dedicated reminder scheduling, and real-device FCM/Play services smoke and Doze
+verification.
 
 ## Deliberate/known divergences
 

@@ -238,6 +238,6 @@ open.
   and aligns user controls, and Owner stretches inputs, stacks Server/Port and
   SMTP toggles, uses a responsive Session Length grid with touch-safe value
   boxes on Android, and full-width Apply/Cancel actions.
-- **Still planned:** dedicated reminder scheduling, expanded kittest coverage
-  for remaining auth/QR screens, and real-device FCM/Doze verification (see
+- **Still planned:** dedicated reminder scheduling, TS reference screenshot
+  comparison, and real-device FCM/Doze verification (see
   `EGUI_AND_ANDROID_TODO.md`).
