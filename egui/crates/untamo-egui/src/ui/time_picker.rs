@@ -1,5 +1,5 @@
 use chrono::{Datelike, Local};
-use eframe::egui::{self, Color32, Context, Grid, Pos2, RichText, Sense, Shape, Stroke, Ui};
+use eframe::egui::{self, Color32, Context, Pos2, RichText, Sense, Shape, Stroke, Ui};
 
 use crate::app::UntamoApp;
 use crate::ui::icons::Icon;
@@ -174,13 +174,37 @@ fn spin_button_height(ui: &Ui, label: &str) -> f32 {
     ((number_height - 4.0) / 2.0).max(16.0)
 }
 
-fn number_control(ui: &mut Ui, p: &Palette, value: &mut f32, clock24: bool) {
-    let display_hours = (*value).floor().clamp(0.0, 23.0) as i64;
-    let label = if clock24 {
-        format!("{:02}", display_hours)
+fn hour_label_text(value: f32, clock24: bool) -> String {
+    let display_hours = value.floor().clamp(0.0, 23.0) as i64;
+    if clock24 {
+        format!("{display_hours:02}")
     } else {
         format!("{:02}", untamo_core::domain::h24_to_h12(display_hours))
-    };
+    }
+}
+
+fn minute_label_text(value: f32) -> String {
+    format!("{:02}", value.floor().clamp(0.0, 59.0) as i64)
+}
+
+const SPIN_BUTTON_ICON_SIZE: f32 = 16.0;
+
+fn spin_button_width() -> f32 {
+    SPIN_BUTTON_ICON_SIZE + ButtonSize::Sm.pad_x() * 2.0 + 2.0
+}
+
+fn number_group_width(ui: &Ui, label: &str) -> f32 {
+    let label_width = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::bold_font(32.0), Color32::WHITE)
+        .size()
+        .x;
+    label_width + 2.0 + spin_button_width()
+}
+
+fn number_control(ui: &mut Ui, p: &Palette, value: &mut f32, clock24: bool) {
+    let display_hours = (*value).floor().clamp(0.0, 23.0) as i64;
+    let label = hour_label_text(*value, clock24);
     let button_height = spin_button_height(ui, &label);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -197,7 +221,7 @@ fn number_control(ui: &mut Ui, p: &Palette, value: &mut f32, clock24: bool) {
                 Icon::ChevronUp,
                 ButtonVariant::Default,
                 ButtonSize::Sm,
-                16.0,
+                SPIN_BUTTON_ICON_SIZE,
                 button_height,
             )
             .clicked()
@@ -210,7 +234,7 @@ fn number_control(ui: &mut Ui, p: &Palette, value: &mut f32, clock24: bool) {
                 Icon::ChevronDown,
                 ButtonVariant::Default,
                 ButtonSize::Sm,
-                16.0,
+                SPIN_BUTTON_ICON_SIZE,
                 button_height,
             )
             .clicked()
@@ -221,9 +245,9 @@ fn number_control(ui: &mut Ui, p: &Palette, value: &mut f32, clock24: bool) {
     });
 }
 
-fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32) {
+fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32, suffix: Option<&str>) {
     let display_minutes = (*value).floor().clamp(0.0, 59.0) as i64;
-    let label = format!("{display_minutes:02}");
+    let label = minute_label_text(*value);
     let button_height = spin_button_height(ui, &label);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -240,7 +264,7 @@ fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32) {
                 Icon::ChevronUp,
                 ButtonVariant::Default,
                 ButtonSize::Sm,
-                16.0,
+                SPIN_BUTTON_ICON_SIZE,
                 button_height,
             )
             .clicked()
@@ -253,7 +277,7 @@ fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32) {
                 Icon::ChevronDown,
                 ButtonVariant::Default,
                 ButtonSize::Sm,
-                16.0,
+                SPIN_BUTTON_ICON_SIZE,
                 button_height,
             )
             .clicked()
@@ -261,6 +285,13 @@ fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32) {
                 *value = ((display_minutes + 59).rem_euclid(60)) as f32;
             }
         });
+        if let Some(suffix) = suffix {
+            ui.label(
+                RichText::new(suffix)
+                    .font(theme::bold_font(15.0))
+                    .color(p.base_content),
+            );
+        }
     });
 }
 
@@ -280,51 +311,137 @@ impl UntamoApp {
         let mut hours = self.alarm_editor.picker_hours;
         let mut minutes = self.alarm_editor.picker_minutes;
         let mut accepted = false;
-        let outcome = widgets::modal(ctx, p, "clock-window", 400.0, 380.0, |ui| {
-            let mut close = widgets::modal_header(ui, p, "Set Time", 18.0);
-            ui.add_space(6.0);
-            Grid::new("clock_window_grid")
-                .num_columns(3)
-                .spacing([8.0, 6.0])
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        circular_slider(ui, &mut hours, 24.0, HOURS_ARC_COLOR, HOURS_BG_COLOR);
-                    });
-                    ui.label("");
-                    ui.vertical_centered(|ui| {
-                        circular_slider(
-                            ui,
-                            &mut minutes,
-                            60.0,
-                            MINUTES_ARC_COLOR,
-                            MINUTES_BG_COLOR,
-                        );
-                    });
-                    ui.end_row();
+        let outcome = widgets::modal(ctx, p, "clock-window", "Set Time", 400.0, 380.0, |ui| {
+            let mut close = false;
+            // Two equal slider columns with a narrow colon column between;
+            // each number/spinbox group is centered under its own circle.
+            let hour_text = hour_label_text(hours, clock24);
+            let minute_text = minute_label_text(minutes);
+            let hour_group_w = number_group_width(ui, &hour_text);
+            let minute_group_w = number_group_width(ui, &minute_text);
+            let suffix_text = if clock24 {
+                None
+            } else if hours.floor() >= 12.0 {
+                Some("  PM")
+            } else {
+                Some("  AM")
+            };
+            let suffix_width = suffix_text.map_or(0.0, |suffix| {
+                2.0 + ui
+                    .painter()
+                    .layout_no_wrap(suffix.to_owned(), theme::bold_font(15.0), Color32::WHITE)
+                    .size()
+                    .x
+            });
+            let hour_col_w = SLIDER_SIZE.max(hour_group_w);
+            let minute_total_w = minute_group_w + suffix_width;
+            let minute_col_w = SLIDER_SIZE.max(minute_total_w);
+            let colon_col_w = 32.0;
+            let table_width = hour_col_w + colon_col_w + minute_col_w;
 
-                    ui.vertical_centered(|ui| {
-                        number_control(ui, p, &mut hours, clock24);
-                    });
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(":")
-                                .font(theme::bold_font(30.0))
-                                .color(p.base_content),
-                        );
-                    });
-                    ui.vertical_centered(|ui| {
-                        minute_control(ui, p, &mut minutes);
-                        if !clock24 {
-                            ui.label(
-                                RichText::new(if hours.floor() >= 12.0 { "PM" } else { "AM" })
-                                    .font(theme::bold_font(15.0))
-                                    .color(p.base_content),
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 0.0),
+                egui::Layout::top_down(egui::Align::Center).with_main_align(egui::Align::Min),
+                |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+
+                    // Row 1: hour / minute circular sliders.
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(table_width, SLIDER_SIZE),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(table_width);
+                            ui.set_height(SLIDER_SIZE);
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(hour_col_w, SLIDER_SIZE),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(hour_col_w);
+                                    ui.set_height(SLIDER_SIZE);
+                                    ui.add_space(((hour_col_w - SLIDER_SIZE) / 2.0).max(0.0));
+                                    circular_slider(
+                                        ui,
+                                        &mut hours,
+                                        24.0,
+                                        HOURS_ARC_COLOR,
+                                        HOURS_BG_COLOR,
+                                    );
+                                },
                             );
-                        }
-                    });
-                    ui.end_row();
-                });
+                            ui.add_space(colon_col_w);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(minute_col_w, SLIDER_SIZE),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(minute_col_w);
+                                    ui.set_height(SLIDER_SIZE);
+                                    ui.add_space(((minute_col_w - SLIDER_SIZE) / 2.0).max(0.0));
+                                    circular_slider(
+                                        ui,
+                                        &mut minutes,
+                                        60.0,
+                                        MINUTES_ARC_COLOR,
+                                        MINUTES_BG_COLOR,
+                                    );
+                                },
+                            );
+                        },
+                    );
+                    ui.add_space(6.0);
+
+                    // Row 2: number/spinbox groups centered under their circles.
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(table_width, 0.0),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(table_width);
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(hour_col_w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(hour_col_w);
+                                    ui.add_space(((hour_col_w - hour_group_w) / 2.0).max(0.0));
+                                    number_control(ui, p, &mut hours, clock24);
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(colon_col_w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_width(colon_col_w);
+                                    let colon_w = ui
+                                        .painter()
+                                        .layout_no_wrap(
+                                            ":".to_owned(),
+                                            theme::bold_font(30.0),
+                                            Color32::WHITE,
+                                        )
+                                        .size()
+                                        .x;
+                                    ui.add_space(((colon_col_w - colon_w) / 2.0).max(0.0));
+                                    ui.label(
+                                        RichText::new(":")
+                                            .font(theme::bold_font(30.0))
+                                            .color(p.base_content),
+                                    );
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(minute_col_w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(minute_col_w);
+                                    ui.add_space(((minute_col_w - minute_total_w) / 2.0).max(0.0));
+                                    minute_control(ui, p, &mut minutes, suffix_text);
+                                },
+                            );
+                        },
+                    );
+                },
+            );
             ui.add_space(14.0);
             widgets::modal_actions(ui, |ui| {
                 if widgets::button(ui, p, "OK", ButtonVariant::Primary, ButtonSize::Md).clicked() {

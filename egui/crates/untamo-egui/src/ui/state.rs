@@ -398,13 +398,15 @@ pub enum EmojiTarget {
 
 #[derive(Clone, Debug, Default)]
 pub struct EmojiUi {
-    pub data: Option<crate::ui::emoji::EmojiData>,
-    pub loading: bool,
-    pub error: Option<String>,
     pub picker_open: bool,
     pub target: Option<EmojiTarget>,
+    pub anchor: Option<egui::Rect>,
     pub search: String,
     pub category: usize,
+    pub results: Vec<usize>,
+    pub results_key: Option<(usize, String)>,
+    pub search_request_key: Option<(usize, String)>,
+    pub search_request_id: u64,
 }
 
 #[derive(Clone, Default)]

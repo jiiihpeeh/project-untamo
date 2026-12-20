@@ -543,11 +543,11 @@ text, routes, and disabled states. Record any deliberate divergence in
       `/clueless` renders its exact text.
 - [ ] Toasts: top-right stack, types success/error/warning/info, title +
       optional description, auto-dismiss 4000 ms, manual ✕, z-index 9999.
-- [ ] `notification()` semantics: honour NotificationType None; OS
+- [x] `notification()` semantics: honour NotificationType None; OS
       notification for Desktop/Both; toast for Toast/Both or when native
-      notification unavailable. Android maps Desktop → native notification;
-      document HTTPS condition difference (native notifications are not tied
-      to HTTPS).
+      notification unavailable. Android labels Desktop as "System" and maps it
+      to a native notification on the `untamo_notifications` channel (native
+      notifications are not tied to HTTPS).
 - [ ] Reduced motion / animation and DPI scale handling; mobile layout when
       Android or window is phone-sized/portrait.
 
@@ -1034,12 +1034,15 @@ Android when logged in (record in `PARITY.md`).
       reports playing state back; preview and PlayAlarm use the same service.
       Verified Ogg Opus decode (`c2.android.opus.decoder`), preview, looping,
       foreground notification and cleanup. [ ] Optional: MediaSession controls.
-- [ ] **Notifications (partial):** `untamo_alarms` high-importance alarm channel
+- [x] **Notifications (partial):** `untamo_alarms` high-importance alarm channel
       + full-screen-intent notification, `untamo_playback` playback channel,
-      runtime POST_NOTIFICATIONS request launched from `MainActivity`, and
-      notification/deep-link tap opening PlayAlarm are implemented/verified.
-      [ ] Still pending: reminder channel, NotificationType Desktop/Toast/Both/
-      None mapping, heads-up/lock-screen visual validation.
+      runtime POST_NOTIFICATIONS request launched from `MainActivity`,
+      notification/deep-link tap opening PlayAlarm, `untamo_notifications`
+      high-importance generic alert channel (`AppNotifications`), and
+      NotificationType System/Toast/Both/None mapping (with permission opt-in
+      from Settings and toast fallback) are implemented/verified on API 35
+      x86_64. [ ] Still pending: remote notification actions and dedicated
+      reminder scheduling/validation.
 - [x] **Exact alarm scheduling:** `AlarmScheduler` uses
       `AlarmManager.setExactAndAllowWhileIdle` (`USE_EXACT_ALARM` +
       `SCHEDULE_EXACT_ALARM` maxSdk 32 fallback), computes earliest active alarm

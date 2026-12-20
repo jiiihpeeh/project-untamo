@@ -138,15 +138,25 @@ fn write_if_changed(path: &std::path::Path, bytes: &[u8]) {
         tracing::debug!("failed to create {}: {error}", parent.display());
         return;
     }
-    if let Err(error) = fs::write(path, bytes) {
-        tracing::debug!("failed to write {}: {error}", path.display());
+    // Replace via a sibling temp file + rename so the parent directory mtime
+    // changes. KDE's icon cache watches directory timestamps, not individual
+    // file mtimes, and would otherwise keep serving a previously cached icon
+    // after the bundled artwork changes.
+    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
+    let result = fs::write(&tmp, bytes).and_then(|()| fs::rename(&tmp, path));
+    if let Err(error) = result {
+        tracing::debug!("failed to replace {}: {error}", path.display());
+        let _ = fs::remove_file(&tmp);
+        if let Err(error) = fs::write(path, bytes) {
+            tracing::debug!("failed to write {}: {error}", path.display());
+        }
     }
 }
 
 /// Wayland has no in-band window icon in xdg-shell. KDE and other panels
 /// resolve the taskbar icon from app_id -> `<app_id>.desktop` -> icon theme.
 #[cfg(target_os = "linux")]
-fn ensure_desktop_integration() {
+pub(super) fn ensure_desktop_integration() {
     let Some(data_dir) = dirs::data_dir() else {
         return;
     };

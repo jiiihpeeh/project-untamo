@@ -195,6 +195,26 @@ pub fn install_fonts(ctx: &egui::Context) {
         ))),
     );
 
+    // Android has no desktop-style system font provider here, but the
+    // platform ships a color emoji font. Load it and prefer it over
+    // DejaVuSans' monochrome emoji outlines.
+    #[cfg(target_os = "android")]
+    let android_color_emoji = [
+        "/system/fonts/NotoColorEmoji.ttf",
+        "/product/fonts/NotoColorEmoji.ttf",
+        "/system/fonts/NotoColorEmoji-Regular.ttf",
+    ]
+    .iter()
+    .find_map(|path| std::fs::read(path).ok());
+    #[cfg(not(target_os = "android"))]
+    let android_color_emoji: Option<Vec<u8>> = None;
+    if let Some(data) = android_color_emoji {
+        fonts.font_data.insert(
+            "android-color-emoji".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(data)),
+        );
+    }
+
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
     proportional.insert(0, "inter-regular".to_owned());
     // On desktop, let the system font provider supply symbols/color emoji;
@@ -222,6 +242,15 @@ pub fn install_fonts(ctx: &egui::Context) {
     // monochrome NotoEmoji fonts winning the fallback chain.
     for list in fonts.families.values_mut() {
         list.retain(|name| !name.to_lowercase().contains("emoji"));
+    }
+    if fonts.font_data.contains_key("android-color-emoji") {
+        for list in fonts.families.values_mut() {
+            let position = list
+                .iter()
+                .position(|name| name == "dejavu")
+                .unwrap_or(list.len());
+            list.insert(position, "android-color-emoji".to_owned());
+        }
     }
     #[cfg(not(target_os = "android"))]
     {

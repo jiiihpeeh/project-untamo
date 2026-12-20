@@ -221,9 +221,8 @@ impl UntamoApp {
             AdminConfirm::ToggleAdmin(_) => "Admin Status",
             AdminConfirm::ToggleActive(_) => "Activity Status",
         };
-        let outcome = widgets::modal(ctx, p, "admin-confirm", 384.0, 240.0, |ui| {
+        let outcome = widgets::modal(ctx, p, "admin-confirm", title, 384.0, 240.0, |ui| {
             let mut close = false;
-            widgets::heading(ui, p, title, 18.0);
             ui.label(
                 RichText::new(message)
                     .font(theme::regular_font(15.0))

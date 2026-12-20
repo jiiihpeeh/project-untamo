@@ -102,7 +102,6 @@ pub enum AppEvent {
     },
     QrToken(Result<QrTokenResponse, untamo_core::ApiError>),
     QrLogin(Result<LoginResponse, untamo_core::ApiError>),
-    EmojiData(Result<serde_json::Value, untamo_core::ApiError>),
     CameraPreview {
         generation: u64,
         width: usize,
@@ -175,6 +174,8 @@ pub struct UntamoApp {
     pub(crate) last_tick_ms: i64,
     pub(crate) qr: QrUi,
     pub(crate) emoji: EmojiUi,
+    pub(crate) emoji_search: crate::ui::emoji::EmojiSearch,
+    pub(crate) emoji_warm_next: usize,
     pub(crate) ws_stop: Option<watch::Sender<bool>>,
     pub(crate) ws_connected: bool,
     pub(crate) login: LoginUi,
@@ -298,6 +299,8 @@ impl UntamoApp {
             last_tick_ms: 0,
             qr: QrUi::default(),
             emoji: EmojiUi::default(),
+            emoji_search: crate::ui::emoji::EmojiSearch::new(&cc.egui_ctx),
+            emoji_warm_next: 0,
             ws_stop: None,
             ws_connected: false,
             login: LoginUi::default(),
@@ -370,25 +373,16 @@ impl UntamoApp {
         let title = title.into();
         let description = description.into();
 
-        #[cfg(not(target_os = "android"))]
-        {
-            let show_os = matches!(
-                self.state.notification_type,
-                NotificationType::Desktop | NotificationType::Both
-            );
-            let show_toast = matches!(
-                self.state.notification_type,
-                NotificationType::Toast | NotificationType::Both
-            );
-            let os_shown = show_os && crate::platform::desktop_notify(&title, &description);
-            if show_toast || (show_os && !os_shown) {
-                self.push_toast(kind, title, description);
-            }
-        }
-        #[cfg(target_os = "android")]
-        {
-            // Android native notification mapping for generic alerts is still
-            // pending; keep the existing in-app toast behaviour until then.
+        let show_os = matches!(
+            self.state.notification_type,
+            NotificationType::Desktop | NotificationType::Both
+        );
+        let show_toast = matches!(
+            self.state.notification_type,
+            NotificationType::Toast | NotificationType::Both
+        );
+        let os_shown = show_os && crate::platform::desktop_notify(&title, &description);
+        if show_toast || (show_os && !os_shown) {
             self.push_toast(kind, title, description);
         }
     }
@@ -428,6 +422,7 @@ impl UntamoApp {
         if self.emoji.picker_open {
             self.emoji.picker_open = false;
             self.emoji.target = None;
+            self.emoji.anchor = None;
             return true;
         }
         if self.qr.pair_open {
@@ -591,6 +586,7 @@ impl UntamoApp {
                 self.qr = QrUi::default();
                 self.emoji.picker_open = false;
                 self.emoji.target = None;
+                self.emoji.anchor = None;
                 self.state.clear_session();
                 self.session = SessionStatus::NotValid;
                 self.reset_push_on_session_end();
@@ -622,6 +618,7 @@ impl UntamoApp {
         self.qr = QrUi::default();
         self.emoji.picker_open = false;
         self.emoji.target = None;
+        self.emoji.anchor = None;
         self.state.clear_session();
         self.session = SessionStatus::NotValid;
         self.reset_push_on_session_end();
@@ -1620,26 +1617,6 @@ impl UntamoApp {
                     self.notify(ToastKind::Error, "Log In", "Log In Failed");
                 }
             },
-            AppEvent::EmojiData(result) => {
-                self.emoji.loading = false;
-                match result {
-                    Ok(value) => match serde_json::from_value::<crate::ui::emoji::EmojiData>(value)
-                    {
-                        Ok(data) => {
-                            self.emoji.data = Some(data);
-                            self.emoji.error = None;
-                        }
-                        Err(err) => {
-                            self.emoji.error = Some(err.to_string());
-                            self.notify(ToastKind::Error, "Emoji", "Failed to load emoji data");
-                        }
-                    },
-                    Err(err) => {
-                        self.emoji.error = Some(err.message);
-                        self.notify(ToastKind::Error, "Emoji", "Failed to load emoji data");
-                    }
-                }
-            }
             AppEvent::CameraPreview {
                 generation,
                 width,
@@ -1992,9 +1969,9 @@ impl UntamoApp {
             |ui| {
                 // Brand button (narrow clock logo + optional "Untamo" label).
                 let logo_height = height * 0.9;
-                // The logo SVG's viewBox is 128 x 172.3; keep its natural
+                // The logo SVG's viewBox is 222.62 x 303.61; keep its natural
                 // aspect ratio instead of stretching it into a square.
-                let logo_width = logo_height * (128.0 / 172.3);
+                let logo_width = logo_height * (222.62 / 303.61);
                 let brand_galley = ui.painter().layout_no_wrap(
                     "Untamo".to_owned(),
                     theme::bold_font(16.0),
@@ -2439,6 +2416,8 @@ impl eframe::App for UntamoApp {
 
 impl UntamoApp {
     pub(crate) fn tick_background(&mut self, ctx: &Context) {
+        self.poll_emoji_search();
+        self.tick_emoji_prewarm(ctx);
         while let Ok(event) = self.rx.try_recv() {
             self.handle_event(ctx, event);
         }
@@ -2693,6 +2672,55 @@ impl eframe::App for SharedAppWindow {
     }
 }
 
+fn find_repo_root() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors() {
+            if dir.join("back_rust").join("Cargo.toml").is_file()
+                && dir.join("egui").join("Cargo.toml").is_file()
+            {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        for dir in cwd.ancestors() {
+            if dir.join("back_rust").join("Cargo.toml").is_file()
+                && dir.join("egui").join("Cargo.toml").is_file()
+            {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
+/// `untamo --test-session`: delegate to the repository-root `untamo` launcher,
+/// which starts the isolated backend, prints server/user/password/device/alarm
+/// information, and opens this egui app already logged in for that session.
+pub fn launch_test_session() -> Result<(), String> {
+    let Some(root) = find_repo_root() else {
+        return Err(
+            "cannot locate repository root; run `cargo demo --test-session` from the repo root"
+                .to_owned(),
+        );
+    };
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let mut command = std::process::Command::new(cargo);
+    command.current_dir(&root).arg("run").arg("--quiet");
+    if !cfg!(debug_assertions) {
+        command.arg("--release");
+    }
+    command.args(["--bin", "untamo", "--", "--test-session"]);
+    let status = command
+        .status()
+        .map_err(|error| format!("failed to launch test session: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("test session exited with {status}"))
+    }
+}
+
 pub fn run_desktop() -> eframe::Result {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -2703,6 +2731,7 @@ pub fn run_desktop() -> eframe::Result {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    crate::platform::ensure_desktop_integration();
     let app_cell: Rc<RefCell<Option<Arc<std::sync::Mutex<UntamoApp>>>>> =
         Rc::new(RefCell::new(None));
     loop {

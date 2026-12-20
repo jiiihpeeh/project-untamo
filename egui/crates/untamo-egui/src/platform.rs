@@ -276,6 +276,54 @@ mod android {
         call_activity_no_args("requestPushStatus");
     }
 
+    pub(super) fn show_notification(title: &str, body: &str) -> bool {
+        let app = ANDROID_APP
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().cloned());
+        let Some(app) = app else {
+            return false;
+        };
+        let title = title.to_owned();
+        let body = body.to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let callback_app = app.clone();
+        app.run_on_java_main_thread(Box::new(move || {
+            let mut shown = false;
+            let vm = unsafe {
+                jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
+            };
+            if let Ok(vm) = vm
+                && let Ok(mut env) = vm.attach_current_thread()
+            {
+                let result = env.with_local_frame(8, |env| -> jni::errors::Result<bool> {
+                    let activity_ptr = callback_app.activity_as_ptr() as jobject;
+                    let activity = unsafe { JObject::from_raw(activity_ptr) };
+                    let jtitle = env.new_string(&title)?;
+                    let jbody = env.new_string(&body)?;
+                    let value = env.call_method(
+                        &activity,
+                        "showAppNotification",
+                        "(Ljava/lang/String;Ljava/lang/String;)Z",
+                        &[JValue::Object(&jtitle), JValue::Object(&jbody)],
+                    )?;
+                    Ok(value.z().unwrap_or(false))
+                });
+                match result {
+                    Ok(value) => shown = value,
+                    Err(err) => tracing::warn!("showAppNotification failed: {err:?}"),
+                }
+            }
+            let _ = tx.send(shown);
+        }));
+        rx.recv_timeout(std::time::Duration::from_millis(750))
+            .unwrap_or(false)
+    }
+
+    pub(super) fn request_notification_permission() {
+        call_activity_no_args("requestNotificationPermission");
+    }
+
     fn call_activity_bytes_audio(
         method: &'static str,
         track: &str,
@@ -775,6 +823,11 @@ pub fn android_request_push_status() {
     android::request_push_status();
 }
 
+pub fn request_notification_permission() {
+    #[cfg(target_os = "android")]
+    android::request_notification_permission();
+}
+
 pub fn init_desktop_tray(ctx: &eframe::egui::Context, runtime: &tokio::runtime::Runtime) {
     #[cfg(not(target_os = "android"))]
     {
@@ -795,6 +848,13 @@ pub fn set_desktop_tray_context(ctx: Option<eframe::egui::Context>) {
 #[cfg(target_os = "linux")]
 pub fn apply_desktop_window_icon(window: &winit::window::Window) -> Result<(), String> {
     desktop::set_wayland_toplevel_icon(window)
+}
+
+/// Install/update the `.desktop` entry and hicolor icons before a Wayland
+/// toplevel is created so the taskbar resolves the current bundled icon.
+pub fn ensure_desktop_integration() {
+    #[cfg(target_os = "linux")]
+    desktop::ensure_desktop_integration();
 }
 
 pub fn desktop_window_recreate_required() -> bool {
@@ -866,6 +926,6 @@ pub fn desktop_notify(title: &str, body: &str) -> bool {
 }
 
 #[cfg(target_os = "android")]
-pub fn desktop_notify(_title: &str, _body: &str) -> bool {
-    false
+pub fn desktop_notify(title: &str, body: &str) -> bool {
+    android::show_notification(title, body)
 }

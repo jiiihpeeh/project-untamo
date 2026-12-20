@@ -1,0 +1,3 @@
+[alias]
+demo = "run --bin untamo --"
+demo-release = "run --release --bin untamo --"

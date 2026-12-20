@@ -18,20 +18,33 @@ Implemented in the first slice:
   bottom (with compact form styling), centering the action group:
   Forgot Password? left / Reset Password right on one row, stretched resend
   activation button below, then the 48px square QR login button.
-- Welcome/time format/device picker, device options table, add/edit/delete
+- Welcome/time format/device picker, device options table (DaisyUI
+  `table table-sm`-style grid: Device / Show / Opt / Edit / Delete columns,
+  centered headers/controls, row separators, name + type icon, ghost edit and
+  error-coloured ghost delete icon buttons with tooltips), add/edit/delete
   device, show/current selection.
 - Alarm list sorted by next trigger, card colours from cardColors, hover/expand
   actions, active toggle, add/edit/delete alarm editor with circular
-  ClockWindow time picker (dual hour/minute sliders, arrows, 12/24h, wheel on
-  time field) and validated `YYYY-MM-DD` date field; AlarmPop overlay with
+  ClockWindow time picker (dual hour/minute sliders with each number/spinbox
+  group horizontally centered under its slider column, arrows, 12/24h with
+  inline AM/PM, wheel on time field) and validated `YYYY-MM-DD` date field; AlarmPop overlay with
   coming-up/edit/reset-snooze/time-left/add-alarm actions; offline alarm
   create/edit/toggle/snooze queueing and server merge/resync toasts.
   Alarm cards match the DaisyUI card metrics: centered container
   `mx-auto w-full max-w-[80%] px-4`, `card-body p-2` (8px padding) with 8px
   child gap, 4px `mb-1` spacing, shadow-sm, centered baseline time/device/
-  occurrence columns, and the hover row (8px gap + `mt-2` + 1px black/10 top
+  occurrence columns (wrapping to additional lines when content is too wide),
+  and the hover row (8px gap + `mt-2` + 1px black/10 top
   border + `pt-2`) with 12px semibold labels above `btn-xs` edit/delete and
-  `toggle-sm` active controls. Hover hit-testing uses the previous frame's
+  `toggle-sm` active controls. Time, device, and weekday/date columns use
+  one shared grid (column widths and gaps computed from all visible alarms)
+  so all cards line up horizontally across the list; device and weekday/date
+  columns are rendered in a fixed-height top-aligned inner row with one shared
+  heading row height and vertical offset, so headings and the start of
+  descriptions align vertically; descriptions wrap to multiple lines as
+  needed and each card grows to fit the tallest description. Every card keeps the same fixed container width
+  and wraps long labels/devices/weekdays instead of widening the card. The
+  add/edit alarm time digit screen is horizontally centered in its column. Hover hit-testing uses the previous frame's
   complete card rect so the expanded action row stays reachable instead of
   collapsing under the pointer; touch screens tap the card to toggle the same
   row. ClockWindow sliders match `react-circular-slider-svg` (125px SVG, 4px
@@ -45,7 +58,8 @@ Implemented in the first slice:
   cubic-in-out height + opacity animation in both directions, and the header
   countdown fades on the same timeline. The circular Add Alarm FAB has layered
   colored-glow + ambient/key shadows that deepen smoothly on hover and compress
-  when pressed.
+  when pressed. Its `+` is a bold white round-capped glyph with a small
+  drop shadow (matching the reference `text-white text-2xl font-bold` span).
 - Alarm execution: local watcher scheduling, PlayAlarm screen with analog-clock
   snooze press-hold, turn-off toggle, Close Task math modal (solve or
   press-hold Brain Freeze snooze), 5-minute auto-snooze, audio cache/playback
@@ -63,8 +77,14 @@ Implemented in the first slice:
 - Shared button metrics now follow DaisyUI 5 (`btn-xs` 24px/11px,
   `btn-sm` 32px/12px, default 40px/14px, `btn-lg` 48px/18px, semibold 600
   with 1px border-box width); modal boxes use DaisyUI widths/padding
-  (512/384/320 content + 24px padding, 432/560/368px outer) and circular
-  32px close buttons, with modal action buttons using default 40px sizes.
+  on desktop (512/384/320 content + 24px padding) and circular 32px close
+  buttons fixed in a non-scrolling top-right header for every dismissible
+  modal (confirmation dialogs included), with modal action buttons using
+  default 40px sizes. On narrow/Android screens modals use 16px outer margins
+  and 16px card padding, center within system-bar/IME-safe insets, and stack
+  wide settings rows/color columns to avoid overflow; radio groups distribute
+  options across equal-width columns and sliders stretch to the row width with
+  right-aligned value labels.
   Disabled buttons, icon buttons and disabled delete actions use dedicated
   theme-aware palette tokens (neutral disabled fill, border and text; light
   #e2e8f0/#475569 and dark #2b3440/#aab7c5) instead of translucent variant
@@ -77,7 +97,9 @@ Implemented in the first slice:
   with primary selection ring, Default, Save Theme form and Load Theme
   dropdown; saved color schemes synced via `/api/web-colors`; desktop OS
   notifications via `notify-rust` honoring Desktop/Toast/Both/None with toast
-  fallback when notifications are unavailable; settings +/- density levels
+  fallback when notifications are unavailable (Android uses the same routing
+  with platform-specific "System" wording and a native app-notification
+  channel); settings +/- density levels
   and viewport/mobile max-size clamping; Admin Info popover with End Admin
   Session; logo/hover/click animation, PlayAlarm label/clock animation,
   reduced-motion opt-out via `UNTAMO_REDUCED_MOTION=1`, and colored emoji via
@@ -110,7 +132,21 @@ Implemented in the first slice:
   with live cross-platform camera preview and scanning (`camera-rs` native
   capture + `rqrr` decoder in a shared Rust worker, egui texture preview),
   stop/cancel releasing the camera, JSON `{token, server}` parsing and manual
-  payload fallback; emoji picker from `/assets/emoji-data.json`.
+  payload fallback; emoji picker shown as an anchored floating panel directly
+  below the active message/device-name input (aligned to the field's left
+  edge, toggled from the emoji button, scroll height clamped to the viewport,
+  closing on X/Escape or parent close). Emoji data from
+  `/assets/emoji-data.json` is compiled at build time into sorted static
+  structs/category index tables embedded in the desktop and Android binaries
+  (no runtime download/JSON parse; the picker opens immediately). The emoji
+  grid is virtualized with fixed-height rows via `ScrollArea::show_rows`, so
+  only visible rows shape/rasterize color glyphs, and cached search/category
+  results avoid rescanning the table each frame. Text queries are filtered by
+  a dedicated background worker thread with a 70ms debounce and request-id
+  stale-result rejection; egui rendering/texture work stays on the main thread.
+  The first visible default-category page (72 glyphs) is prewarmed one glyph
+  per idle frame into egui's font atlas so the first picker open does not pay a
+  single-frame color-glyph rasterization spike.
 
 - Android host bring-up: Gradle/Kotlin GameActivity project (`egui/android/`),
   Rust `android_main` with wgpu/Vulkan, edge-to-edge insets, IME text/selection
@@ -134,10 +170,9 @@ Implemented in the first slice:
 
 Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual baseline/golden
 review and colored emoji font, baseline WorkManager periodic sync/offline
-queue, Android notification type mapping/reminder channels and notification
-actions, lock-screen full-screen-intent validation/permission onboarding
-polish, release/ABI packaging, real-device FCM/Play services smoke and
-Doze verification, kittest goldens.
+queue, Android notification actions, lock-screen full-screen-intent
+validation/permission onboarding polish, release/ABI packaging, real-device
+FCM/Play services smoke and Doze verification, kittest goldens.
 
 ## Deliberate/known divergences
 
@@ -159,11 +194,17 @@ Doze verification, kittest goldens.
   library; manual token/JSON entry remains as a camera-less fallback. Desktop
   webcam scanning and Android runtime CAMERA permission + Camera2 preview are
   verified.
+- **Emoji picker placement:** the reference embeds emoji-mart inline below the
+  input and lets the modal grow; our picker is an anchored floating panel below
+  the field so the parent modal keeps its size. Data/categories/search/append
+  behavior remains the same.
 - **Emoji rendering:** picker and data match the reference pipeline. Desktop
   loads a system color-emoji font (Noto Color Emoji / Apple Color Emoji / Segoe
   UI Emoji at runtime) into the egui font stack so native emoji render in
-  color when present; Android still relies on its bundled system fallback
-  (not yet verified as color-rendered on-device).
+  color when present; Android loads `/system/fonts/NotoColorEmoji.ttf` (or
+  product/regular variants) ahead of the bundled DejaVu fallback so color emoji
+  render correctly instead of DejaVu's monochrome outlines (verified on API 35
+  x86_64 emulator).
 - **Alarm editor time/date:** implemented the dual circular ClockWindow time
   picker and validated `YYYY-MM-DD` date field; the native browser date-picker
   calendar popup is not replicated (text entry plus validation only). egui
@@ -200,8 +241,12 @@ Doze verification, kittest goldens.
 - **Notifications:** desktop routes Desktop/Both to native OS notifications
   via `notify-rust` (no HTTPS requirement unlike the browser), falls back to an
   in-app toast if the OS notification fails, and keeps Toast-only as toast.
-  Android generic alert notifications still use in-app toasts; alarm firing
-  uses the native high-priority notification channel.
+  Android presents the same persisted option as "System" instead of "Desktop",
+  posts generic alerts to the high-importance `untamo_notifications` channel
+  through `AppNotifications`/JNI, falls back to an in-app toast when
+  notifications are blocked/unavailable, and asks for POST_NOTIFICATIONS when
+  the user opts into System/Both (alarm firing keeps its separate
+  `untamo_alarms` channel).
 - **Audio format:** desktop downloads cached `.wav` tracks (rodio WAV only);
   Android matches the frontend `.opus` path and plays cached Ogg Opus through
   Media3 ExoPlayer in a foreground `mediaPlayback` service using
@@ -213,12 +258,11 @@ Doze verification, kittest goldens.
   fires cached alarm audio + a high-priority/full-screen notification even when
   the app process was killed. Notification/deep-link launch routes directly to
   PlayAlarm. Lock-screen full-screen-intent verification, WorkManager refresh,
-  notification type mapping, and remote Snooze/Stop notification actions remain
-  pending.
+  and remote Snooze/Stop notification actions remain pending.
 - **Android host:** uses GameActivity + a small Kotlin/JNI bridge for insets,
   IME text state, Back, and camera permission; standard system bars remain
   visible (edge-to-edge with content inset), and modals clamp to the phone
-  width. `winit 0.30.13` lacks GameActivity IME text events, so text is synced
+  width inside 16px safe-area-aware margins. `winit 0.30.13` lacks GameActivity IME text events, so text is synced
   through the host bridge instead of winit.
 - **Push sync:** opt-in Android-only "Background sync" section in Settings
   (hidden desktop). Uses `back_rust` `/api/push/config` +

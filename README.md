@@ -32,6 +32,22 @@ The server listens on `SERVER_HOST:SERVER_PORT` (default `0.0.0.0:3001`), applie
 
 Existing SQLite databases from the Go backend can be reused by pointing `DATABASE_URL` in `back_rust/.env` at the file (for example `sqlite://../back_go/untamo.db?mode=rwc`). Existing Argon2id password hashes remain valid.
 
+### One-command logged-in test environment (back_rust + egui)
+
+From the repository root:
+
+```sh
+cargo run            # debug backend + egui app
+cargo run --release  # optimized backend + egui app
+# aliases for the same launcher:
+cargo demo
+cargo demo-release
+```
+
+`tools/untamo-dev` builds both projects, starts `back_rust` on a free localhost port with an isolated SQLite database at `.untamo-dev/untamo.sqlite`, registers/logs in `demo@example.com` (password `Correct-Horse-Battery-Staple-77!`), seeds `Desktop`/`Phone` devices and `Morning alarm`/`Weekend alarm` if the database is empty, writes `.untamo-dev/state.json`, and launches the egui app with `UNTAMO_EGUI_STATE` set so it opens already logged in on Alarms. Closing the app stops the test backend; its request log is `.untamo-dev/backend.log`.
+
+This environment does not touch `back_rust/.env`, the normal SQLite database, or another running server. Options after `--` (or after `cargo demo`): `--release`, `--debug`, `--reset` (recreate `.untamo-dev`), `--test-session` (print server/user/password/device/alarm info, then open the logged-in app and keep the backend alive until the app closes), and `--port PORT`. Running the egui binary itself with `--test-session` (for example `egui/target/debug/untamo --test-session`) delegates to the same root launcher, prints the server info, and opens the logged-in test-session app.
+
 ### EGUI native frontend (in progress)
 
 An alternative native frontend lives in `egui/` as a Cargo workspace:

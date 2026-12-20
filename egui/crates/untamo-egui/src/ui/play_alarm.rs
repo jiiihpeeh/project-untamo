@@ -380,9 +380,8 @@ impl UntamoApp {
             return;
         };
         let now = Local::now().timestamp_millis();
-        let _ = widgets::modal(ctx, p, "task-modal", 384.0, 400.0, |ui| {
-            widgets::heading(ui, p, "Solve this", 18.0);
-            ui.add_space(16.0);
+        let _ = widgets::modal_forced(ctx, p, "task-modal", "Solve this", 384.0, 400.0, |ui| {
+            ui.add_space(6.0);
             ui.vertical_centered(|ui| {
                 ui.label(
                     RichText::new(calc.expression())

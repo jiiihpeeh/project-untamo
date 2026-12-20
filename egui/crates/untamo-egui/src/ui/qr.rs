@@ -157,9 +157,7 @@ impl UntamoApp {
             });
         }
 
-        let outcome = widgets::modal(ctx, p, "qr-pairing", 320.0, 360.0, |ui| {
-            let close = widgets::modal_header(ui, p, "Scan QR code", 18.0);
-            ui.add_space(4.0);
+        let outcome = widgets::modal(ctx, p, "qr-pairing", "Scan QR code", 320.0, 360.0, |ui| {
             ui.vertical_centered(|ui| {
                 if self.qr.token.is_empty() {
                     ui.add_space(80.0);
@@ -196,9 +194,8 @@ impl UntamoApp {
                     }
                 }
             });
-            close
         });
-        if outcome.close || outcome.inner {
+        if outcome.close {
             self.qr.pair_open = false;
             self.qr.fetching = false;
         }
@@ -208,9 +205,8 @@ impl UntamoApp {
         if !self.qr.login_open {
             return;
         }
-        let outcome = widgets::modal(ctx, p, "qr-login", 384.0, 560.0, |ui| {
-            let mut close = widgets::modal_header(ui, p, "Scan QR code", 18.0);
-            ui.add_space(4.0);
+        let outcome = widgets::modal(ctx, p, "qr-login", "Scan QR code", 384.0, 560.0, |ui| {
+            let mut close = false;
             ui.vertical_centered(|ui| {
                 let preview_width = ui.available_width().clamp(220.0, 360.0);
                 if let Some(texture) = self.qr.camera_texture.clone() {

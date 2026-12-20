@@ -1,6 +1,6 @@
 use egui::{
-    Color32, CornerRadius, CursorIcon, Frame, Id, Margin, Response, RichText, ScrollArea, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetText, pos2, vec2,
+    Align2, Color32, CornerRadius, CursorIcon, Frame, Id, Margin, Response, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetText, pos2, vec2,
 };
 
 use super::icons::{self, Icon};
@@ -309,6 +309,43 @@ pub fn icon_button_natural_sized(
     icon_size: f32,
     height: f32,
 ) -> Response {
+    icon_button_natural_impl(ui, p, icon, variant, size, icon_size, height, None)
+}
+
+/// Like [`icon_button_natural`], with an explicit foreground colour override
+/// (e.g. ghost buttons with `text-error` icon colour in the reference).
+pub fn icon_button_natural_with_color(
+    ui: &mut Ui,
+    p: &Palette,
+    icon: Icon,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    icon_size: f32,
+    fg_override: Color32,
+) -> Response {
+    icon_button_natural_impl(
+        ui,
+        p,
+        icon,
+        variant,
+        size,
+        icon_size,
+        size.height(),
+        Some(fg_override),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn icon_button_natural_impl(
+    ui: &mut Ui,
+    p: &Palette,
+    icon: Icon,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    icon_size: f32,
+    height: f32,
+    fg_override: Option<Color32>,
+) -> Response {
     let enabled = ui.is_enabled();
     let width = icon_size + size.pad_x() * 2.0 + 2.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
@@ -334,7 +371,11 @@ pub fn icon_button_natural_sized(
     } else {
         base_bg
     };
-    let fg = if enabled { base_fg } else { p.disabled_fg };
+    let fg = if enabled {
+        fg_override.unwrap_or(base_fg)
+    } else {
+        p.disabled_fg
+    };
     if ui.is_rect_visible(rect) {
         if bg.a() > 0 {
             ui.painter().rect_filled(rect, CornerRadius::same(4), bg);
@@ -425,15 +466,45 @@ pub fn circle_icon_button(
         }
         ui.painter()
             .circle_filled(rect.center(), diameter / 2.0, bg);
-        let icon_size = (diameter * 0.46).round();
-        let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
-        icons::paint(
-            ui.painter(),
-            ui.ctx(),
-            icon_rect,
-            icon,
-            if enabled { base_fg } else { p.disabled_fg },
-        );
+        let fg = if enabled { base_fg } else { p.disabled_fg };
+        if icon == Icon::Plus {
+            // Reference Add Alarm FAB uses a bold white `+` glyph; draw it
+            // with round caps and a small drop shadow so it reads clearly.
+            let arm = (diameter * 0.163).max(4.0);
+            let thickness = (diameter * 0.058).max(2.5);
+            let center = rect.center()
+                + if pressed {
+                    Vec2::new(0.0, 0.75)
+                } else {
+                    Vec2::ZERO
+                };
+            let paint_plus = |painter: &egui::Painter, center: egui::Pos2, color: Color32| {
+                let stroke = Stroke::new(thickness, color);
+                let horizontal = [center - Vec2::new(arm, 0.0), center + Vec2::new(arm, 0.0)];
+                let vertical = [center - Vec2::new(0.0, arm), center + Vec2::new(0.0, arm)];
+                painter.line_segment(horizontal, stroke);
+                painter.line_segment(vertical, stroke);
+                for point in [horizontal[0], horizontal[1], vertical[0], vertical[1]] {
+                    painter.circle_filled(point, thickness / 2.0, color);
+                }
+            };
+            if enabled {
+                paint_plus(
+                    ui.painter(),
+                    center + Vec2::new(0.0, 1.5),
+                    Color32::from_black_alpha(if pressed { 32 } else { 58 }),
+                );
+            }
+            paint_plus(
+                ui.painter(),
+                center,
+                if enabled { Color32::WHITE } else { fg },
+            );
+        } else {
+            let icon_size = (diameter * 0.46).round();
+            let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
+            icons::paint(ui.painter(), ui.ctx(), icon_rect, icon, fg);
+        }
     }
     if enabled && response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -618,6 +689,56 @@ pub fn radio_option(ui: &mut Ui, p: &Palette, label: &str, selected: bool, enabl
     changed
 }
 
+/// Lay out radio options in equal-width columns across the available width,
+/// centering each option within its column so rows stretch cleanly on both
+/// desktop and narrow phone layouts.
+pub fn radio_group<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    p: &Palette,
+    options: &[(T, &str)],
+    selected: T,
+    enabled: bool,
+) -> Option<T> {
+    if options.is_empty() {
+        return None;
+    }
+    let width = ui.available_width();
+    let height = 30.0;
+    let column_width = width / options.len() as f32;
+    let item_spacing = ui.spacing().item_spacing.x;
+    let mut changed = None;
+    ui.allocate_ui_with_layout(
+        vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (value, label) in options {
+                let text_width = ui
+                    .painter()
+                    .layout_no_wrap((*label).to_owned(), regular_font(15.0), p.base_content)
+                    .size()
+                    .x;
+                let item_width = 20.0 + item_spacing + text_width;
+                let offset = ((column_width - item_width) / 2.0).max(0.0);
+                ui.allocate_ui_with_layout(
+                    vec2(column_width, height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(column_width);
+                        ui.spacing_mut().item_spacing.x = item_spacing;
+                        ui.add_space(offset);
+                        if radio_option(ui, p, label, *value == selected, enabled) {
+                            changed = Some(*value);
+                        }
+                    },
+                );
+            }
+        },
+    );
+    changed
+}
+
 pub fn slider_f32(
     ui: &mut Ui,
     p: &Palette,
@@ -701,6 +822,19 @@ pub fn text_input(
     password: bool,
     width: f32,
 ) -> Response {
+    text_input_with_rect(ui, p, value, hint, password, width).0
+}
+
+/// Like [`text_input`], also returning the outer styled field rectangle (useful
+/// for anchoring popovers such as the emoji picker under the input box).
+pub fn text_input_with_rect(
+    ui: &mut Ui,
+    p: &Palette,
+    value: &mut String,
+    hint: &str,
+    password: bool,
+    width: f32,
+) -> (Response, egui::Rect) {
     let enabled = ui.is_enabled();
     let width = width.min(ui.available_width()).max(60.0);
     let frame = Frame::new()
@@ -709,25 +843,25 @@ pub fn text_input(
         .corner_radius(4)
         .inner_margin(Margin::symmetric(10, 8));
 
-    let mut response = frame
-        .show(ui, |ui| {
-            ui.set_width((width - 20.0).max(20.0));
-            let mut edit = TextEdit::singleline(value)
-                .password(password)
-                .hint_text(RichText::new(hint).color(p.muted_text()))
-                .desired_width(f32::INFINITY)
-                .font(regular_font(16.0))
-                .frame(egui::Frame::NONE)
-                .interactive(enabled);
-            if !enabled {
-                edit = edit.text_color(p.muted_text());
-            }
-            ui.add(edit)
-        })
-        .inner;
+    let output = frame.show(ui, |ui| {
+        ui.set_width((width - 20.0).max(20.0));
+        let mut edit = TextEdit::singleline(value)
+            .password(password)
+            .hint_text(RichText::new(hint).color(p.muted_text()))
+            .desired_width(f32::INFINITY)
+            .font(regular_font(16.0))
+            .frame(egui::Frame::NONE)
+            .interactive(enabled);
+        if !enabled {
+            edit = edit.text_color(p.muted_text());
+        }
+        ui.add(edit)
+    });
+    let field_rect = output.response.rect;
+    let mut response = output.inner;
     super::text_edit_menu::attach_context_menu(ui, p, value, &mut response, password, false);
     crate::platform::ime_widget(ui.ctx(), response.id, &response, value, password);
-    response
+    (response, field_rect)
 }
 
 pub fn text_area(
@@ -838,12 +972,12 @@ pub fn card_frame(p: &Palette) -> Frame {
         })
 }
 
-pub fn modal_card(p: &Palette) -> Frame {
+fn modal_card_padded(p: &Palette, padding: i8) -> Frame {
     Frame::new()
         .fill(p.base_100)
         .stroke(Stroke::new(1.0, p.border()))
         .corner_radius(8)
-        .inner_margin(Margin::same(24))
+        .inner_margin(Margin::same(padding))
         .shadow(egui::epaint::Shadow {
             offset: [0, 10],
             blur: 28,
@@ -852,46 +986,167 @@ pub fn modal_card(p: &Palette) -> Frame {
         })
 }
 
+pub fn modal_card(p: &Palette) -> Frame {
+    modal_card_padded(p, 24)
+}
+
 pub struct ModalOutcome<T> {
     pub inner: T,
     pub close: bool,
 }
 
+const MODAL_HEADER_HEIGHT: f32 = 32.0;
+const MODAL_HEADER_SPACING: f32 = 10.0;
+
 pub fn modal<T>(
     ctx: &egui::Context,
     p: &Palette,
     id: &str,
+    title: &str,
     width: f32,
     max_height: f32,
     add: impl FnOnce(&mut Ui) -> T,
 ) -> ModalOutcome<T> {
+    modal_impl(ctx, p, id, title, true, width, max_height, |_| {}, add)
+}
+
+/// Like [`modal`], with extra controls placed next to the title in the fixed
+/// header row (e.g. the Settings density +/- buttons). The close button stays
+/// anchored at the far right.
+#[allow(clippy::too_many_arguments)]
+pub fn modal_with_header_actions<T>(
+    ctx: &egui::Context,
+    p: &Palette,
+    id: &str,
+    title: &str,
+    width: f32,
+    max_height: f32,
+    header_actions: impl FnOnce(&mut Ui),
+    add: impl FnOnce(&mut Ui) -> T,
+) -> ModalOutcome<T> {
+    modal_impl(
+        ctx,
+        p,
+        id,
+        title,
+        true,
+        width,
+        max_height,
+        header_actions,
+        add,
+    )
+}
+
+/// A modal without a close button for forced interactions (e.g. the alarm
+/// task dialog, which must be resolved by snoozing/turning the alarm off).
+pub fn modal_forced<T>(
+    ctx: &egui::Context,
+    p: &Palette,
+    id: &str,
+    title: &str,
+    width: f32,
+    max_height: f32,
+    add: impl FnOnce(&mut Ui) -> T,
+) -> ModalOutcome<T> {
+    modal_impl(ctx, p, id, title, false, width, max_height, |_| {}, add)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn modal_impl<T>(
+    ctx: &egui::Context,
+    p: &Palette,
+    id: &str,
+    title: &str,
+    show_close: bool,
+    width: f32,
+    max_height: f32,
+    header_actions: impl FnOnce(&mut Ui),
+    add: impl FnOnce(&mut Ui) -> T,
+) -> ModalOutcome<T> {
     let screen = ctx.viewport_rect();
-    // `modal_card` adds 24pt padding on each side, and keep a 12pt outer
-    // margin so modals stay usable on phone-width screens.
-    let width = width.min((screen.width() - 24.0 - 48.0).max(180.0));
-    let max_height = max_height.min((screen.height() - 24.0 - 48.0).max(180.0));
+    let insets = crate::platform::system_insets();
+    let safe = egui::Rect::from_min_max(
+        pos2(
+            screen.left() + insets.left.max(0.0),
+            screen.top() + insets.top.max(0.0),
+        ),
+        pos2(
+            screen.right() - insets.right.max(0.0),
+            screen.bottom() - insets.bottom.max(insets.ime).max(0.0),
+        ),
+    );
+    let narrow = safe.width() < 600.0 || crate::platform::push_supported();
+    // Keep a consistent, safe margin between the card and the screen/system
+    // bars on phones while retaining the roomier desktop modal proportions.
+    let outer_margin = if narrow { 16.0 } else { 24.0 };
+    let padding = if narrow { 16 } else { 24 };
+    let padding_f = padding as f32;
+    let max_inner_width = (safe.width() - 2.0 * outer_margin - 2.0 * padding_f).max(180.0);
+    let content_width = width.min(max_inner_width);
+    let header_total = MODAL_HEADER_HEIGHT + MODAL_HEADER_SPACING;
+    let max_card_inner_height = (safe.height() - 2.0 * outer_margin - 2.0 * padding_f).max(160.0);
+    let scroll_max_height = (max_height - header_total)
+        .max(120.0)
+        .min((max_card_inner_height - header_total).max(120.0));
+    let center_offset = safe.center() - screen.center();
+
     let id = Id::unique(id);
-    let area = egui::Modal::default_area(id).fade_in(false);
+    let area = egui::Modal::default_area(id)
+        .anchor(Align2::CENTER_CENTER, center_offset)
+        .fade_in(false);
+    let mut close_clicked = false;
     let response = egui::Modal::new(id)
         .area(area)
         .backdrop_color(Color32::from_black_alpha(120))
-        .frame(modal_card(p))
+        .frame(modal_card_padded(p, padding))
         .show(ctx, |ui| {
-            ui.set_width(width);
+            ui.set_width(content_width);
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.horizontal(|ui| {
+                let close_space = if show_close { 40.0 } else { 0.0 };
+                let left_width = (content_width - close_space).max(80.0);
+                ui.allocate_ui_with_layout(
+                    vec2(left_width, MODAL_HEADER_HEIGHT),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(left_width);
+                        ui.set_height(MODAL_HEADER_HEIGHT);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(title)
+                                    .font(bold_font(18.0))
+                                    .color(p.base_content),
+                            )
+                            .truncate(),
+                        );
+                        header_actions(ui);
+                    },
+                );
+                if show_close {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if modal_close_button(ui, p).clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                }
+            });
+            ui.add_space(MODAL_HEADER_SPACING);
             ScrollArea::vertical()
-                .max_height(max_height)
-                .min_scrolled_height(max_height)
+                .id_salt(("modal_scroll", id))
+                .max_height(scroll_max_height)
+                .min_scrolled_height(scroll_max_height)
                 .auto_shrink([false, true])
                 .show(ui, add)
                 .inner
         });
-    let close = response.should_close();
+    let close = close_clicked || response.should_close();
     ModalOutcome {
         inner: response.inner,
         close,
     }
 }
 
+/// A header row for standalone floating panels (such as the emoji picker).
 pub fn modal_header(ui: &mut Ui, p: &Palette, title: &str, size: f32) -> bool {
     let mut close = false;
     ui.horizontal(|ui| {

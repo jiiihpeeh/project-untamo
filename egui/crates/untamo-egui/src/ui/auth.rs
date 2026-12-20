@@ -503,34 +503,42 @@ impl UntamoApp {
         if !self.show_forgot {
             return;
         }
-        let outcome = widgets::modal(ctx, p, "forgot-password", 512.0, 400.0, |ui| {
-            let mut close = widgets::modal_header(ui, p, "Reset Password", 18.0);
-            ui.label(
-                RichText::new("Enter your email address to reset your password.")
-                    .font(theme::regular_font(14.0))
-                    .color(p.base_content),
-            );
-            ui.add_space(6.0);
-            widgets::text_input(ui, p, &mut self.forgot.email, "", false, 512.0);
-            ui.add_space(24.0);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, p, "Cancel", ButtonVariant::Primary, ButtonSize::Md)
-                    .clicked()
-                {
-                    close = true;
-                }
-                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, p, "Reset", ButtonVariant::Success, ButtonSize::Md)
+        let outcome = widgets::modal(
+            ctx,
+            p,
+            "forgot-password",
+            "Reset Password",
+            512.0,
+            400.0,
+            |ui| {
+                let mut close = false;
+                ui.label(
+                    RichText::new("Enter your email address to reset your password.")
+                        .font(theme::regular_font(14.0))
+                        .color(p.base_content),
+                );
+                ui.add_space(6.0);
+                widgets::text_input(ui, p, &mut self.forgot.email, "", false, 512.0);
+                ui.add_space(24.0);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, p, "Cancel", ButtonVariant::Primary, ButtonSize::Md)
                         .clicked()
                     {
-                        let email = self.forgot.email.trim().to_owned();
-                        self.spawn_forgot_ui(email);
                         close = true;
                     }
+                    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::button(ui, p, "Reset", ButtonVariant::Success, ButtonSize::Md)
+                            .clicked()
+                        {
+                            let email = self.forgot.email.trim().to_owned();
+                            self.spawn_forgot_ui(email);
+                            close = true;
+                        }
+                    });
                 });
-            });
-            close
-        });
+                close
+            },
+        );
         if outcome.close || outcome.inner {
             self.show_forgot = false;
         }
@@ -540,34 +548,42 @@ impl UntamoApp {
         if !self.show_resend {
             return;
         }
-        let outcome = widgets::modal(ctx, p, "resend-activation", 512.0, 400.0, |ui| {
-            let mut close = widgets::modal_header(ui, p, "Resend Activation", 18.0);
-            ui.label(
-                RichText::new("Enter your email address to send a new activation code.")
-                    .font(theme::regular_font(14.0))
-                    .color(p.base_content),
-            );
-            ui.add_space(6.0);
-            widgets::text_input(ui, p, &mut self.resend.email, "", false, 512.0);
-            ui.add_space(24.0);
-            ui.horizontal(|ui| {
-                if widgets::button(ui, p, "Cancel", ButtonVariant::Primary, ButtonSize::Md)
-                    .clicked()
-                {
-                    close = true;
-                }
-                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, p, "Send", ButtonVariant::Success, ButtonSize::Md)
+        let outcome = widgets::modal(
+            ctx,
+            p,
+            "resend-activation",
+            "Resend Activation",
+            512.0,
+            400.0,
+            |ui| {
+                let mut close = false;
+                ui.label(
+                    RichText::new("Enter your email address to send a new activation code.")
+                        .font(theme::regular_font(14.0))
+                        .color(p.base_content),
+                );
+                ui.add_space(6.0);
+                widgets::text_input(ui, p, &mut self.resend.email, "", false, 512.0);
+                ui.add_space(24.0);
+                ui.horizontal(|ui| {
+                    if widgets::button(ui, p, "Cancel", ButtonVariant::Primary, ButtonSize::Md)
                         .clicked()
                     {
-                        let email = self.resend.email.trim().to_owned();
-                        self.spawn_resend_ui(email);
                         close = true;
                     }
+                    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::button(ui, p, "Send", ButtonVariant::Success, ButtonSize::Md)
+                            .clicked()
+                        {
+                            let email = self.resend.email.trim().to_owned();
+                            self.spawn_resend_ui(email);
+                            close = true;
+                        }
+                    });
                 });
-            });
-            close
-        });
+                close
+            },
+        );
         if outcome.close || outcome.inner {
             self.show_resend = false;
         }

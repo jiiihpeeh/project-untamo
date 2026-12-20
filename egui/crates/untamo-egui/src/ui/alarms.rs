@@ -4,7 +4,7 @@ use untamo_core::domain::{
     capitalize, stringify_date_arr, stringify_time, time_for_next_alarm, time_padding,
     time_to_next_alarm, time_to_units, weekday_display,
 };
-use untamo_core::models::{Alarm, AlarmCases};
+use untamo_core::models::{Alarm, AlarmCases, Device};
 use untamo_core::state::generate_fingerprint;
 
 use crate::app::{AppEvent, UntamoApp};
@@ -18,6 +18,38 @@ use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
 
 /// Hover action row expand/collapse duration in seconds (both directions).
 const CARD_ACTIONS_ANIMATION_SECS: f32 = 0.30;
+
+fn alarm_device_names(alarm: &Alarm, devices: &[Device]) -> String {
+    devices
+        .iter()
+        .filter(|device| alarm.devices.contains(&device.id))
+        .map(|device| device.device_name.clone())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn alarm_occurrence_info(alarm: &Alarm) -> (&'static str, String) {
+    match alarm.occurrence {
+        AlarmCases::Weekly => ("WEEKDAYS", weekday_display(alarm.weekdays, alarm.date)),
+        AlarmCases::Once => (
+            "DATE",
+            format!(
+                "{} {}",
+                stringify_date_arr(alarm.date),
+                weekday_display(alarm.weekdays, alarm.date)
+            ),
+        ),
+        AlarmCases::Daily => ("WEEKDAYS", weekday_display(127, alarm.date)),
+        AlarmCases::Yearly => (
+            "DATE",
+            format!(
+                "{} {}",
+                stringify_date_arr(alarm.date),
+                weekday_display(alarm.weekdays, alarm.date)
+            ),
+        ),
+    }
+}
 
 impl UntamoApp {
     pub(crate) fn page_alarms(&mut self, ui: &mut Ui, p: &Palette) {
@@ -80,6 +112,80 @@ impl UntamoApp {
                 // 8px card-body gap + 8px mt-2, 1px border, 8px pt-2, label
                 // + 4px gap + the tallest 24px control (edit/delete btn-xs).
                 let full_actions_height = 16.0 + 1.0 + 8.0 + action_label_height + 4.0 + 24.0;
+
+                let time_font = theme::bold_font(24.0);
+                let suffix_font = theme::bold_font(14.0);
+                let heading_font = theme::semibold_font(12.0);
+                let value_font = theme::regular_font(14.0);
+                let card_inner_width = (card_width - 16.0).max(1.0);
+                let mut max_time_w = 0.0_f32;
+                let mut max_devices_w = 0.0_f32;
+                let mut max_occurrence_w = 0.0_f32;
+                let mut min_devices_w = 0.0_f32;
+                let mut min_occurrence_w = 0.0_f32;
+                let mut heading_h = 0.0_f32;
+                for (_, alarm, _) in &sorted {
+                    let (display_time, suffix) = if self.state.clock24 {
+                        (stringify_time(alarm.time), None)
+                    } else {
+                        let (converted, suffix) =
+                            untamo_core::domain::time24h_to_time12h(alarm.time);
+                        (stringify_time(converted), Some(suffix.to_uppercase()))
+                    };
+                    let time_size = measure(ui, &display_time, time_font.clone());
+                    let suffix_size = suffix
+                        .as_deref()
+                        .map(|value| measure(ui, value, suffix_font.clone()));
+                    let time_w =
+                        time_size.x + suffix_size.as_ref().map_or(0.0, |size| 4.0 + size.x);
+                    let names = alarm_device_names(alarm, &self.state.devices);
+                    let devices_heading_size = measure(ui, "DEVICES", heading_font.clone());
+                    let devices_value_size = measure(ui, &names, value_font.clone());
+                    let devices_w = devices_heading_size.x.max(devices_value_size.x).max(1.0);
+                    let (occ_heading, occ_value) = alarm_occurrence_info(alarm);
+                    let occ_heading_size = measure(ui, occ_heading, heading_font.clone());
+                    let occ_value_size = measure(ui, &occ_value, value_font.clone());
+                    let occ_w = occ_heading_size.x.max(occ_value_size.x).max(1.0);
+                    max_time_w = max_time_w.max(time_w);
+                    max_devices_w = max_devices_w.max(devices_w);
+                    max_occurrence_w = max_occurrence_w.max(occ_w);
+                    min_devices_w = min_devices_w.max(devices_heading_size.x);
+                    min_occurrence_w = min_occurrence_w.max(occ_heading_size.x);
+                    heading_h = heading_h
+                        .max(devices_heading_size.y)
+                        .max(occ_heading_size.y);
+                }
+                if heading_h == 0.0 {
+                    heading_h = measure(ui, "DEVICES", heading_font.clone()).y;
+                }
+                let time_col_w = max_time_w.min(card_inner_width);
+                let devices_natural = max_devices_w.min(card_inner_width);
+                let occurrence_natural = max_occurrence_w.min(card_inner_width);
+                let grid_gap = 8.0;
+                let available_for_text = (card_inner_width - time_col_w - grid_gap * 2.0).max(0.0);
+                let (devices_col_w, occurrence_col_w, edge, between) =
+                    if devices_natural + occurrence_natural <= available_for_text {
+                        let natural_total = time_col_w + devices_natural + occurrence_natural;
+                        let free = (card_inner_width - natural_total).max(0.0);
+                        (devices_natural, occurrence_natural, free / 6.0, free / 3.0)
+                    } else if available_for_text >= min_devices_w + min_occurrence_w {
+                        let mut occurrence_col_w = occurrence_natural
+                            .min((available_for_text - min_devices_w).max(min_occurrence_w))
+                            .max(min_occurrence_w);
+                        let mut devices_col_w =
+                            (available_for_text - occurrence_col_w).max(min_devices_w);
+                        let devices_floor = devices_natural.max(min_devices_w);
+                        if devices_col_w > devices_floor {
+                            let spare = devices_col_w - devices_floor;
+                            let extra = spare.min((occurrence_natural - occurrence_col_w).max(0.0));
+                            occurrence_col_w += extra;
+                            devices_col_w -= extra;
+                        }
+                        (devices_col_w, occurrence_col_w, 0.0, grid_gap)
+                    } else {
+                        (devices_natural, occurrence_natural, 0.0, grid_gap)
+                    };
+
                 for (ordered_index, (_, alarm, _)) in sorted.iter().enumerate() {
                     let color = if !alarm.active {
                         hex_color(&self.state.card_colors.inactive).unwrap_or(Color32::GRAY)
@@ -161,38 +267,44 @@ impl UntamoApp {
                                         let header_font = theme::regular_font(14.0);
                                         let strong_font = theme::bold_font(14.0);
                                         let timing_font = theme::regular_font(12.0);
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 0.0;
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{}: ",
-                                                    capitalize(alarm.occurrence.as_str())
-                                                ))
-                                                .font(header_font.clone())
-                                                .color(text_color),
-                                            );
-                                            ui.label(
-                                                RichText::new(alarm.label.clone())
-                                                    .font(strong_font)
+                                        let header_width = ui.available_width();
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.set_max_width(header_width);
+                                            ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!(
+                                                        "{}: ",
+                                                        capitalize(alarm.occurrence.as_str())
+                                                    ))
+                                                    .font(header_font.clone())
                                                     .color(text_color),
+                                                )
+                                                .wrap(),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(alarm.label.clone())
+                                                        .font(strong_font)
+                                                        .color(text_color),
+                                                )
+                                                .wrap(),
                                             );
                                             if !timing.is_empty() {
                                                 ui.add_space(4.0);
-                                                ui.label(
-                                                    RichText::new(timing).font(timing_font).color(
-                                                        text_color.gamma_multiply(
-                                                            0.7 * action_open.clamp(0.0, 1.0),
-                                                        ),
-                                                    ),
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        RichText::new(timing)
+                                                            .font(timing_font)
+                                                            .color(text_color.gamma_multiply(
+                                                                0.7 * action_open.clamp(0.0, 1.0),
+                                                            )),
+                                                    )
+                                                    .wrap(),
                                                 );
                                             }
                                         });
                                         ui.add_space(8.0);
-
-                                        let time_font = theme::bold_font(24.0);
-                                        let suffix_font = theme::bold_font(14.0);
-                                        let heading_font = theme::semibold_font(12.0);
-                                        let value_font = theme::regular_font(14.0);
 
                                         let (display_time, suffix) = if self.state.clock24 {
                                             (stringify_time(alarm.time), None)
@@ -213,169 +325,166 @@ impl UntamoApp {
                                             .y
                                             .max(suffix_size.as_ref().map_or(0.0, |size| size.y));
 
-                                        let names = self
-                                            .state
-                                            .devices
-                                            .iter()
-                                            .filter(|device| alarm.devices.contains(&device.id))
-                                            .map(|device| device.device_name.clone())
-                                            .collect::<Vec<_>>()
-                                            .join(", ");
+                                        let names = alarm_device_names(alarm, &self.state.devices);
                                         let devices_heading = "DEVICES";
-                                        let devices_heading_size =
-                                            measure(ui, devices_heading, heading_font.clone());
-                                        let devices_value_size =
-                                            measure(ui, &names, value_font.clone());
-                                        let devices_w = devices_heading_size
-                                            .x
-                                            .max(devices_value_size.x)
-                                            .max(1.0);
-                                        let devices_h =
-                                            devices_heading_size.y + 4.0 + devices_value_size.y;
-
                                         let (occurrence_heading, occurrence_value) =
-                                            match alarm.occurrence {
-                                                AlarmCases::Weekly => (
-                                                    "WEEKDAYS",
-                                                    weekday_display(alarm.weekdays, alarm.date),
-                                                ),
-                                                AlarmCases::Once => (
-                                                    "DATE",
-                                                    format!(
-                                                        "{} {}",
-                                                        stringify_date_arr(alarm.date),
-                                                        weekday_display(alarm.weekdays, alarm.date)
-                                                    ),
-                                                ),
-                                                AlarmCases::Daily => {
-                                                    ("WEEKDAYS", weekday_display(127, alarm.date))
-                                                }
-                                                AlarmCases::Yearly => (
-                                                    "DATE",
-                                                    format!(
-                                                        "{} {}",
-                                                        stringify_date_arr(alarm.date),
-                                                        weekday_display(alarm.weekdays, alarm.date)
-                                                    ),
-                                                ),
-                                            };
-                                        let occurrence_heading_size =
-                                            measure(ui, occurrence_heading, heading_font.clone());
-                                        let occurrence_value_size =
-                                            measure(ui, &occurrence_value, value_font.clone());
-                                        let occurrence_w = occurrence_heading_size
-                                            .x
-                                            .max(occurrence_value_size.x)
-                                            .max(1.0);
-                                        let occurrence_h = occurrence_heading_size.y
-                                            + 4.0
-                                            + occurrence_value_size.y;
-
-                                        let row_h = time_h.max(devices_h).max(occurrence_h);
-                                        let row_width = ui.available_width();
-                                        let free = (row_width - time_w - devices_w - occurrence_w)
-                                            .max(0.0);
-                                        let (edge, between) =
-                                            if row_width >= time_w + devices_w + occurrence_w {
-                                                (free / 6.0, free / 3.0)
-                                            } else {
-                                                (0.0, 8.0)
-                                            };
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(row_width, row_h),
-                                            Layout::left_to_right(egui::Align::Min),
-                                            |ui| {
-                                                ui.spacing_mut().item_spacing.x = 0.0;
-                                                ui.add_space(edge);
-
-                                                ui.allocate_ui_with_layout(
-                                                    egui::vec2(time_w, row_h),
-                                                    Layout::top_down(egui::Align::Min)
-                                                        .with_main_align(egui::Align::Min),
-                                                    |ui| {
-                                                        ui.set_width(time_w);
-                                                        ui.add_space(
-                                                            ((row_h - time_h) / 2.0).max(0.0),
-                                                        );
-                                                        ui.with_layout(
-                                                            Layout::left_to_right(egui::Align::Max),
-                                                            |ui| {
-                                                                ui.spacing_mut().item_spacing.x =
-                                                                    4.0;
+                                            alarm_occurrence_info(alarm);
+                                        let devices_value_h = if names.is_empty() {
+                                            0.0
+                                        } else {
+                                            ui.painter()
+                                                .layout(
+                                                    names.clone(),
+                                                    value_font.clone(),
+                                                    Color32::WHITE,
+                                                    devices_col_w,
+                                                )
+                                                .size()
+                                                .y
+                                        };
+                                        let occurrence_value_h = ui
+                                            .painter()
+                                            .layout(
+                                                occurrence_value.clone(),
+                                                value_font.clone(),
+                                                Color32::WHITE,
+                                                occurrence_col_w,
+                                            )
+                                            .size()
+                                            .y;
+                                        let devices_h = heading_h + 4.0 + devices_value_h;
+                                        let occurrence_h = heading_h + 4.0 + occurrence_value_h;
+                                        let text_h = devices_h.max(occurrence_h);
+                                        let row_h = time_h.max(text_h);
+                                        let text_offset = ((row_h - text_h) / 2.0).max(0.0);
+                                        let render_columns = |ui: &mut Ui| {
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(time_col_w, row_h),
+                                                Layout::top_down(egui::Align::Min)
+                                                    .with_main_align(egui::Align::Min),
+                                                |ui| {
+                                                    ui.set_width(time_col_w);
+                                                    ui.add_space(((row_h - time_h) / 2.0).max(0.0));
+                                                    ui.with_layout(
+                                                        Layout::left_to_right(egui::Align::Max),
+                                                        |ui| {
+                                                            ui.spacing_mut().item_spacing.x = 4.0;
+                                                            ui.add_space(
+                                                                ((time_col_w - time_w) / 2.0)
+                                                                    .max(0.0),
+                                                            );
+                                                            ui.label(
+                                                                RichText::new(&display_time)
+                                                                    .font(time_font.clone())
+                                                                    .color(text_color),
+                                                            );
+                                                            if let Some(suffix) = suffix.as_deref()
+                                                            {
                                                                 ui.label(
-                                                                    RichText::new(&display_time)
-                                                                        .font(time_font)
+                                                                    RichText::new(suffix)
+                                                                        .font(suffix_font.clone())
                                                                         .color(text_color),
                                                                 );
-                                                                if let Some(suffix) =
-                                                                    suffix.as_deref()
-                                                                {
-                                                                    ui.label(
-                                                                        RichText::new(suffix)
-                                                                            .font(suffix_font)
-                                                                            .color(text_color),
-                                                                    );
-                                                                }
-                                                            },
-                                                        );
-                                                    },
-                                                );
-                                                ui.add_space(between);
+                                                            }
+                                                        },
+                                                    );
+                                                },
+                                            );
+                                            ui.add_space(between);
 
-                                                ui.allocate_ui_with_layout(
-                                                    egui::vec2(devices_w, row_h),
-                                                    Layout::top_down(egui::Align::Min)
-                                                        .with_main_align(egui::Align::Min),
-                                                    |ui| {
-                                                        ui.set_width(devices_w);
-                                                        ui.add_space(
-                                                            ((row_h - devices_h) / 2.0).max(0.0),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new(devices_heading)
-                                                                .font(heading_font.clone())
-                                                                .color(text_color),
-                                                        );
-                                                        ui.add_space(4.0);
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&names)
-                                                                    .font(value_font.clone())
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(devices_col_w, row_h),
+                                                Layout::top_down(egui::Align::Min)
+                                                    .with_main_align(egui::Align::Min),
+                                                |ui| {
+                                                    ui.set_width(devices_col_w);
+                                                    ui.add_space(text_offset);
+                                                    ui.allocate_ui_with_layout(
+                                                        egui::vec2(devices_col_w, heading_h),
+                                                        Layout::left_to_right(egui::Align::Center),
+                                                        |ui| {
+                                                            ui.set_width(devices_col_w);
+                                                            ui.set_height(heading_h);
+                                                            ui.label(
+                                                                RichText::new(devices_heading)
+                                                                    .font(heading_font.clone())
                                                                     .color(text_color),
-                                                            )
-                                                            .wrap_mode(egui::TextWrapMode::Extend),
-                                                        );
-                                                    },
-                                                );
-                                                ui.add_space(between);
+                                                            );
+                                                        },
+                                                    );
+                                                    ui.add_space(4.0);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(&names)
+                                                                .font(value_font.clone())
+                                                                .color(text_color),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                },
+                                            );
+                                            ui.add_space(between);
 
-                                                ui.allocate_ui_with_layout(
-                                                    egui::vec2(occurrence_w, row_h),
-                                                    Layout::top_down(egui::Align::Min)
-                                                        .with_main_align(egui::Align::Min),
-                                                    |ui| {
-                                                        ui.set_width(occurrence_w);
-                                                        ui.add_space(
-                                                            ((row_h - occurrence_h) / 2.0).max(0.0),
-                                                        );
-                                                        ui.label(
-                                                            RichText::new(occurrence_heading)
-                                                                .font(heading_font.clone())
-                                                                .color(text_color),
-                                                        );
-                                                        ui.add_space(4.0);
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&occurrence_value)
-                                                                    .font(value_font.clone())
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(occurrence_col_w, row_h),
+                                                Layout::top_down(egui::Align::Min)
+                                                    .with_main_align(egui::Align::Min),
+                                                |ui| {
+                                                    ui.set_width(occurrence_col_w);
+                                                    ui.add_space(text_offset);
+                                                    ui.allocate_ui_with_layout(
+                                                        egui::vec2(occurrence_col_w, heading_h),
+                                                        Layout::left_to_right(egui::Align::Center),
+                                                        |ui| {
+                                                            ui.set_width(occurrence_col_w);
+                                                            ui.set_height(heading_h);
+                                                            ui.label(
+                                                                RichText::new(occurrence_heading)
+                                                                    .font(heading_font.clone())
                                                                     .color(text_color),
-                                                            )
-                                                            .wrap_mode(egui::TextWrapMode::Extend),
-                                                        );
-                                                    },
-                                                );
-                                            },
-                                        );
+                                                            );
+                                                        },
+                                                    );
+                                                    ui.add_space(4.0);
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(&occurrence_value)
+                                                                .font(value_font.clone())
+                                                                .color(text_color),
+                                                        )
+                                                        .wrap(),
+                                                    );
+                                                },
+                                            );
+                                        };
+                                        let grid_row_width = edge * 2.0
+                                            + time_col_w
+                                            + between * 2.0
+                                            + devices_col_w
+                                            + occurrence_col_w;
+                                        if grid_row_width <= card_inner_width + 0.5 {
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(card_inner_width, row_h),
+                                                Layout::left_to_right(egui::Align::Min),
+                                                |ui| {
+                                                    ui.set_width(card_inner_width);
+                                                    ui.spacing_mut().item_spacing =
+                                                        egui::vec2(0.0, 0.0);
+                                                    ui.add_space(edge);
+                                                    render_columns(ui);
+                                                    ui.add_space(edge);
+                                                },
+                                            );
+                                        } else {
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.set_max_width(card_inner_width);
+                                                ui.spacing_mut().item_spacing =
+                                                    egui::vec2(0.0, 8.0);
+                                                ui.add_space(edge);
+                                                render_columns(ui);
+                                                ui.add_space(edge);
+                                            });
+                                        }
 
                                         if show_actions || action_open > 0.001 {
                                             let width = ui.available_width();
@@ -637,9 +746,8 @@ impl UntamoApp {
         } else {
             "Add an alarm"
         };
-        let outcome = widgets::modal(ctx, p, "alarm-editor", 512.0, 680.0, |ui| {
-            let mut close = widgets::modal_header(ui, p, title, 18.0);
-            ui.add_space(4.0);
+        let outcome = widgets::modal(ctx, p, "alarm-editor", title, 512.0, 680.0, |ui| {
+            let mut close = false;
 
             let narrow = ui.available_width() < 520.0;
             // Message + emoji
@@ -647,7 +755,7 @@ impl UntamoApp {
                 widgets::label_bold(ui, p, "Message");
                 ui.horizontal(|ui| {
                     let input_width = (ui.available_width() - 40.0).clamp(100.0, 360.0);
-                    widgets::text_input(
+                    let (_, input_rect) = widgets::text_input_with_rect(
                         ui,
                         p,
                         &mut self.alarm_editor.alarm.label,
@@ -655,6 +763,10 @@ impl UntamoApp {
                         false,
                         input_width,
                     );
+                    if self.emoji.picker_open && self.emoji.target == Some(EmojiTarget::AlarmLabel)
+                    {
+                        self.emoji.anchor = Some(input_rect);
+                    }
                     if widgets::icon_button(
                         ui,
                         p,
@@ -664,14 +776,14 @@ impl UntamoApp {
                     )
                     .clicked()
                     {
-                        self.open_emoji_picker(EmojiTarget::AlarmLabel);
+                        self.toggle_emoji_picker(EmojiTarget::AlarmLabel, input_rect);
                     }
                 });
             } else {
                 ui.horizontal(|ui| {
                     widgets::label_bold(ui, p, "Message");
                     let input_width = (ui.available_width() - 120.0).clamp(100.0, 360.0);
-                    widgets::text_input(
+                    let (_, input_rect) = widgets::text_input_with_rect(
                         ui,
                         p,
                         &mut self.alarm_editor.alarm.label,
@@ -679,6 +791,10 @@ impl UntamoApp {
                         false,
                         input_width,
                     );
+                    if self.emoji.picker_open && self.emoji.target == Some(EmojiTarget::AlarmLabel)
+                    {
+                        self.emoji.anchor = Some(input_rect);
+                    }
                     if widgets::icon_button(
                         ui,
                         p,
@@ -688,7 +804,7 @@ impl UntamoApp {
                     )
                     .clicked()
                     {
-                        self.open_emoji_picker(EmojiTarget::AlarmLabel);
+                        self.toggle_emoji_picker(EmojiTarget::AlarmLabel, input_rect);
                     }
                 });
             }
@@ -705,8 +821,19 @@ impl UntamoApp {
                         (converted, Some(suffix))
                     };
                     let display = stringify_time(display_time);
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(170.0, 70.0), egui::Sense::click());
+                    let column_width = ui.available_width();
+                    let box_width = 170.0_f32.min(column_width);
+                    let (outer_rect, _) = ui
+                        .allocate_exact_size(egui::vec2(column_width, 70.0), egui::Sense::hover());
+                    let rect = egui::Rect::from_center_size(
+                        outer_rect.center(),
+                        egui::vec2(box_width, 70.0),
+                    );
+                    let response = ui.interact(
+                        rect,
+                        ui.make_persistent_id("alarm_time_screen"),
+                        egui::Sense::click(),
+                    );
                     if response.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
@@ -1038,18 +1165,17 @@ impl UntamoApp {
             self.delete_alarm = DeleteAlarmUi::default();
             return;
         };
-        let outcome = widgets::modal(ctx, p, "delete-alarm", 384.0, 220.0, |ui| {
+        let outcome = widgets::modal(ctx, p, "delete-alarm", "Delete alarm", 384.0, 220.0, |ui| {
             let mut close = false;
-            widgets::heading(
-                ui,
-                p,
-                format!(
+            ui.label(
+                RichText::new(format!(
                     "Delete alarm ({}, {} for {} devices)?",
                     alarm.occurrence,
                     stringify_time(alarm.time),
                     alarm.devices.len()
-                ),
-                17.0,
+                ))
+                .font(theme::regular_font(15.0))
+                .color(p.base_content),
             );
             ui.label(
                 RichText::new("Are you sure?")
