@@ -756,6 +756,59 @@ pub fn radio_group<T: Copy + PartialEq>(
     changed
 }
 
+/// Lay out a row of toggle buttons in equal-width columns across the
+/// available width, centering each button like `radio_group`.
+pub fn toggle_button_group(
+    ui: &mut Ui,
+    p: &Palette,
+    labels: &[&str],
+    active: &[bool],
+) -> Option<usize> {
+    if labels.is_empty() || labels.len() != active.len() {
+        return None;
+    }
+    let width = ui.available_width();
+    let size = ButtonSize::Xs;
+    let height = size.height();
+    let column_width = width / labels.len() as f32;
+    let button_font = semibold_font(size.font_size());
+    let mut clicked = None;
+    ui.allocate_ui_with_layout(
+        vec2(width, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (index, label) in labels.iter().enumerate() {
+                let text_width = ui
+                    .painter()
+                    .layout_no_wrap((*label).to_owned(), button_font.clone(), p.base_content)
+                    .size()
+                    .x;
+                let button_width = text_width + size.pad_x() * 2.0 + 2.0;
+                let offset = ((column_width - button_width) / 2.0).max(0.0);
+                ui.allocate_ui_with_layout(
+                    vec2(column_width, height),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(column_width);
+                        ui.add_space(offset);
+                        let variant = if active[index] {
+                            ButtonVariant::Success
+                        } else {
+                            ButtonVariant::Default
+                        };
+                        if button(ui, p, *label, variant, size).clicked() {
+                            clicked = Some(index);
+                        }
+                    },
+                );
+            }
+        },
+    );
+    clicked
+}
+
 pub fn slider_f32(
     ui: &mut Ui,
     p: &Palette,
@@ -855,8 +908,8 @@ pub fn text_input_with_rect(
     let enabled = ui.is_enabled();
     let width = width.min(ui.available_width()).max(60.0);
     let frame = Frame::new()
-        .fill(p.base_100)
-        .stroke(Stroke::new(1.0, p.border()))
+        .fill(p.input_bg())
+        .stroke(Stroke::new(1.0, p.input_border()))
         .corner_radius(4)
         .inner_margin(Margin::symmetric(10, 8));
 
@@ -864,7 +917,12 @@ pub fn text_input_with_rect(
         ui.set_width((width - 20.0).max(20.0));
         let mut edit = TextEdit::singleline(value)
             .password(password)
-            .hint_text(RichText::new(hint).color(p.muted_text()))
+            .hint_text(RichText::new(hint).color(p.input_placeholder()))
+            .text_color(if enabled {
+                p.input_text()
+            } else {
+                p.muted_text()
+            })
             .desired_width(f32::INFINITY)
             .font(regular_font(16.0))
             .frame(egui::Frame::NONE)
@@ -892,8 +950,8 @@ pub fn text_area(
     let enabled = ui.is_enabled();
     let width = width.min(ui.available_width()).max(60.0);
     let frame = Frame::new()
-        .fill(p.base_100)
-        .stroke(Stroke::new(1.0, p.border()))
+        .fill(p.input_bg())
+        .stroke(Stroke::new(1.0, p.input_border()))
         .corner_radius(4)
         .inner_margin(Margin::symmetric(10, 8));
     let mut response = frame
@@ -901,7 +959,12 @@ pub fn text_area(
             ui.set_width((width - 20.0).max(20.0));
             ui.add(
                 TextEdit::multiline(value)
-                    .hint_text(RichText::new(hint).color(p.muted_text()))
+                    .hint_text(RichText::new(hint).color(p.input_placeholder()))
+                    .text_color(if enabled {
+                        p.input_text()
+                    } else {
+                        p.muted_text()
+                    })
                     .desired_width(f32::INFINITY)
                     .desired_rows(rows)
                     .font(regular_font(15.0))

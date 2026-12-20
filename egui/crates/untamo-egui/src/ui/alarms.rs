@@ -961,24 +961,17 @@ impl UntamoApp {
                                 .font(theme::regular_font(13.0))
                                 .color(p.muted_text()),
                         );
-                        ui.horizontal_wrapped(|ui| {
-                            for (index, abbrev) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-                                .iter()
-                                .enumerate()
-                            {
-                                let active = (self.alarm_editor.alarm.weekdays & (1 << index)) != 0;
-                                let variant = if active {
-                                    ButtonVariant::Success
-                                } else {
-                                    ButtonVariant::Default
-                                };
-                                if widgets::button(ui, p, *abbrev, variant, ButtonSize::Xs)
-                                    .clicked()
-                                {
-                                    self.alarm_editor.alarm.weekdays ^= 1 << index;
-                                }
-                            }
-                        });
+                        let labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+                        let active: Vec<bool> = labels
+                            .iter()
+                            .enumerate()
+                            .map(|(index, _)| {
+                                (self.alarm_editor.alarm.weekdays & (1 << index)) != 0
+                            })
+                            .collect();
+                        if let Some(index) = widgets::toggle_button_group(ui, p, &labels, &active) {
+                            self.alarm_editor.alarm.weekdays ^= 1 << index;
+                        }
                     }
                 }
             };

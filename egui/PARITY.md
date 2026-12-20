@@ -179,10 +179,10 @@ Implemented in the first slice:
 - `egui_kittest` wgpu snapshot harness: shared `UntamoApp::draw` plus a
   test-only constructor drives the real app under golden snapshots. 20
   snapshots cover login, register, activate, reset password, alarm list,
-  settings, device options, alarm editor, welcome, play alarm, user menu,
-  profile, alarm colors, about, QR login/pairing, add device, and delete alarm
-  across light/dark and desktop/mobile widths; admin/owner narrow layouts have
-  accessibility/semantic assertions. Goldens live under
+  settings, device options, alarm editor (including dark mobile), welcome,
+  play alarm, user menu, profile, alarm colors, about, QR login/pairing, add
+  device, and delete alarm across light/dark and desktop/mobile widths;
+  admin/owner narrow layouts have accessibility/semantic assertions. Goldens live under
   `egui/crates/untamo-egui/tests/snapshots` and are refreshed with
   `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`. Harness
   runs are serialized to avoid concurrent llvmpipe context crashes.
@@ -216,7 +216,11 @@ verification.
 
 - **Custom egui widgets:** DaisyUI components are approximated with custom
   painted widgets instead of CSS; exact spacing/typography will be tightened
-  against captured reference screenshots in M0/M1.
+  against captured reference screenshots in M0/M1. Weekday selectors in the
+  alarm editor are spread across equal-width columns like radio groups, and
+  dark-mode inputs/auth forms use dedicated darker field backgrounds with light
+  text and high-contrast form labels (improving on the reference CSS dark form
+  text contrast).
 - **Alarm card hover actions:** the reference shows/hides the Edit/Active/
   Delete row instantly on mouse enter/leave; our row animates open and closed
   over 0.30s (height clip + fade, cubic-in-out both ways) and fades the timing

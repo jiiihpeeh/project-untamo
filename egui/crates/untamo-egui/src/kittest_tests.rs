@@ -175,6 +175,26 @@ fn snapshot_login_light_desktop() {
 }
 
 #[test]
+fn snapshot_login_dark_mobile() {
+    let state = PersistedState {
+        theme: ColorMode::Dark,
+        is_light: false,
+        ..PersistedState::default()
+    };
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::NotValid;
+            app.route = Route::Login;
+            app.login.email = "demo@example.com".to_owned();
+            app.login.password = "correct-horse".to_owned();
+        },
+        egui::vec2(390.0, 844.0),
+        "login_dark_mobile",
+    );
+}
+
+#[test]
 fn snapshot_alarm_list_light_desktop() {
     let state = with_alarms(base_state(ColorMode::Light));
     render_snapshot(
@@ -270,6 +290,24 @@ fn snapshot_alarm_editor_light_desktop() {
         },
         egui::vec2(900.0, 760.0),
         "alarm_editor_light_desktop",
+    );
+}
+
+#[test]
+fn snapshot_alarm_editor_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            let mut draft = test_alarm("alarm-1", "Work", [8, 0], [0, 0, 0]);
+            draft.occurrence = AlarmCases::Weekly;
+            draft.weekdays = 0b0011111;
+            app.alarm_editor = AlarmEditorUi::for_alarm(None, draft);
+        },
+        egui::vec2(390.0, 844.0),
+        "alarm_editor_dark_mobile",
     );
 }
 

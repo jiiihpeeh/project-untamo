@@ -141,7 +141,39 @@ impl Palette {
         if self.light {
             self.base_content
         } else {
-            Color32::from_rgb(63, 60, 60)
+            Color32::from_rgb(0xf3, 0xf6, 0xff)
+        }
+    }
+
+    pub fn input_bg(&self) -> Color32 {
+        if self.light {
+            Color32::from_rgb(255, 255, 255)
+        } else {
+            Color32::from_rgb(0x11, 0x17, 0x1e)
+        }
+    }
+
+    pub fn input_border(&self) -> Color32 {
+        if self.light {
+            self.border()
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 46)
+        }
+    }
+
+    pub fn input_text(&self) -> Color32 {
+        if self.light {
+            self.base_content
+        } else {
+            Color32::from_rgb(0xf1, 0xf5, 0xff)
+        }
+    }
+
+    pub fn input_placeholder(&self) -> Color32 {
+        if self.light {
+            self.muted_text()
+        } else {
+            Color32::from_rgb(0x96, 0xa5, 0xb5)
         }
     }
 }
@@ -293,7 +325,7 @@ pub fn build_style(palette: &Palette) -> Style {
     visuals.window_stroke = Stroke::new(1.0, palette.border());
     visuals.window_corner_radius = CornerRadius::same(8);
     visuals.menu_corner_radius = CornerRadius::same(8);
-    visuals.extreme_bg_color = palette.base_100;
+    visuals.extreme_bg_color = palette.input_bg();
     visuals.faint_bg_color = palette.base_200;
     visuals.selection.bg_fill = palette.primary.gamma_multiply(0.35);
     visuals.selection.stroke = Stroke::new(1.0, palette.primary);
@@ -301,9 +333,9 @@ pub fn build_style(palette: &Palette) -> Style {
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.border());
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.base_content);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(4);
-    visuals.widgets.inactive.bg_fill = palette.base_200;
-    visuals.widgets.inactive.weak_bg_fill = palette.base_200;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.border());
+    visuals.widgets.inactive.bg_fill = palette.input_bg();
+    visuals.widgets.inactive.weak_bg_fill = palette.input_bg();
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, palette.input_border());
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, palette.base_content);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
     visuals.widgets.hovered.bg_fill = palette.base_300;

@@ -28,18 +28,21 @@ Date: 2026-12-19
       style.
 - [x] `egui_kittest` snapshot harness: `UntamoApp::draw` is shared with the
       desktop eframe loop and a test-only constructor drives the real app UI
-      under wgpu snapshots. 20 checked-in golden snapshots cover login,
-      register, activate, reset password, alarm list (light desktop/dark
-      mobile), settings (light desktop/dark mobile), device options (long
-      wrapped name), alarm editor, welcome, play alarm, user menu, profile,
-      alarm colors, about, QR login, QR pairing, add device, and delete alarm;
-      admin/owner narrow layouts are covered by accessibility/semantic kittest
-      assertions. Snapshot harness runs are serialized because concurrent
-      wgpu/llvmpipe contexts can crash in-process. Update goldens with
+      under wgpu snapshots. 22 checked-in golden snapshots cover login (light
+      desktop/dark mobile), register, activate, reset password, alarm list
+      (light desktop/dark mobile), settings (light desktop/dark mobile),
+      device options (long wrapped name), alarm editor (light desktop/dark
+      mobile), welcome, play alarm, user menu, profile, alarm colors, about, QR
+      login, QR pairing, add device, and delete alarm; admin/owner narrow
+      layouts are covered by accessibility/semantic kittest assertions.
+      Snapshot harness runs are serialized because concurrent wgpu/llvmpipe
+      contexts can crash in-process. Update goldens with
       `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests` from
       `egui/`. Also fixed alarm-card grid minimum widths so single device-name
       words like "Desktop" are not split mid-word on narrow phones while dates
-      wrap at spaces.
+      wrap at spaces. Weekday selectors now use equal-width centered toggle
+      columns like radio groups, and dark-mode inputs/auth forms use dedicated
+      darker field backgrounds with light text and high-contrast form labels.
 - [x] Android battery-optimization education + notification channel
       validation: Settings shows live Battery optimization status (`Optimized`
       / `Unrestricted`, `PowerManager.isIgnoringBatteryOptimizations`) with an
