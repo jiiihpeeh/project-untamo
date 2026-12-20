@@ -427,6 +427,28 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_PushNativeKt_nativeSyncBaseline(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_path: JString,
+    ) -> jstring {
+        let Some(state_path) = jstring_to_string(&mut env, &state_path) else {
+            return return_json(&mut env, error_json("input", "Invalid sync input", true));
+        };
+        let outcome = runtime().block_on(sync_engine::sync_baseline(Path::new(&state_path)));
+        match &outcome {
+            sync_engine::BaselineSyncOutcome::Updated { .. } => {
+                PUSH_SYNC_EVENT.store(1, std::sync::atomic::Ordering::Release);
+            }
+            sync_engine::BaselineSyncOutcome::Unauthorized => {
+                PUSH_SYNC_EVENT.store(2, std::sync::atomic::Ordering::Release);
+            }
+            _ => {}
+        }
+        return_text(&mut env, outcome.to_json())
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_untamo_app_PushNativeKt_nativeSyncFromPush(
         mut env: JNIEnv,
         _class: JClass,

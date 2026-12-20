@@ -269,8 +269,13 @@ FCM/Play services smoke and Doze verification, kittest goldens.
   checked via `canUseFullScreenIntent()` and surfaced in Android Settings with
   Notification permission / Exact alarms statuses and system-settings links
   (denied full-screen falls back to the high-priority heads-up notification).
-  WorkManager periodic refresh and battery-optimization education remain
-  pending.
+  Baseline background sync runs an always-available 15-minute WorkManager
+  periodic job (plus on-demand retries) that calls headless Rust
+  `sync_baseline`: refreshes `/api/update` + web colors, preserves and flushes
+  queued offline alarm edits/inserts, reschedules `AlarmManager`, and notifies
+  a running UI to reload the snapshot. Session end cancels the periodic job and
+  login/session-valid/boot reschedules it; battery-optimization education
+  remains pending.
 - **Android host:** uses GameActivity + a small Kotlin/JNI bridge for insets,
   IME text state, Back, and camera permission; standard system bars remain
   visible (edge-to-edge with content inset), and modals clamp to the phone

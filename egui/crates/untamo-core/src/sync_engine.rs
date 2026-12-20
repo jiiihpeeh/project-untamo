@@ -196,10 +196,124 @@ pub async fn apply_alarm_notification_action(
     }
 }
 
-pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BaselineSyncOutcome {
+    Updated {
+        web_colors_updated: bool,
+        flushed: usize,
+        pending: usize,
+    },
+    NoSession,
+    Unauthorized,
+    Error {
+        message: String,
+        retryable: bool,
+    },
+}
+
+impl BaselineSyncOutcome {
+    pub fn to_json(&self) -> String {
+        match self {
+            Self::Updated {
+                web_colors_updated,
+                flushed,
+                pending,
+            } => serde_json::json!({
+                "status": "updated",
+                "webColorsUpdated": web_colors_updated,
+                "flushed": flushed,
+                "pending": pending,
+            })
+            .to_string(),
+            Self::NoSession => serde_json::json!({
+                "status": "no_session",
+            })
+            .to_string(),
+            Self::Unauthorized => serde_json::json!({
+                "status": "unauthorized",
+                "message": "Session expired",
+            })
+            .to_string(),
+            Self::Error { message, retryable } => serde_json::json!({
+                "status": "error",
+                "message": message,
+                "retryable": retryable,
+            })
+            .to_string(),
+        }
+    }
+}
+
+struct SyncReport {
+    web_colors_updated: bool,
+    flushed: usize,
+    pending: usize,
+}
+
+enum SyncFailure {
+    NoSession,
+    Unauthorized,
+    Error { message: String, retryable: bool },
+}
+
+pub struct AlarmMerge {
+    pub alarms: Vec<crate::models::Alarm>,
+    pub offline_inserts: Vec<crate::models::Alarm>,
+    pub offline_edits: Vec<crate::models::Alarm>,
+}
+
+/// Merges server alarms with local offline edits/inserts using the same rules
+/// as the foreground UI: newer local offline edits win, offline inserts are
+/// kept, and stale local entries are dropped.
+pub fn merge_server_alarms(
+    local_alarms: Vec<crate::models::Alarm>,
+    server_alarms: Vec<crate::models::Alarm>,
+) -> AlarmMerge {
+    let mut merged: Vec<crate::models::Alarm> = Vec::new();
+    let mut offline_inserts: Vec<crate::models::Alarm> = Vec::new();
+    let mut offline_edits: Vec<crate::models::Alarm> = Vec::new();
+    for server_alarm in server_alarms {
+        if let Some(local) = local_alarms.iter().find(|a| a.id == server_alarm.id)
+            && local.offline
+            && local.modified > server_alarm.modified
+        {
+            merged.push(local.clone());
+            offline_edits.push(local.clone());
+        } else {
+            merged.push(server_alarm);
+        }
+    }
+    for local in &local_alarms {
+        if local.id.ends_with("OFFLINE") {
+            merged.push(local.clone());
+            offline_inserts.push(local.clone());
+        }
+    }
+    AlarmMerge {
+        alarms: PersistedState::unique_alarms(merged),
+        offline_inserts,
+        offline_edits,
+    }
+}
+
+fn clear_session_for_sync(state_path: &Path, used_token: &str) -> SyncFailure {
+    let mut latest = load_state(state_path);
+    if latest.token == used_token {
+        latest.clear_session();
+        if let Err(error) = save_state(state_path, &latest) {
+            return SyncFailure::Error {
+                message: format!("Failed to save state: {error}"),
+                retryable: false,
+            };
+        }
+    }
+    SyncFailure::Unauthorized
+}
+
+async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
     let snapshot = load_state(state_path);
     if snapshot.token.is_empty() {
-        return SyncOutcome::Unauthorized;
+        return Err(SyncFailure::NoSession);
     }
 
     let mut api = ApiClient::new(snapshot.address.clone());
@@ -208,52 +322,157 @@ pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
     let update = match api.update().await {
         Ok(update) => update,
         Err(error) if error.is_unauthorized() => {
-            return clear_if_same_session(state_path, &snapshot.token);
+            return Err(clear_session_for_sync(state_path, &snapshot.token));
         }
         Err(error) => {
-            return SyncOutcome::Error {
+            return Err(SyncFailure::Error {
                 message: error.message,
                 retryable: true,
-            };
+            });
         }
     };
 
     let (colors, colors_updated) = match api.get_web_colors().await {
         Ok(colors) => (Some(colors), true),
         Err(error) if error.is_unauthorized() => {
-            return clear_if_same_session(state_path, &snapshot.token);
+            return Err(clear_session_for_sync(state_path, &snapshot.token));
         }
         Err(_) => (None, false),
     };
 
     let mut next = load_state(state_path);
     if next.token.is_empty() {
-        return SyncOutcome::Unauthorized;
+        return Err(SyncFailure::NoSession);
     }
-    apply_update(&mut next, update, colors);
-    match save_state(state_path, &next) {
-        Ok(()) => SyncOutcome::Updated {
-            web_colors_updated: colors_updated,
+    if next.token != snapshot.token {
+        return Err(SyncFailure::Error {
+            message: "Session changed during sync".to_owned(),
+            retryable: true,
+        });
+    }
+
+    let local_alarms = std::mem::take(&mut next.alarms);
+    let UpdateResponse {
+        user,
+        alarms: server_alarms,
+        devices,
+    } = update;
+    let merged = merge_server_alarms(local_alarms, server_alarms);
+    apply_update(
+        &mut next,
+        UpdateResponse {
+            user,
+            alarms: Vec::new(),
+            devices,
         },
-        Err(error) => SyncOutcome::Error {
+        colors,
+    );
+    next.alarms = merged.alarms;
+    if let Err(error) = save_state(state_path, &next) {
+        return Err(SyncFailure::Error {
             message: format!("Failed to save state: {error}"),
             retryable: false,
+        });
+    }
+
+    let mut flushed = 0usize;
+    let mut pending = 0usize;
+
+    for offline in merged.offline_edits {
+        match api.update_alarm(&offline).await {
+            Ok(server_alarm) => {
+                flushed += 1;
+                let mut latest = load_state(state_path);
+                if latest.token == snapshot.token
+                    && let Some(existing) = latest
+                        .alarms
+                        .iter_mut()
+                        .find(|alarm| alarm.id == server_alarm.id)
+                    && existing.offline
+                    && existing.modified == offline.modified
+                {
+                    *existing = server_alarm;
+                    if let Err(error) = save_state(state_path, &latest) {
+                        return Err(SyncFailure::Error {
+                            message: format!("Failed to save state: {error}"),
+                            retryable: false,
+                        });
+                    }
+                }
+            }
+            Err(error) if error.is_unauthorized() => {
+                return Err(clear_session_for_sync(state_path, &snapshot.token));
+            }
+            Err(_) => pending += 1,
+        }
+    }
+
+    for offline in merged.offline_inserts {
+        let mut payload = offline.clone();
+        payload.id.clear();
+        payload.offline = false;
+        match api.create_alarm(&payload).await {
+            Ok(server_alarm) => {
+                flushed += 1;
+                let mut latest = load_state(state_path);
+                if latest.token == snapshot.token
+                    && latest.alarms.iter().any(|alarm| alarm.id == offline.id)
+                {
+                    latest.alarms.retain(|alarm| alarm.id != offline.id);
+                    if let Some(existing) = latest
+                        .alarms
+                        .iter_mut()
+                        .find(|alarm| alarm.id == server_alarm.id)
+                    {
+                        *existing = server_alarm;
+                    } else {
+                        latest.alarms.push(server_alarm);
+                    }
+                    if let Err(error) = save_state(state_path, &latest) {
+                        return Err(SyncFailure::Error {
+                            message: format!("Failed to save state: {error}"),
+                            retryable: false,
+                        });
+                    }
+                }
+            }
+            Err(error) if error.is_unauthorized() => {
+                return Err(clear_session_for_sync(state_path, &snapshot.token));
+            }
+            Err(_) => pending += 1,
+        }
+    }
+
+    Ok(SyncReport {
+        web_colors_updated: colors_updated,
+        flushed,
+        pending,
+    })
+}
+
+pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
+    match sync_snapshot(state_path).await {
+        Ok(report) => SyncOutcome::Updated {
+            web_colors_updated: report.web_colors_updated,
         },
+        Err(SyncFailure::NoSession | SyncFailure::Unauthorized) => SyncOutcome::Unauthorized,
+        Err(SyncFailure::Error { message, retryable }) => SyncOutcome::Error { message, retryable },
     }
 }
 
-fn clear_if_same_session(state_path: &Path, used_token: &str) -> SyncOutcome {
-    let mut latest = load_state(state_path);
-    if latest.token == used_token {
-        latest.clear_session();
-        if let Err(error) = save_state(state_path, &latest) {
-            return SyncOutcome::Error {
-                message: format!("Failed to save state: {error}"),
-                retryable: false,
-            };
+pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
+    match sync_snapshot(state_path).await {
+        Ok(report) => BaselineSyncOutcome::Updated {
+            web_colors_updated: report.web_colors_updated,
+            flushed: report.flushed,
+            pending: report.pending,
+        },
+        Err(SyncFailure::NoSession) => BaselineSyncOutcome::NoSession,
+        Err(SyncFailure::Unauthorized) => BaselineSyncOutcome::Unauthorized,
+        Err(SyncFailure::Error { message, retryable }) => {
+            BaselineSyncOutcome::Error { message, retryable }
         }
     }
-    SyncOutcome::Unauthorized
 }
 
 #[cfg(test)]
@@ -596,6 +815,239 @@ mod tests {
         let state = load_state(&path);
         assert_eq!(state.alarms[0].snooze, vec![0]);
         assert!(state.alarms[0].offline);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> (String, String) {
+        use tokio::io::AsyncReadExt;
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 4096];
+        let mut header_end = None;
+        let mut content_length = 0usize;
+        loop {
+            let read = socket.read(&mut buffer).await.unwrap_or(0);
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..read]);
+            if header_end.is_none()
+                && let Some(index) = request.windows(4).position(|window| window == b"\r\n\r\n")
+            {
+                header_end = Some(index + 4);
+                let headers = String::from_utf8_lossy(&request[..index]);
+                for line in headers.lines() {
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        content_length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+            }
+            if let Some(end) = header_end
+                && request.len() >= end + content_length
+            {
+                break;
+            }
+        }
+        let end = header_end.unwrap_or(request.len());
+        let headers = String::from_utf8_lossy(&request[..end]).into_owned();
+        let body = String::from_utf8_lossy(&request[end..]).into_owned();
+        (headers, body)
+    }
+
+    async fn write_http_response(socket: &mut tokio::net::TcpStream, status: &str, body: &str) {
+        use tokio::io::AsyncWriteExt;
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = socket.write_all(response.as_bytes()).await;
+    }
+
+    #[tokio::test]
+    async fn baseline_sync_without_session_returns_no_session() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-baseline-no-session-{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(sync_baseline(&path).await, BaselineSyncOutcome::NoSession);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn baseline_sync_preserves_and_flushes_offline_alarms() {
+        let path =
+            std::env::temp_dir().join(format!("untamo-baseline-flush-{}.json", std::process::id()));
+        let mut local_edit = alarm("alarm-a", "Local edit");
+        local_edit.modified = 200;
+        local_edit.offline = true;
+        let mut local_new = alarm("newOFFLINE", "Offline new");
+        local_new.modified = 300;
+        local_new.offline = true;
+        let server_a = alarm("alarm-a", "Server old");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let initial = PersistedState {
+            token: "session-token".to_owned(),
+            fingerprint: "device-fp".to_owned(),
+            alarms: vec![local_edit.clone(), local_new.clone()],
+            ..Default::default()
+        };
+        let mut initial = initial;
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let update_body = serde_json::json!({
+            "user": { "email": "sync@example.com", "screenName": "Sync User" },
+            "alarms": [server_a],
+            "devices": [device("dev-1", "Phone")]
+        })
+        .to_string();
+        let colors_body = serde_json::json!({
+            "Custom": {
+                "inactive": "#111111",
+                "even": "#222222",
+                "odd": "#333333",
+                "background": "#444444"
+            }
+        })
+        .to_string();
+        let server = tokio::spawn(async move {
+            // GET /api/update
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("token: session-token")
+            );
+            write_http_response(&mut socket, "200 OK", &update_body).await;
+            // GET /api/web-colors
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/web-colors "));
+            write_http_response(&mut socket, "200 OK", &colors_body).await;
+            // PUT offline edit
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("PUT /api/alarm/alarm-a "));
+            let mut updated: crate::models::Alarm = serde_json::from_str(&body).unwrap();
+            assert_eq!(updated.label, "Local edit");
+            updated.offline = false;
+            let body = serde_json::to_string(&updated).unwrap();
+            write_http_response(&mut socket, "200 OK", &body).await;
+            // POST offline insert
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("POST /api/alarm "));
+            let mut created: crate::models::Alarm = serde_json::from_str(&body).unwrap();
+            assert!(created.id.is_empty());
+            assert!(!created.offline);
+            created.id = "server-new".to_owned();
+            let body = serde_json::to_string(&created).unwrap();
+            write_http_response(&mut socket, "201 Created", &body).await;
+        });
+
+        let outcome = sync_baseline(&path).await;
+        assert_eq!(
+            outcome,
+            BaselineSyncOutcome::Updated {
+                web_colors_updated: true,
+                flushed: 2,
+                pending: 0,
+            }
+        );
+        server.await.unwrap();
+        let state = load_state(&path);
+        let a = state
+            .alarms
+            .iter()
+            .find(|alarm| alarm.id == "alarm-a")
+            .unwrap();
+        assert!(!a.offline);
+        assert_eq!(a.label, "Local edit");
+        assert!(!state.alarms.iter().any(|alarm| alarm.id == "newOFFLINE"));
+        let created = state
+            .alarms
+            .iter()
+            .find(|alarm| alarm.id == "server-new")
+            .unwrap();
+        assert_eq!(created.label, "Offline new");
+        assert!(!created.offline);
+        assert_eq!(state.web_colors["Custom"].background, "#444444");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn baseline_sync_keeps_pending_offline_alarms_on_flush_failure() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-baseline-pending-{}.json",
+            std::process::id()
+        ));
+        let mut local_edit = alarm("alarm-a", "Local edit");
+        local_edit.modified = 200;
+        local_edit.offline = true;
+        let mut local_new = alarm("newOFFLINE", "Offline new");
+        local_new.modified = 300;
+        local_new.offline = true;
+        let server_a = alarm("alarm-a", "Server old");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut initial = PersistedState {
+            token: "session-token".to_owned(),
+            alarms: vec![local_edit, local_new],
+            ..Default::default()
+        };
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let update_body = serde_json::json!({
+            "user": { "email": "sync@example.com", "screenName": "Sync User" },
+            "alarms": [server_a],
+            "devices": [device("dev-1", "Phone")]
+        })
+        .to_string();
+        let colors_body = "{}".to_owned();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            write_http_response(&mut socket, "200 OK", &update_body).await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/web-colors "));
+            write_http_response(&mut socket, "200 OK", &colors_body).await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("PUT /api/alarm/alarm-a "));
+            write_http_response(&mut socket, "500 Internal Server Error", "{}").await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("POST /api/alarm "));
+            write_http_response(&mut socket, "500 Internal Server Error", "{}").await;
+        });
+
+        let outcome = sync_baseline(&path).await;
+        assert_eq!(
+            outcome,
+            BaselineSyncOutcome::Updated {
+                web_colors_updated: true,
+                flushed: 0,
+                pending: 2,
+            }
+        );
+        server.await.unwrap();
+        let state = load_state(&path);
+        let a = state
+            .alarms
+            .iter()
+            .find(|alarm| alarm.id == "alarm-a")
+            .unwrap();
+        assert!(a.offline);
+        assert_eq!(a.label, "Local edit");
+        assert!(state.alarms.iter().any(|alarm| alarm.id == "newOFFLINE"));
         let _ = std::fs::remove_file(&path);
     }
 

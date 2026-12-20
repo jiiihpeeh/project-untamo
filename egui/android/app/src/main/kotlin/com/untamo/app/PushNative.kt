@@ -31,6 +31,7 @@ private external fun nativeUnregisterPush(
     deleteBackend: Boolean,
 ): String
 private external fun nativeSyncFromPush(statePath: String): String
+private external fun nativeSyncBaseline(statePath: String): String
 private external fun nativeOnPushStatus(statusJson: String)
 
 internal fun registerPushNative(statePath: String, fcmToken: String): String {
@@ -74,6 +75,11 @@ internal fun unregisterPushNative(
 internal fun syncFromPushNative(statePath: String): String {
     pushNativeLibrary
     return nativeSyncFromPush(statePath)
+}
+
+internal fun syncBaselineNative(statePath: String): String {
+    pushNativeLibrary
+    return nativeSyncBaseline(statePath)
 }
 
 internal fun emitPushStatusNative(statusJson: String) {

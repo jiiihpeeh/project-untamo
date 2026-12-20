@@ -11,7 +11,10 @@ class AlarmRescheduleReceiver : BroadcastReceiver() {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
-            -> AlarmScheduler.sync(context.applicationContext)
+            -> {
+                AlarmScheduler.sync(context.applicationContext)
+                BaselineSync.ensureScheduled(context.applicationContext)
+            }
         }
     }
 }

@@ -107,8 +107,16 @@ object AlarmScheduler {
         val statePath = stateFile(appContext).absolutePath
         actionExecutor.execute {
             try {
-                applyAlarmActionNative(statePath, action, alarmId)
+                val resultJson = applyAlarmActionNative(statePath, action, alarmId)
+                val offline = try {
+                    JSONObject(resultJson).optBoolean("offline", false)
+                } catch (_: Throwable) {
+                    false
+                }
                 sync(appContext)
+                if (offline) {
+                    BaselineSync.scheduleNow(appContext)
+                }
             } catch (_: Throwable) {
             } finally {
                 pendingResult?.finish()

@@ -13,6 +13,15 @@ Date: 2026-12-19
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
 - [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
 - [x] Android host bring-up (`egui/android/` + `egui/scripts/build-android.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
+- [x] Android baseline background sync: WorkManager 15-minute periodic
+      `BaselineSyncWorker` (network-constrained, always available regardless of
+      push opt-in) plus on-demand one-time syncs, calling headless Rust
+      `sync_baseline` to refresh `/api/update` + web colors, preserve/flush
+      queued offline alarm edits/inserts, and reschedule `AlarmManager`; UI
+      reloads the persisted snapshot on sync events. Verified on API 35 x86_64
+      emulator: periodic job scheduling, offline headless snooze -> queued
+      one-time flush to server with reschedule, and session/logout
+      schedule/cancel handling.
 - [x] Android M5 core: backend `.opus` caching on Android; Media3/ExoPlayer foreground `AudioPlaybackService` (`USAGE_ALARM`, audio focus request, wake lock, looping/volume, ongoing playback notification + Stop action, preview/ring crossing JNI) verified decoding Ogg Opus and looping; `AlarmScheduler` + Rust `nativeComputeNextAlarm` exact `setExactAndAllowWhileIdle` scheduling/persistent snapshot, reschedule on state saves/boot/time/timezone/package-replaced; `AlarmReceiver` background firing from a killed process starts foreground alarm audio + high-priority/full-screen notification; alarm deep-link extra routes cold-start and `onNewIntent` directly to PlayAlarm. Verified on API 35 x86_64 emulator including background kill/relaunch and Opus playback.
 - [x] `cargo test --workspace` (54 tests), `cargo clippy --workspace --all-targets`, `cargo fmt --check`; Android x86_64 `cargo ndk check` and debug APK build/install. `eframe` now uses `wgpu_no_default_features` with explicit wgpu Vulkan/Metal/DX12 features; `cargo tree -p untamo-egui -i glow` reports no `glow` dependency.
 - [x] Desktop shell integration: Untamo taskbar/window icon, system-tray icon with Show/Hide + Quit menu (Linux StatusNotifierItem via `ksni`; Windows/macOS `tray-icon`), true hide-to-tray (Wayland window closes/destroys its toplevel so it leaves the taskbar/alt-tab; app stays alive in hidden loop and recreates the window on tray Show or alarm), taskbar icon via `untamo.desktop` + hicolor `untamo.png` under `$XDG_DATA_HOME` on Wayland plus direct `xdg_toplevel_icon_v1` (name + 32/128px SHM buffers) for the window frame/taskbar icon, and alarm activation restoring/focusing the window and opening PlayAlarm. Verified under headless labwc native Wayland with wgpu/Vulkan: window launch, desktop-entry/icon install, ksni tray registration, tray Hide (window gone from compositor/taskbar, process alive), tray Show (new window rendered), and hidden-alarm pop-up into PlayAlarm; eframe X11 backend is disabled on Linux.
@@ -29,10 +38,10 @@ Date: 2026-12-19
       20ms debounce, 150ms 3x/4x acceleration, left-hours/right-minutes split
       and midnight wrap. Verified with headless labwc + virtual pointer
       click/drag/wheel and unit tests.
-- [ ] Remaining items: WorkManager baseline periodic sync/offline queue,
-      reminder channel validation, battery-optimization education, kittest/
-      golden snapshots, release/arm64 packaging, real-device FCM smoke, more
-      mobile polish (device table/admin/owner wide screens).
+- [ ] Remaining items: reminder channel validation, battery-optimization
+      education, kittest/golden snapshots, release/arm64 packaging,
+      real-device FCM smoke, more mobile polish (device table/admin/owner wide
+      screens).
 - [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
@@ -1052,8 +1061,8 @@ Android when logged in (record in `PARITY.md`).
       for the current device via Rust `nativeComputeNextAlarm` sharing
       `time_to_next_alarm_at`, persists a snapshot, and reschedules on every
       Rust state save, `BOOT_COMPLETED`, `TIME_SET`, `TIMEZONE_CHANGED`, and
-      `MY_PACKAGE_REPLACED`. [ ] WorkManager periodic refresh / push-triggered
-      resync still pending.
+      `MY_PACKAGE_REPLACED`. Baseline WorkManager periodic refresh (15 min) and
+      push-triggered resync are implemented; both reschedule after syncing.
 - [x] **Alarm firing (core):** `AlarmReceiver` (verified firing from a killed
       process via exact AlarmManager) starts foreground alarm audio at saved
       volume/repeat, posts high-priority alarm notification with full-screen
@@ -1066,22 +1075,28 @@ Android when logged in (record in `PARITY.md`).
       launches and clears them when the alarm ends. Full-screen-intent
       validation uses `NotificationManager.canUseFullScreenIntent()` with a
       high-priority notification + tap-to-open fallback when denied.
-- [ ] **Background sync/offline (baseline, always available):** while
-      foreground, WS keeps state live and snapshot updated. When backgrounded/
-      killed, alarms fire from last snapshot; resync `/api/update` on resume
-      and via WorkManager. On fire, best-effort check if alarm still active/
-      assigned and cancel if remotely removed, falling back to snapshot when
-      offline. Without opt-in push this is the fallback path; document
-      limitation that edits from other devices may wait for the next sync.
+- [x] **Background sync/offline (baseline, always available):**
+      `BaselineSyncWorker` runs a unique 15-minute periodic network-constrained
+      WorkManager job (and one-time syncs after offline writes/retries) calling
+      headless Rust `sync_baseline`, which refreshes `/api/update` + web colors,
+      merges/flushes offline alarm edits/inserts, marks failures pending, and
+      reschedules `AlarmManager`. The egui UI reloads the persisted snapshot on
+      sync events; session end cancels the schedule and login/session-valid/boot
+      reschedules it. Verified on API 35 x86_64 emulator including offline
+      headless snooze -> queued flush to server and alarm reschedule. Without
+      opt-in push this is the fallback path; edits from other devices may wait
+      up to the periodic interval or next app foreground sync.
 - [x] **Permissions onboarding (core):** runtime CAMERA on first QR use and
       POST_NOTIFICATIONS prompt implemented; Android Settings now shows live
       Notification permission, Full-screen alarms
       (`canUseFullScreenIntent`), and Exact alarms (`canScheduleExactAlarms`)
       statuses with Allow buttons opening the relevant system settings, plus
       denied-state guidance. [ ] Remaining: battery-optimization education.
-- [ ] **WorkManager periodic refresh / offline queue:** periodic snapshot sync
-      and queued snooze/turn-off API writes (notification Snooze/Stop actions
-      are implemented; remaining work is periodic snapshot refresh).
+- [x] **WorkManager periodic refresh / offline queue:** periodic snapshot sync
+      and queued offline alarm edit/insert flush are implemented via
+      `BaselineSyncWorker` + Rust `sync_baseline`; notification Snooze/Stop
+      actions queue offline writes when the server is unreachable and trigger a
+      one-time sync retry.
 - [ ] **Haptics/UX:** optional short vibration on snooze hold/solve; respect
       system settings; stop when alarm stops.
 - [x] Android Back and notification/alarm deep links: Back closes top

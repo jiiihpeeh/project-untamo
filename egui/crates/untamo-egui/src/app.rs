@@ -503,6 +503,7 @@ impl UntamoApp {
         if crate::platform::push_supported() {
             crate::platform::android_request_push_disable();
         }
+        crate::platform::android_cancel_baseline_sync();
         self.settings.push = PushUi::default();
     }
 
@@ -568,8 +569,15 @@ impl UntamoApp {
         match crate::push_bridge::take_push_sync_event() {
             Some(crate::push_bridge::PushSyncEvent::Updated) => {
                 if self.session == SessionStatus::Valid && !self.state.token.is_empty() {
-                    self.spawn_update();
-                    self.spawn_web_colors();
+                    let persisted = untamo_core::load_state(&self.state_path);
+                    if persisted.token == self.state.token {
+                        self.state = persisted;
+                        self.api.set_token(self.state.token.clone());
+                        self.save();
+                    } else {
+                        self.spawn_update();
+                        self.spawn_web_colors();
+                    }
                 }
             }
             Some(crate::push_bridge::PushSyncEvent::Unauthorized)
@@ -1102,6 +1110,7 @@ impl UntamoApp {
             AppEvent::SessionChecked(result) => match result {
                 Ok(()) => {
                     self.session = SessionStatus::Valid;
+                    crate::platform::android_ensure_baseline_sync();
                     self.notify(ToastKind::Info, "Session", "Continuing session.");
                     if self.ringing_alarm.is_none() && self.route != Route::PlayAlarm {
                         self.redirect(if self.state.current_device.is_some() {
@@ -1241,6 +1250,7 @@ impl UntamoApp {
                 Ok(_) => {
                     self.state.user.active = true;
                     self.session = SessionStatus::Valid;
+                    crate::platform::android_ensure_baseline_sync();
                     self.notify(ToastKind::Info, "Activate", "Account activated");
                     self.redirect(Route::Welcome);
                     self.start_ws();

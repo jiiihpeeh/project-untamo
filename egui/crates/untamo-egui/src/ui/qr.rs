@@ -133,6 +133,7 @@ impl UntamoApp {
             self.spawn_captcha();
         } else {
             self.session = untamo_core::models::SessionStatus::Valid;
+            crate::platform::android_ensure_baseline_sync();
             self.redirect(crate::ui::state::Route::Welcome);
             self.start_ws();
             self.spawn_update();

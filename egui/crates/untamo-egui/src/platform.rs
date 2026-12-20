@@ -355,6 +355,18 @@ mod android {
         call_activity_no_args("openExactAlarmSettings");
     }
 
+    pub(super) fn ensure_baseline_sync() {
+        call_activity_no_args("ensureBaselineSync");
+    }
+
+    pub(super) fn cancel_baseline_sync() {
+        call_activity_no_args("cancelBaselineSync");
+    }
+
+    pub(super) fn schedule_baseline_sync_now() {
+        call_activity_no_args("scheduleBaselineSyncNow");
+    }
+
     pub(super) fn reschedule_alarm() {
         call_activity_no_args("rescheduleAlarm");
     }
@@ -944,6 +956,21 @@ pub fn android_open_full_screen_intent_settings() {
 pub fn android_open_exact_alarm_settings() {
     #[cfg(target_os = "android")]
     android::open_exact_alarm_settings();
+}
+
+pub fn android_ensure_baseline_sync() {
+    #[cfg(target_os = "android")]
+    android::ensure_baseline_sync();
+}
+
+pub fn android_cancel_baseline_sync() {
+    #[cfg(target_os = "android")]
+    android::cancel_baseline_sync();
+}
+
+pub fn android_schedule_baseline_sync_now() {
+    #[cfg(target_os = "android")]
+    android::schedule_baseline_sync_now();
 }
 
 pub fn push_supported() -> bool {

@@ -115,6 +115,7 @@ class MainActivity : GameActivity() {
 
         handleAlarmLaunch(intent)
         AlarmScheduler.sync(this)
+        BaselineSync.ensureScheduled(this)
         PushManager.start(applicationContext)
         requestNotificationPermissionIfNeeded()
         emitPermissionStatus()
@@ -309,6 +310,18 @@ class MainActivity : GameActivity() {
     fun clearAlarmNotification() {
         AlarmScheduler.clearFiringNotification(this)
         clearAlarmOverLockScreen()
+    }
+
+    fun ensureBaselineSync() {
+        BaselineSync.ensureScheduled(this)
+    }
+
+    fun cancelBaselineSync() {
+        BaselineSync.cancel(this)
+    }
+
+    fun scheduleBaselineSyncNow() {
+        BaselineSync.scheduleNow(this)
     }
 
     fun requestPushEnable() {
