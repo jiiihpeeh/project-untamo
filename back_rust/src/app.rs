@@ -45,6 +45,9 @@ pub fn configure() -> ApplicationBuilder {
                 Ok(PushService::new(autopush))
             });
         })
+        .with_middleware(|middleware, _| {
+            middleware.append(crate::http::wire::Negotiate);
+        })
         .with_routing(|routing, _| {
             routing.routes(crate::routes::untamo::routes).health("/up");
         })

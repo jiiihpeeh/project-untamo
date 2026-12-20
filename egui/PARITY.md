@@ -207,6 +207,22 @@ Implemented in the first slice:
   `--locked` `build-android.sh`. Verified signed release x86_64 install/launch
   on API 35 and arm64-v8a APK contents/signature statically.
 
+- Native CBOR wire transport: `back_rust` content-negotiates
+  `application/cbor` on every REST endpoint (JSON APIs, `/v1/fcm/*`, error/404
+  bodies, CBOR byte strings for captcha/audio, CBOR `null` for `/ping`) and on
+  WebSockets via the `untamo.cbor` subprotocol (`WsHub` stores per-connection
+  format and broadcasts JSON text or CBOR binary envelopes; `/register-check`
+  supports both), while JSON remains the default for the untouched `front/`
+  web client and existing callers. `untamo-core` prefers CBOR HTTP/WS, decodes
+  by response content type, retries legacy servers as JSON with a per-base
+  cache, and prefers CBOR for the native `/v1/fcm/*` push bridge with automatic
+  JSON fallback for external autopush-rs (Google FCM HTTP v1/OAuth stay JSON).
+  Verified with `back_rust` CBOR tests, `untamo-core` mock/live-server tests,
+  desktop debug/release builds, and API 35 x86_64 emulator login/update/web
+  colors/Opus audio download/`/action` WebSocket traffic. Known framework
+  limitation: Laravel emits method-mismatch 405 HTML before route middleware, so
+  that page is not transcoded even with `Accept: application/cbor`; all REST
+  handler/error responses are.
 Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual comparison
 review using the captured TS reference baseline and colored emoji font,
 dedicated reminder scheduling, and real-device FCM/Play services smoke and Doze

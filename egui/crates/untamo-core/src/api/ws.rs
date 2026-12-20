@@ -1,12 +1,68 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use serde::de::DeserializeOwned;
+use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::models::{ActionEnvelope, RegisterCheckResponse, RegisterRequest};
 
 use super::ApiError;
+use super::wire::{self, CBOR_WS_SUBPROTOCOL};
+
+type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+/// Connect preferring the CBOR binary subprotocol and fall back to a plain JSON
+/// handshake when the server doesn't select any subprotocol (old back_rust /
+/// external autopush bridge). Returns `(socket, use_cbor)`.
+async fn connect_websocket(url: &str) -> Result<(WsStream, bool), WsError> {
+    let mut request = url.into_client_request()?;
+    if let Ok(value) = CBOR_WS_SUBPROTOCOL.parse() {
+        request
+            .headers_mut()
+            .insert("sec-websocket-protocol", value);
+    }
+    match tokio_tungstenite::connect_async(request).await {
+        Ok((socket, response)) => {
+            let negotiated = response
+                .headers()
+                .get("sec-websocket-protocol")
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| {
+                    value
+                        .split(',')
+                        .any(|protocol| protocol.trim() == CBOR_WS_SUBPROTOCOL)
+                });
+            Ok((socket, negotiated))
+        }
+        Err(WsError::Protocol(ProtocolError::SecWebSocketSubProtocolError(_))) => {
+            let (socket, _) = tokio_tungstenite::connect_async(url).await?;
+            Ok((socket, false))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn decode_binary_payload<T: DeserializeOwned>(
+    bytes: &[u8],
+    prefer_cbor: bool,
+) -> Result<T, String> {
+    if prefer_cbor {
+        wire::decode_cbor(bytes).or_else(|cbor_error| {
+            serde_json::from_slice::<T>(bytes)
+                .map_err(|json_error| format!("{cbor_error}; {json_error}"))
+        })
+    } else {
+        serde_json::from_slice::<T>(bytes).or_else(|json_error| {
+            wire::decode_cbor::<T>(bytes)
+                .map_err(|cbor_error| format!("{json_error}; {cbor_error}"))
+        })
+    }
+}
 
 fn ws_from_http(base: &str, path: &str) -> String {
     let base = base.trim_end_matches('/');
@@ -28,15 +84,24 @@ pub async fn check_password_strength(
     request: &RegisterRequest,
 ) -> Result<RegisterCheckResponse, ApiError> {
     let url = ws_from_http(base, "/register-check");
-    let (mut socket, _) = tokio_tungstenite::connect_async(&url)
+    let (mut socket, use_cbor) = connect_websocket(&url)
         .await
         .map_err(|err| ApiError::network(format!("Password check connection failed: {err}")))?;
-    let payload = serde_json::to_string(request)
-        .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
-    socket
-        .send(Message::Text(payload.into()))
-        .await
-        .map_err(|err| ApiError::network(format!("Password check send failed: {err}")))?;
+    if use_cbor {
+        let bytes = wire::encode_cbor(request)
+            .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
+        socket
+            .send(Message::Binary(bytes.into()))
+            .await
+            .map_err(|err| ApiError::network(format!("Password check send failed: {err}")))?;
+    } else {
+        let payload = serde_json::to_string(request)
+            .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
+        socket
+            .send(Message::Text(payload.into()))
+            .await
+            .map_err(|err| ApiError::network(format!("Password check send failed: {err}")))?;
+    }
     let deadline = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(message) = socket.next().await {
             let message = message.map_err(|err| ApiError::network(err.to_string()))?;
@@ -46,7 +111,7 @@ pub async fn check_password_strength(
                         .map_err(|err| ApiError::network(format!("Invalid response: {err}")));
                 }
                 Message::Binary(bytes) => {
-                    return serde_json::from_slice::<RegisterCheckResponse>(&bytes)
+                    return decode_binary_payload::<RegisterCheckResponse>(&bytes, use_cbor)
                         .map_err(|err| ApiError::network(format!("Invalid response: {err}")));
                 }
                 Message::Close(_) => {
@@ -93,8 +158,8 @@ pub async fn action_socket_loop(
             }
             continue;
         }
-        match tokio_tungstenite::connect_async(&url).await {
-            Ok((mut socket, _)) => {
+        match connect_websocket(&url).await {
+            Ok((mut socket, use_cbor)) => {
                 let _ = tx.send(ActionEvent::Connected);
                 if sleep_or_stop(Duration::from_secs(1), &mut stop).await {
                     let _ = socket.close(None).await;
@@ -128,14 +193,16 @@ pub async fn action_socket_loop(
                             match incoming {
                                 Some(Ok(Message::Text(text))) => {
                                     let _ = socket.send(Message::Text(".".to_owned().into())).await;
-                                    if let Ok(envelope) = serde_json::from_str::<ActionEnvelope>(&text) {
-                                        let _ = tx.send(ActionEvent::Envelope(envelope));
+                                    match serde_json::from_str::<ActionEnvelope>(&text) {
+                                        Ok(envelope) => { let _ = tx.send(ActionEvent::Envelope(envelope)); }
+                                        Err(error) => tracing::debug!("failed to decode JSON action envelope: {error}"),
                                     }
                                 }
                                 Some(Ok(Message::Binary(bytes))) => {
                                     let _ = socket.send(Message::Text(".".to_owned().into())).await;
-                                    if let Ok(envelope) = serde_json::from_slice::<ActionEnvelope>(&bytes) {
-                                        let _ = tx.send(ActionEvent::Envelope(envelope));
+                                    match decode_binary_payload::<ActionEnvelope>(&bytes, use_cbor) {
+                                        Ok(envelope) => { let _ = tx.send(ActionEvent::Envelope(envelope)); }
+                                        Err(error) => tracing::debug!("failed to decode binary action envelope: {error}"),
                                     }
                                 }
                                 Some(Ok(Message::Ping(data))) => {

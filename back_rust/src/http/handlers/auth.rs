@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::http::auth::{delete_session_by_token, find_session};
-use crate::http::response::{data, message, ok_message, parse_json};
+use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{QrToken, QueuedEmail, Session, User};
 use crate::services::captcha_store::CaptchaStore;
 use crate::services::emailer;
@@ -128,7 +128,7 @@ async fn create_session(
 }
 
 pub async fn login(settings: Inject<Settings>, request: Request) -> Response {
-    let Ok(login) = parse_json::<LogInRequest>(&request) else {
+    let Ok(login) = parse_body::<LogInRequest>(&request) else {
         return message(400, "Bad request");
     };
     if login.email.is_empty() || login.password.is_empty() {
@@ -203,7 +203,7 @@ pub async fn logout(ws_hub: Inject<WsHub>, request: Request) -> Response {
 }
 
 pub async fn register(settings: Inject<Settings>, request: Request) -> Response {
-    let Ok(form) = parse_json::<RegisterRequest>(&request) else {
+    let Ok(form) = parse_body::<RegisterRequest>(&request) else {
         return message(400, "Bad request");
     };
     if !form.question.is_empty() || form.email.is_empty() || form.password.is_empty() {
@@ -298,7 +298,7 @@ pub async fn register(settings: Inject<Settings>, request: Request) -> Response 
 }
 
 pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response {
-    let Ok(qr_in) = parse_json::<QrIn>(&request) else {
+    let Ok(qr_in) = parse_body::<QrIn>(&request) else {
         return message(400, "Bad request");
     };
 
@@ -413,11 +413,11 @@ pub async fn activation_captcha(store: Inject<CaptchaStore>, request: Request) -
         return message(400, "Captcha already requested");
     }
 
-    Response::new(png_bytes).with_header("content-type", "image/png")
+    crate::http::wire::negotiated_bytes_response(&request, png_bytes, "image/png")
 }
 
 pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> Response {
-    let Ok(activation) = parse_json::<ActivationRequest>(&request) else {
+    let Ok(activation) = parse_body::<ActivationRequest>(&request) else {
         return message(400, "Bad request");
     };
     if !activation.accepted {
@@ -498,7 +498,7 @@ pub async fn forgot_password(settings: Inject<Settings>, Params(param): Params<E
 }
 
 pub async fn reset_password(request: Request) -> Response {
-    let Ok(reset) = parse_json::<ResetPasswordRequest>(&request) else {
+    let Ok(reset) = parse_body::<ResetPasswordRequest>(&request) else {
         return message(400, "Bad request");
     };
 

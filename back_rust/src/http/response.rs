@@ -28,12 +28,16 @@ pub fn unauthorized() -> Response {
     message(401, "Unauthorized")
 }
 
-pub fn parse_json<T: DeserializeOwned>(request: &laravel::http::Request) -> Result<T, Response> {
+pub fn parse_body<T: DeserializeOwned>(request: &laravel::http::Request) -> Result<T, Response> {
     let Some(content) = request.content() else {
         return Err(bad_request());
     };
 
-    serde_json::from_slice(content).map_err(|_| bad_request())
+    if crate::http::wire::has_cbor_content_type(request.headers()) {
+        ciborium::from_reader(content.as_ref()).map_err(|_| bad_request())
+    } else {
+        serde_json::from_slice(content).map_err(|_| bad_request())
+    }
 }
 
 pub fn server_error(text: impl Into<String>) -> Response {

@@ -1,7 +1,9 @@
 pub mod client;
+pub mod wire;
 pub mod ws;
 
 pub use client::ApiClient;
+pub use wire::{WireFormat, WireMode};
 pub use ws::{ActionEvent, action_socket_loop, check_password_strength};
 
 use std::fmt;

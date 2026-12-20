@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use serde::Deserialize;
 
 use crate::http::middleware::session_context;
-use crate::http::response::{data, message, ok_message, parse_json};
+use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{Alarm, AlarmOut};
 use crate::services::push::PushService;
 use crate::services::ws_hub::WsHub;
@@ -38,7 +38,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         return message(401, "Unauthorized");
     };
 
-    let Ok(alarm_in) = parse_json::<AlarmOut>(&request) else {
+    let Ok(alarm_in) = parse_body::<AlarmOut>(&request) else {
         return message(400, "Bad request");
     };
 
@@ -83,7 +83,7 @@ pub async fn update(
         return message(401, "Unauthorized");
     };
 
-    let Ok(alarm_in) = parse_json::<AlarmOut>(&request) else {
+    let Ok(alarm_in) = parse_body::<AlarmOut>(&request) else {
         return message(400, "Bad request");
     };
     if param.id != alarm_in.id {

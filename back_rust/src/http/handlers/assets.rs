@@ -1,9 +1,9 @@
-use laravel::http::StatusCode;
 use laravel::prelude::*;
 use serde::Deserialize;
 
 use crate::http::middleware::session_context;
 use crate::http::response::{data, message};
+use crate::http::wire;
 
 const AUDIO_FILES: &[(&str, &[u8], &str)] = &[
     (
@@ -61,11 +61,11 @@ pub async fn audio_resource(Params(param): Params<FileNameParam>, request: Reque
         return message(404, "File not found");
     };
 
-    Response::new(*bytes).with_header("content-type", *content_type)
+    wire::negotiated_bytes_response(&request, bytes.to_vec(), content_type)
 }
 
-pub async fn ping() -> Response {
-    StatusCode::OK.into_response()
+pub async fn ping(request: Request) -> Response {
+    wire::ping_response(&request)
 }
 
 pub async fn index(request: Request) -> Response {

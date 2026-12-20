@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::http::handlers::auth::{EmailParam, RefreshTokenResponse};
 use crate::http::middleware::session_context;
-use crate::http::response::{data, message, ok_message, parse_json};
+use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{Alarm, Device, EditUser, User, UserOut, WebColor};
 use crate::services::push::PushService;
 use crate::services::settings::Settings;
@@ -159,7 +159,7 @@ pub async fn edit_user(
         return message(400, "Bad request");
     }
 
-    let Ok(edit) = parse_json::<EditUser>(&request) else {
+    let Ok(edit) = parse_body::<EditUser>(&request) else {
         return message(400, "Bad request");
     };
     if !is_valid_email(&edit.email) {
@@ -247,7 +247,7 @@ pub async fn set_web_colors(ws_hub: Inject<WsHub>, push: Inject<PushService>, re
         return message(401, "Unauthorized");
     };
 
-    let Ok(mut colors) = parse_json::<WebColors>(&request) else {
+    let Ok(mut colors) = parse_body::<WebColors>(&request) else {
         return message(400, "Bad request");
     };
     colors.remove("Light");

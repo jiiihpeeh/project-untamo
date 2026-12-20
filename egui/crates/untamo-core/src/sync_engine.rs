@@ -742,7 +742,7 @@ mod tests {
         save_state(&path, &initial).unwrap();
 
         let server = tokio::spawn(async move {
-            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            use tokio::io::AsyncReadExt;
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
             let mut buffer = [0u8; 4096];
@@ -781,16 +781,10 @@ mod tests {
                     .to_ascii_lowercase()
                     .contains("token: session-token")
             );
-            let body = String::from_utf8_lossy(&request[end..]);
-            let sent: crate::models::Alarm = serde_json::from_str(&body).unwrap();
+            let sent: crate::models::Alarm = decode_request_body(&headers[..end], &request[end..]);
             let mut updated = sent;
             updated.offline = false;
-            let response_body = serde_json::to_string(&updated).unwrap();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
-                response_body.len()
-            );
-            socket.write_all(response.as_bytes()).await.unwrap();
+            write_cbor_response(&mut socket, "200 OK", &updated).await;
         });
 
         let outcome =
@@ -818,7 +812,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> (String, String) {
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
         use tokio::io::AsyncReadExt;
         let mut request = Vec::new();
         let mut buffer = [0u8; 4096];
@@ -851,8 +845,22 @@ mod tests {
         }
         let end = header_end.unwrap_or(request.len());
         let headers = String::from_utf8_lossy(&request[..end]).into_owned();
-        let body = String::from_utf8_lossy(&request[end..]).into_owned();
+        let body = request[end..].to_vec();
         (headers, body)
+    }
+
+    fn decode_request_body<T: serde::de::DeserializeOwned>(headers: &str, body: &[u8]) -> T {
+        let cbor = headers.lines().any(|line| {
+            line.split_once(':').is_some_and(|(name, value)| {
+                name.trim().eq_ignore_ascii_case("content-type")
+                    && value.to_ascii_lowercase().contains("application/cbor")
+            })
+        });
+        if cbor {
+            ciborium::from_reader(body).expect("valid CBOR request body")
+        } else {
+            serde_json::from_slice(body).expect("valid JSON request body")
+        }
     }
 
     async fn write_http_response(socket: &mut tokio::net::TcpStream, status: &str, body: &str) {
@@ -862,6 +870,23 @@ mod tests {
             body.len()
         );
         let _ = socket.write_all(response.as_bytes()).await;
+    }
+
+    async fn write_cbor_response<T: serde::Serialize>(
+        socket: &mut tokio::net::TcpStream,
+        status: &str,
+        value: &T,
+    ) {
+        use tokio::io::AsyncWriteExt;
+        let mut body = Vec::new();
+        ciborium::into_writer(value, &mut body).expect("encode CBOR response");
+        let mut response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend(body);
+        let _ = socket.write_all(&response).await;
     }
 
     #[tokio::test]
@@ -933,21 +958,19 @@ mod tests {
             let (mut socket, _) = listener.accept().await.unwrap();
             let (headers, body) = read_http_request(&mut socket).await;
             assert!(headers.starts_with("PUT /api/alarm/alarm-a "));
-            let mut updated: crate::models::Alarm = serde_json::from_str(&body).unwrap();
+            let mut updated: crate::models::Alarm = decode_request_body(&headers, &body);
             assert_eq!(updated.label, "Local edit");
             updated.offline = false;
-            let body = serde_json::to_string(&updated).unwrap();
-            write_http_response(&mut socket, "200 OK", &body).await;
+            write_cbor_response(&mut socket, "200 OK", &updated).await;
             // POST offline insert
             let (mut socket, _) = listener.accept().await.unwrap();
             let (headers, body) = read_http_request(&mut socket).await;
             assert!(headers.starts_with("POST /api/alarm "));
-            let mut created: crate::models::Alarm = serde_json::from_str(&body).unwrap();
+            let mut created: crate::models::Alarm = decode_request_body(&headers, &body);
             assert!(created.id.is_empty());
             assert!(!created.offline);
             created.id = "server-new".to_owned();
-            let body = serde_json::to_string(&created).unwrap();
-            write_http_response(&mut socket, "201 Created", &body).await;
+            write_cbor_response(&mut socket, "201 Created", &created).await;
         });
 
         let outcome = sync_baseline(&path).await;

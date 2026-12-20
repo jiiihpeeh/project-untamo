@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::http::auth::find_session_by_ws_token;
 use crate::http::handlers::auth::RegisterRequest;
 use crate::http::response::message;
+use crate::http::wire::{CBOR_WS_SUBPROTOCOL, WireFormat, decode_cbor, encode_cbor};
 use crate::models::User;
 use crate::services::ws_hub::WsHub;
 use crate::support::is_valid_email;
@@ -49,9 +50,15 @@ pub async fn action(hub: Inject<WsHub>, Params(param): Params<ActionParams>, ws:
     let token = session.ws_token;
     let user_id = user.id;
     let ws_pair = session.ws_pair;
+    let ws = ws.protocols([CBOR_WS_SUBPROTOCOL]);
+    let format = if ws.selected_protocol().is_some() {
+        WireFormat::Cbor
+    } else {
+        WireFormat::Json
+    };
 
     let response = ws.on_upgrade(move |socket| async move {
-        hub.serve_action(socket, token, user_id, ws_pair).await;
+        hub.serve_action(socket, token, user_id, ws_pair, format).await;
     });
     Response::from_http(response)
 }
@@ -66,9 +73,11 @@ pub async fn register_check(ws: WebSocketUpgrade) -> Response {
         }
     });
 
-    let response = ws.on_upgrade(move |socket| async move {
-        let _ = tx.send(socket);
-    });
+    let response = ws
+        .protocols([CBOR_WS_SUBPROTOCOL])
+        .on_upgrade(move |socket| async move {
+            let _ = tx.send(socket);
+        });
     Response::from_http(response)
 }
 
@@ -79,27 +88,20 @@ async fn serve_register(socket: WebSocket) {
         match message {
             Ok(Message::Text(text)) => {
                 let request: RegisterRequest = serde_json::from_str(text.as_str()).unwrap_or_default();
-                let mut response = handle_register_message(&request).await;
-
-                if !is_valid_email(&request.email) {
-                    response.form_pass = false;
-                    response.feed_back.push("Email is not valid".to_owned());
-                } else if response.form_pass {
-                    let exists = User::query()
-                        .filter(User::email.eq(&request.email))
-                        .first()
-                        .await
-                        .ok()
-                        .flatten()
-                        .is_some();
-                    if exists {
-                        response.form_pass = false;
-                        response.feed_back.push("Email is already in use".to_owned());
-                    }
-                }
+                let response = handle_register_request(&request).await;
 
                 if let Ok(json) = serde_json::to_string(&response)
                     && sink.send(Message::Text(json.into())).await.is_err()
+                {
+                    break;
+                }
+            }
+            Ok(Message::Binary(bytes)) => {
+                let request: RegisterRequest = decode_cbor(bytes.as_ref()).unwrap_or_default();
+                let response = handle_register_request(&request).await;
+
+                if let Ok(cbor) = encode_cbor(&response)
+                    && sink.send(Message::Binary(cbor.into())).await.is_err()
                 {
                     break;
                 }
@@ -113,6 +115,29 @@ async fn serve_register(socket: WebSocket) {
             _ => {}
         }
     }
+}
+
+async fn handle_register_request(request: &RegisterRequest) -> RegisterWsResponse {
+    let mut response = handle_register_message(request).await;
+
+    if !is_valid_email(&request.email) {
+        response.form_pass = false;
+        response.feed_back.push("Email is not valid".to_owned());
+    } else if response.form_pass {
+        let exists = User::query()
+            .filter(User::email.eq(&request.email))
+            .first()
+            .await
+            .ok()
+            .flatten()
+            .is_some();
+        if exists {
+            response.form_pass = false;
+            response.feed_back.push("Email is already in use".to_owned());
+        }
+    }
+
+    response
 }
 
 async fn handle_register_message(request: &RegisterRequest) -> RegisterWsResponse {

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::http::middleware::session_context;
-use crate::http::response::{data, message, ok_message, parse_json};
+use crate::http::response::{data, message, ok_message, parse_body};
 use crate::services::push::{PushService, upsert_subscription};
 
 #[derive(Debug, Serialize)]
@@ -71,7 +71,7 @@ pub async fn subscribe(push: Inject<PushService>, request: Request) -> Response 
     let Some(config) = push.config() else {
         return message(503, "Push is not configured");
     };
-    let Ok(body) = parse_json::<PushSubscriptionRequest>(&request) else {
+    let Ok(body) = parse_body::<PushSubscriptionRequest>(&request) else {
         return message(400, "Bad request");
     };
     if body.provider != "autopush"

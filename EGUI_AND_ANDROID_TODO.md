@@ -98,6 +98,19 @@ Date: 2026-12-19
 - [ ] Remaining items: dedicated reminder scheduling, reference visual
       comparison pass (baseline captures in place), real-device FCM smoke.
 - [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
+- [x] **CBOR native wire transport:** `back_rust` negotiates CBOR
+      (`application/cbor`) on **every REST endpoint** (JSON APIs, `/v1/fcm/*`,
+      error bodies, 404 fallback, binary captcha/audio as CBOR byte strings, and
+      `/ping` as CBOR `null`) and on WebSocket messaging (`untamo.cbor`
+      subprotocol, per-connection `WsHub` format, binary CBOR `/action`
+      broadcasts, CBOR `/register-check`) while keeping JSON the default for
+      the web frontend and old clients. `untamo-core` prefers CBOR HTTP/WS and
+      automatically falls back to JSON for legacy/external servers (including
+      `/v1/fcm/*` push bridge; Google FCM/OAuth stay JSON). Verified live on a
+      temporary `back_rust` server and on the API 35 x86_64 emulator (CBOR
+      login, `/api/update`, web colors, Opus audio download, `/action`
+      WebSocket), with JSON/CBOR mixed unit/integration tests. Details:
+      `egui/CBOR_PLAN.md`.
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
 TypeScript frontend in `front/` **1:1 in looks and behaviour**, and ships as a
@@ -1567,3 +1580,39 @@ cd ../../back_rust && cargo test         # includes push unit/integration tests
 - [ ] `README.md` updated with desktop/Android build/run plus opt-in push
       setup (autopush-rs deploy, Firebase project, back_rust env); existing web
       frontend/backend workflow unaffected when push is disabled.
+
+---
+
+## 10. CBOR native wire transport (implemented)
+
+Detailed protocol, compatibility matrix, and per-file checklist:
+`egui/CBOR_PLAN.md`. Summary (all complete):
+
+- [x] Add `ciborium` to `back_rust` and `untamo-core`; add shared CBOR
+      encode/decode helpers and round-trip model/config/envelope tests.
+- [x] `back_rust` HTTP: `Accept`/`Content-Type` negotiation middleware on all
+      REST routes (including `/v1/fcm/*`, error bodies, 404 fallback, and
+      `Vary`), content-type-aware request decoding at all 26 `parse_json`
+      call sites, CBOR byte-string representations for captcha/audio endpoints
+      and CBOR `null` for `/ping`, JSON default preserved, HTML/static routes
+      unchanged; CBOR + regression tests.
+- [x] `back_rust` WebSocket: `untamo.cbor` subprotocol negotiation,
+      per-connection format in `WsHub`, binary CBOR `/action/{token}`
+      broadcasts with identical envelopes, CBOR `/register-check`; mixed
+      JSON/CBOR unit tests.
+- [x] `untamo-core` client: CBOR HTTP request/response encoding with
+      response `Content-Type` decoding, CBOR byte-string binary responses, and
+      legacy-server JSON retry fallback; preferred CBOR + JSON fallback in the
+      autopush/FCM push bridge client (`push.rs`) for `back_rust` `/v1/fcm/*`
+      (external upstream/Google FCM/OAuth stay JSON where required); CBOR WS
+      handshake for `/action` and `/register-check` with JSON text fallback;
+      mock-server tests and updated `sync_engine` mocks.
+- [x] Desktop/Android verification: live `back_rust` smoke test (CBOR
+      register/login/CRUD/audio/bytes, register-check WS, two-session action WS
+      broadcast), Android emulator login/session/audio/WS live check, `/v1/fcm/*`
+      JSON+CBOR + push bridge fallback tests, legacy compatibility both ways,
+      `/api/update` payload measurement (563 JSON vs 439 CBOR bytes), desktop +
+      Android builds, fmt/clippy/workspace tests. Known framework limitation:
+      router-generated 405 HTML pages remain HTML despite `Accept: cbor`.
+- [x] Docs: update `README.md`, `egui/PARITY.md`, and this TODO; `egui/Cargo.lock`
+      updated (back_rust lockfile is gitignored).

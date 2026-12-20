@@ -1,9 +1,11 @@
 use std::fmt;
 use std::time::Duration;
 
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
-use reqwest::{Client, StatusCode};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE};
+use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
+
+use super::api::wire::{self, WireFormat};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,26 +109,112 @@ fn registration_url(
     Ok(url)
 }
 
-async fn error_from_response(response: reqwest::Response) -> PushBridgeError {
-    let status = response.status();
-    let message = response
-        .text()
-        .await
-        .unwrap_or_default()
+struct BridgeHttpResponse {
+    status: StatusCode,
+    headers: reqwest::header::HeaderMap,
+    bytes: Vec<u8>,
+}
+
+async fn send_bridge_request<B: Serialize>(
+    endpoint_base: &str,
+    method: Method,
+    url: String,
+    auth: Option<&str>,
+    body: Option<&B>,
+) -> Result<BridgeHttpResponse, PushBridgeError> {
+    let client = http_client();
+    let mut format = wire::WireMode::Auto.resolve(endpoint_base);
+
+    loop {
+        let media_type = match format {
+            WireFormat::Cbor => wire::CBOR_MEDIA_TYPE,
+            WireFormat::Json => wire::JSON_MEDIA_TYPE,
+        };
+        let mut request = client
+            .request(method.clone(), &url)
+            .header(ACCEPT, media_type);
+        if let Some(auth) = auth {
+            request = request.header(AUTHORIZATION, format!("Bearer {auth}"));
+        }
+        if let Some(body) = body {
+            let encoded = wire::encode_body(body, format).map_err(|error| {
+                PushBridgeError::InvalidResponse(format!("Invalid request: {error}"))
+            })?;
+            request = request.header(CONTENT_TYPE, media_type).body(encoded);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| PushBridgeError::Network(error.to_string()))?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| PushBridgeError::Network(error.to_string()))?
+            .to_vec();
+
+        if !status.is_success()
+            && format == WireFormat::Cbor
+            && body.is_some()
+            && matches!(status.as_u16(), 400 | 415)
+            && wire::response_is_json(&headers)
+            && !wire::response_is_cbor(&headers)
+        {
+            wire::mark_json_fallback(endpoint_base);
+            format = WireFormat::Json;
+            continue;
+        }
+
+        return Ok(BridgeHttpResponse {
+            status,
+            headers,
+            bytes,
+        });
+    }
+}
+
+fn error_from_bridge_response(response: BridgeHttpResponse) -> PushBridgeError {
+    let status = response.status;
+    if let Some(message) = wire::decode_error_message(&response.headers, &response.bytes) {
+        return PushBridgeError::Http {
+            status: status.as_u16(),
+            message,
+        };
+    }
+    let text: String = String::from_utf8_lossy(&response.bytes)
+        .trim()
         .chars()
         .take(240)
-        .collect::<String>();
+        .collect();
     PushBridgeError::Http {
         status: status.as_u16(),
-        message: if message.is_empty() {
+        message: if text.is_empty() {
             status
                 .canonical_reason()
                 .unwrap_or("Request failed")
                 .to_owned()
         } else {
-            message
+            text
         },
     }
+}
+
+fn decode_bridge_body<T: serde::de::DeserializeOwned>(
+    response: &BridgeHttpResponse,
+) -> Result<T, PushBridgeError> {
+    wire::decode_body(&response.headers, &response.bytes).map_err(PushBridgeError::InvalidResponse)
+}
+
+#[derive(Serialize)]
+struct BridgeRegisterBody<'a> {
+    token: &'a str,
+    key: &'a str,
+}
+
+#[derive(Serialize)]
+struct BridgeUpdateTokenBody<'a> {
+    token: &'a str,
 }
 
 pub async fn bridge_register(
@@ -141,23 +229,15 @@ pub async fn bridge_register(
         ));
     }
     let url = registration_url(endpoint_base, app_id, None)?;
-    let response = http_client()
-        .post(url)
-        .header(CONTENT_TYPE, "application/json")
-        .json(&serde_json::json!({
-            "token": fcm_token,
-            "key": vapid_public_key,
-        }))
-        .send()
-        .await
-        .map_err(|error| PushBridgeError::Network(error.to_string()))?;
-    if !response.status().is_success() {
-        return Err(error_from_response(response).await);
+    let body = BridgeRegisterBody {
+        token: fcm_token,
+        key: vapid_public_key,
+    };
+    let response = send_bridge_request(endpoint_base, Method::POST, url, None, Some(&body)).await?;
+    if !response.status.is_success() {
+        return Err(error_from_bridge_response(response));
     }
-    let registration: BridgeRegistration = response
-        .json()
-        .await
-        .map_err(|error| PushBridgeError::InvalidResponse(error.to_string()))?;
+    let registration: BridgeRegistration = decode_bridge_body(&response)?;
     if registration.uaid.trim().is_empty()
         || registration.channel_id.trim().is_empty()
         || registration.endpoint.trim().is_empty()
@@ -184,18 +264,13 @@ pub async fn bridge_update_token(
         ));
     }
     let url = registration_url(endpoint_base, app_id, Some(uaid))?;
-    let response = http_client()
-        .put(url)
-        .header(AUTHORIZATION, format!("Bearer {secret}"))
-        .header(CONTENT_TYPE, "application/json")
-        .json(&serde_json::json!({ "token": fcm_token }))
-        .send()
-        .await
-        .map_err(|error| PushBridgeError::Network(error.to_string()))?;
-    if response.status().is_success() {
+    let body = BridgeUpdateTokenBody { token: fcm_token };
+    let response =
+        send_bridge_request(endpoint_base, Method::PUT, url, Some(secret), Some(&body)).await?;
+    if response.status.is_success() {
         Ok(())
     } else {
-        Err(error_from_response(response).await)
+        Err(error_from_bridge_response(response))
     }
 }
 
@@ -206,16 +281,12 @@ pub async fn bridge_keepalive(
     secret: &str,
 ) -> Result<(), PushBridgeError> {
     let url = registration_url(endpoint_base, app_id, Some(uaid))?;
-    let response = http_client()
-        .get(url)
-        .header(AUTHORIZATION, format!("Bearer {secret}"))
-        .send()
-        .await
-        .map_err(|error| PushBridgeError::Network(error.to_string()))?;
-    if response.status().is_success() {
+    let response =
+        send_bridge_request::<()>(endpoint_base, Method::GET, url, Some(secret), None).await?;
+    if response.status.is_success() {
         Ok(())
     } else {
-        Err(error_from_response(response).await)
+        Err(error_from_bridge_response(response))
     }
 }
 
@@ -226,25 +297,146 @@ pub async fn bridge_unregister(
     secret: &str,
 ) -> Result<(), PushBridgeError> {
     let url = registration_url(endpoint_base, app_id, Some(uaid))?;
-    let response = http_client()
-        .delete(url)
-        .header(AUTHORIZATION, format!("Bearer {secret}"))
-        .send()
-        .await
-        .map_err(|error| PushBridgeError::Network(error.to_string()))?;
-    if response.status().is_success() {
+    let response =
+        send_bridge_request::<()>(endpoint_base, Method::DELETE, url, Some(secret), None).await?;
+    if response.status.is_success() {
         Ok(())
-    } else if response.status() == StatusCode::GONE || response.status() == StatusCode::NOT_FOUND {
+    } else if response.status == StatusCode::GONE || response.status == StatusCode::NOT_FOUND {
         // Already unregistered on the bridge.
         Ok(())
     } else {
-        Err(error_from_response(response).await)
+        Err(error_from_bridge_response(response))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[derive(Debug)]
+    struct CapturedRequest {
+        head: String,
+        body: Vec<u8>,
+    }
+
+    impl CapturedRequest {
+        fn header(&self, name: &str) -> Option<String> {
+            self.head.lines().skip(1).find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                if key.trim().eq_ignore_ascii_case(name) {
+                    Some(value.trim().to_owned())
+                } else {
+                    None
+                }
+            })
+        }
+
+        fn content_type(&self) -> Option<String> {
+            self.header("content-type").map(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase()
+            })
+        }
+
+        fn body_json(&self) -> Value {
+            match self.content_type().as_deref() {
+                Some("application/cbor") => ciborium::from_reader::<Value, _>(self.body.as_slice())
+                    .expect("valid CBOR request body"),
+                _ => serde_json::from_slice(&self.body).expect("valid JSON request body"),
+            }
+        }
+    }
+
+    fn json_http(status: &str, body: &str) -> Vec<u8> {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes()
+    }
+
+    fn cbor_http(status: &str, value: &Value) -> Vec<u8> {
+        let mut body = Vec::new();
+        ciborium::into_writer(value, &mut body).expect("encode CBOR response");
+        let mut response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/cbor\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend(body);
+        response
+    }
+
+    fn empty_http(status: &str) -> Vec<u8> {
+        format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+    }
+
+    async fn read_request(socket: &mut TcpStream) -> CapturedRequest {
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let read = socket.read(&mut buffer).await.unwrap_or(0);
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..read]);
+            let Some(head_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&request[..head_end]).to_string();
+            let content_length = head
+                .lines()
+                .skip(1)
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    if name.trim().eq_ignore_ascii_case("content-length") {
+                        value.trim().parse::<usize>().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            let body_start = head_end + 4;
+            if request.len() >= body_start + content_length {
+                return CapturedRequest {
+                    head,
+                    body: request[body_start..body_start + content_length].to_vec(),
+                };
+            }
+        }
+        panic!("connection ended before a full HTTP request was read");
+    }
+
+    async fn spawn_server<F>(
+        response_count: usize,
+        respond: F,
+    ) -> (String, tokio::task::JoinHandle<Vec<CapturedRequest>>)
+    where
+        F: Fn(usize, &CapturedRequest) -> Vec<u8> + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let mut captured = Vec::with_capacity(response_count);
+            for index in 0..response_count {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_request(&mut socket).await;
+                let response = respond(index, &request);
+                captured.push(request);
+                let _ = socket.write_all(&response).await;
+                let _ = socket.shutdown().await;
+            }
+            captured
+        });
+        (format!("http://{address}"), task)
+    }
 
     #[test]
     fn classifies_bridge_errors() {
@@ -275,65 +467,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn performs_bridge_registration_and_lifecycle_requests() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use tokio::net::TcpListener;
-
-        fn http_response(status: &str, body: &str) -> String {
-            format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-        }
-
-        let registration_body = r#"{"uaid":"uaid-1","channelID":"chid-1","endpoint":"https://push.example.com/wpush/v2/token","secret":"bridge-secret"}"#;
-        let responses = vec![
-            http_response("200 OK", registration_body),
-            "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
-            http_response("410 Gone", ""),
-            http_response("404 Not Found", ""),
-        ];
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let mut captured = Vec::new();
-            for response in responses {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                let mut buffer = [0u8; 2048];
-                loop {
-                    let read = socket.read(&mut buffer).await.unwrap_or(0);
-                    if read == 0 {
-                        break;
-                    }
-                    request.extend_from_slice(&buffer[..read]);
-                    let Some(head_end) =
-                        request.windows(4).position(|window| window == b"\r\n\r\n")
-                    else {
-                        continue;
-                    };
-                    let headers = String::from_utf8_lossy(&request[..head_end + 4]);
-                    let content_length = headers
-                        .lines()
-                        .find_map(|line| {
-                            let lower = line.to_ascii_lowercase();
-                            lower
-                                .strip_prefix("content-length:")
-                                .and_then(|value| value.trim().parse::<usize>().ok())
-                        })
-                        .unwrap_or(0);
-                    if request.len() >= head_end + 4 + content_length {
-                        break;
-                    }
-                }
-                captured.push(String::from_utf8_lossy(&request).to_string());
-                socket.write_all(response.as_bytes()).await.unwrap();
-                let _ = socket.shutdown().await;
-            }
-            captured
+    async fn performs_bridge_registration_and_lifecycle_requests_over_cbor() {
+        let registration_body = json!({
+            "uaid": "uaid-1",
+            "channelID": "chid-1",
+            "endpoint": "https://push.example.com/wpush/v2/token",
+            "secret": "bridge-secret",
         });
+        let (base, server) = spawn_server(4, move |index, _request| match index {
+            0 => cbor_http("200 OK", &registration_body),
+            1 => empty_http("200 OK"),
+            2 => cbor_http("410 Gone", &json!({ "message": "gone" })),
+            _ => empty_http("404 Not Found"),
+        })
+        .await;
 
-        let base = format!("http://{address}");
         let registration = bridge_register(&base, "untamo", "fcm-token", "vapid-key")
             .await
             .expect("registration");
@@ -348,24 +496,134 @@ mod tests {
             .await
             .expect_err("gone subscription");
         assert!(gone.is_reregister());
+        match &gone {
+            PushBridgeError::Http { status, message } => {
+                assert_eq!(*status, 410);
+                assert_eq!(message, "gone");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
         bridge_unregister(&base, "untamo", "uaid-1", "bridge-secret")
             .await
             .expect("missing subscription is already unregistered");
 
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 4);
-        assert!(requests[0].starts_with("POST /v1/fcm/untamo/registration "));
-        assert!(requests[0].contains("\"token\":\"fcm-token\""));
-        assert!(requests[0].contains("\"key\":\"vapid-key\""));
-        assert!(requests[1].starts_with("PUT /v1/fcm/untamo/registration/uaid-1 "));
+        assert!(
+            requests[0]
+                .head
+                .starts_with("POST /v1/fcm/untamo/registration ")
+        );
+        assert_eq!(
+            requests[0].content_type().as_deref(),
+            Some("application/cbor")
+        );
+        assert_eq!(
+            requests[0].header("accept").as_deref(),
+            Some("application/cbor")
+        );
+        assert_eq!(
+            requests[0].body_json(),
+            json!({ "token": "fcm-token", "key": "vapid-key" })
+        );
         assert!(
             requests[1]
-                .to_ascii_lowercase()
-                .contains("authorization: bearer bridge-secret")
+                .head
+                .starts_with("PUT /v1/fcm/untamo/registration/uaid-1 ")
         );
-        assert!(requests[1].contains("\"token\":\"new-token\""));
-        assert!(requests[2].starts_with("GET /v1/fcm/untamo/registration/uaid-1 "));
-        assert!(requests[3].starts_with("DELETE /v1/fcm/untamo/registration/uaid-1 "));
+        assert_eq!(
+            requests[1].content_type().as_deref(),
+            Some("application/cbor")
+        );
+        assert_eq!(
+            requests[1].header("authorization").as_deref(),
+            Some("Bearer bridge-secret")
+        );
+        assert_eq!(requests[1].body_json(), json!({ "token": "new-token" }));
+        assert!(
+            requests[2]
+                .head
+                .starts_with("GET /v1/fcm/untamo/registration/uaid-1 ")
+        );
+        assert_eq!(
+            requests[2].header("accept").as_deref(),
+            Some("application/cbor")
+        );
+        assert!(requests[2].body.is_empty());
+        assert!(
+            requests[3]
+                .head
+                .starts_with("DELETE /v1/fcm/untamo/registration/uaid-1 ")
+        );
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_json_for_legacy_bridge_server() {
+        let registration_body = json!({
+            "uaid": "uaid-json",
+            "channelID": "chid-json",
+            "endpoint": "https://push.example.com/wpush/v2/token",
+            "secret": "bridge-secret",
+        });
+        let (base, server) = spawn_server(3, move |index, request| match index {
+            0 => json_http("400 Bad Request", r#"{"message":"Invalid JSON"}"#),
+            1 => json_http("200 OK", &registration_body.to_string()),
+            _ => {
+                assert_eq!(request.content_type().as_deref(), Some("application/json"));
+                json_http("410 Gone", r#"{"message":"legacy gone"}"#)
+            }
+        })
+        .await;
+
+        let registration = bridge_register(&base, "untamo", "fcm-token", "vapid-key")
+            .await
+            .expect("registration after fallback");
+        assert_eq!(registration.uaid, "uaid-json");
+
+        let update =
+            bridge_update_token(&base, "untamo", "uaid-json", "bridge-secret", "new-token")
+                .await
+                .expect_err("legacy gone error");
+        match update {
+            PushBridgeError::Http { status, message } => {
+                assert_eq!(status, 410);
+                assert_eq!(message, "legacy gone");
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(
+            requests[0].content_type().as_deref(),
+            Some("application/cbor")
+        );
+        assert_eq!(
+            requests[0].body_json(),
+            json!({ "token": "fcm-token", "key": "vapid-key" })
+        );
+        assert_eq!(
+            requests[1].content_type().as_deref(),
+            Some("application/json")
+        );
+        assert_eq!(
+            requests[1].header("accept").as_deref(),
+            Some("application/json")
+        );
+        assert_eq!(
+            requests[1].body_json(),
+            json!({ "token": "fcm-token", "key": "vapid-key" })
+        );
+        // The cached fallback means the next body request goes straight to JSON.
+        assert_eq!(
+            requests[2].content_type().as_deref(),
+            Some("application/json")
+        );
+        assert_eq!(
+            requests[2].header("accept").as_deref(),
+            Some("application/json")
+        );
+        assert_eq!(requests[2].body_json(), json!({ "token": "new-token" }));
     }
 
     #[test]

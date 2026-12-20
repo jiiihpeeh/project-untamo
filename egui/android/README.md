@@ -98,6 +98,16 @@ no ABI arguments the script builds all three at once.
 - Native platform libraries: GameActivity, Media3 ExoPlayer 1.11.1,
   WorkManager 2.10.5, Firebase Messaging 25.1.3 (Play Services base 18.11.1).
 
+## CBOR wire transport
+
+Native egui/Android API and WebSocket traffic prefers CBOR
+(`application/cbor`, WebSocket subprotocol `untamo.cbor`) when `back_rust`
+supports it. JSON remains the server default for web/legacy clients, and the
+native client automatically falls back to JSON for older servers and external
+JSON-only autopush/FCM bridge deployments (Google FCM HTTP v1/OAuth remain JSON).
+Binary captcha/audio endpoints are returned as CBOR byte strings when
+negotiated; `/ping` returns CBOR `null`.
+
 ## Background sync / FCM setup
 
 Android **Settings → Background sync** is an opt-in, per-device switch that

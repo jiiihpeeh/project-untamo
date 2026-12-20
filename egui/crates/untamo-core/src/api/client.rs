@@ -1,13 +1,14 @@
 use std::time::Duration;
 
 use reqwest::Method;
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::models::*;
 
 use super::ApiError;
+use super::wire::{self, WireFormat, WireMode};
 
 #[derive(Clone)]
 pub struct ApiClient {
@@ -15,6 +16,7 @@ pub struct ApiClient {
     base: String,
     token: String,
     admin_token: String,
+    wire_mode: WireMode,
 }
 
 impl ApiClient {
@@ -30,11 +32,27 @@ impl ApiClient {
             base: normalize_base(base.into()),
             token: String::new(),
             admin_token: String::new(),
+            wire_mode: WireMode::Auto,
         }
+    }
+
+    /// Create a client with an explicit wire mode (useful for tests and diagnostics).
+    pub fn with_wire_mode(base: impl Into<String>, wire_mode: WireMode) -> Self {
+        let mut client = Self::new(base);
+        client.wire_mode = wire_mode;
+        client
     }
 
     pub fn base(&self) -> &str {
         &self.base
+    }
+
+    pub fn wire_mode(&self) -> WireMode {
+        self.wire_mode
+    }
+
+    pub fn set_wire_mode(&mut self, wire_mode: WireMode) {
+        self.wire_mode = wire_mode;
     }
 
     pub fn set_base(&mut self, base: impl Into<String>) {
@@ -85,42 +103,78 @@ impl ApiClient {
         body: Option<&impl Serialize>,
     ) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let mut req = self.http.request(method, url).headers(self.auth_headers());
-        if let Some(body) = body {
-            req = req.header(CONTENT_TYPE, "application/json").json(body);
-        }
-        let response = req
-            .send()
-            .await
-            .map_err(|err| ApiError::network(format!("Can not contact server: {err}")))?;
-        let status = response.status();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|err| ApiError::network(format!("Failed to read response: {err}")))?;
-        if !status.is_success() {
-            let message = serde_json::from_slice::<ErrorBody>(&bytes)
-                .ok()
-                .and_then(|body| body.message)
-                .filter(|msg| !msg.is_empty())
-                .unwrap_or_else(|| {
+        let mut format = self.wire_mode.resolve(&self.base);
+
+        loop {
+            let mut req = self
+                .http
+                .request(method.clone(), &url)
+                .headers(self.auth_headers())
+                .header(
+                    ACCEPT,
+                    match format {
+                        WireFormat::Cbor => wire::CBOR_MEDIA_TYPE,
+                        WireFormat::Json => wire::JSON_MEDIA_TYPE,
+                    },
+                );
+
+            if let Some(body) = body {
+                let encoded = wire::encode_body(body, format)
+                    .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
+                req = req
+                    .header(
+                        CONTENT_TYPE,
+                        match format {
+                            WireFormat::Cbor => wire::CBOR_MEDIA_TYPE,
+                            WireFormat::Json => wire::JSON_MEDIA_TYPE,
+                        },
+                    )
+                    .body(encoded);
+            }
+
+            let response = req
+                .send()
+                .await
+                .map_err(|err| ApiError::network(format!("Can not contact server: {err}")))?;
+            let status = response.status();
+            let headers = response.headers().clone();
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|err| ApiError::network(format!("Failed to read response: {err}")))?;
+
+            if !status.is_success() {
+                // A legacy/JSON-only server rejects a CBOR request body with a JSON
+                // error before mutating anything. Retry once as JSON and remember
+                // the fallback for this server base.
+                if format == WireFormat::Cbor
+                    && self.wire_mode == WireMode::Auto
+                    && body.is_some()
+                    && matches!(status.as_u16(), 400 | 415)
+                    && wire::response_is_json(&headers)
+                    && !wire::response_is_cbor(&headers)
+                {
+                    wire::mark_json_fallback(&self.base);
+                    format = WireFormat::Json;
+                    continue;
+                }
+
+                let message = wire::decode_error_message(&headers, &bytes).unwrap_or_else(|| {
                     status
                         .canonical_reason()
                         .unwrap_or("Request failed")
                         .to_owned()
                 });
-            return Err(ApiError::status(status.as_u16(), message));
+                return Err(ApiError::status(status.as_u16(), message));
+            }
+
+            if bytes.is_empty() {
+                return serde_json::from_str::<T>("null")
+                    .map_err(|err| ApiError::network(format!("Invalid response: {err}")));
+            }
+            return wire::decode_body::<T>(&headers, &bytes)
+                .map_err(|err| ApiError::network(format!("Invalid response: {err}")));
         }
-        if bytes.is_empty() {
-            return serde_json::from_slice::<serde_json::Value>(b"null")
-                .map_err(|err| ApiError::network(err.to_string()))
-                .and_then(|_| {
-                    serde_json::from_str::<T>("null")
-                        .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
-                });
-        }
-        serde_json::from_slice::<T>(&bytes)
-            .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
     }
 
     async fn request_bytes(&self, path: &str) -> Result<Vec<u8>, ApiError> {
@@ -129,10 +183,12 @@ impl ApiClient {
             .http
             .get(url)
             .headers(self.auth_headers())
+            .header(ACCEPT, wire::CBOR_MEDIA_TYPE)
             .send()
             .await
             .map_err(|err| ApiError::network(format!("Can not contact server: {err}")))?;
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = response
             .bytes()
             .await
@@ -146,7 +202,12 @@ impl ApiClient {
                     .to_owned(),
             ));
         }
-        Ok(bytes.to_vec())
+        if wire::response_is_cbor(&headers) {
+            wire::decode_cbor_byte_string(&bytes)
+                .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
+        } else {
+            Ok(bytes.to_vec())
+        }
     }
 
     pub async fn ping(base: &str) -> Result<(), ApiError> {

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::http::auth::delete_user_sessions;
 use crate::http::middleware::{admin_context, session_context};
-use crate::http::response::{data, message, parse_json};
+use crate::http::response::{data, message, parse_body};
 use crate::models::{Admin, Device, User};
 use crate::services::push::PushService;
 use crate::services::settings::{OwnerSettings, Settings};
@@ -46,7 +46,7 @@ pub async fn login(request: Request) -> Response {
         return message(401, "Unauthorized");
     }
 
-    let Ok(body) = parse_json::<AdminLogIn>(&request) else {
+    let Ok(body) = parse_body::<AdminLogIn>(&request) else {
         return message(400, "Bad request");
     };
     if !verify_password(&body.password, context.user.password.as_str()).await {
@@ -110,7 +110,7 @@ pub async fn edit_user_state(
         return message(401, "Unauthorized");
     }
 
-    let Ok(body) = parse_json::<AdminRequest>(&request) else {
+    let Ok(body) = parse_body::<AdminRequest>(&request) else {
         return message(400, "Bad request");
     };
 
@@ -239,7 +239,7 @@ pub async fn set_owner_settings(settings: Inject<Settings>, request: Request) ->
         return message(401, "Unauthorized");
     }
 
-    let Ok(next) = parse_json::<OwnerSettings>(&request) else {
+    let Ok(next) = parse_body::<OwnerSettings>(&request) else {
         return message(400, "Bad request");
     };
 
