@@ -1725,6 +1725,7 @@ impl UntamoApp {
                 Ok(config) => {
                     self.owner.timing =
                         crate::ui::state::OwnerTiming::from_ms(config.session_length);
+                    self.owner.port_text = config.email_port.to_string();
                     self.owner.config = Some(config);
                     self.owner.error = None;
                 }
@@ -1741,6 +1742,7 @@ impl UntamoApp {
                 Ok(config) => {
                     self.owner.timing =
                         crate::ui::state::OwnerTiming::from_ms(config.session_length);
+                    self.owner.port_text = config.email_port.to_string();
                     self.owner.config = Some(config);
                     self.notify(
                         ToastKind::Success,

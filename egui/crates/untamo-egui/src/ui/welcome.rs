@@ -189,8 +189,15 @@ impl UntamoApp {
                 // name, centered Show/Opt/Edit/Delete columns, and subtle 5%
                 // base-content row separators.
                 let table_width = ui.available_width();
-                let row_action_width = if table_width < 440.0 { 48.0 } else { 64.0 };
-                let device_col_width = (table_width - row_action_width * 4.0).max(120.0);
+                let compact = table_width < 340.0;
+                let row_action_width = if compact {
+                    44.0
+                } else if table_width < 440.0 {
+                    48.0
+                } else {
+                    64.0
+                };
+                let device_col_width = (table_width - row_action_width * 4.0).max(100.0);
                 let columns = [
                     device_col_width,
                     row_action_width,
@@ -204,7 +211,7 @@ impl UntamoApp {
                     p.base_content.b(),
                     13,
                 );
-                let table_label_font = theme::semibold_font(14.0);
+                let table_label_font = theme::semibold_font(if compact { 12.0 } else { 14.0 });
                 let row_font = theme::regular_font(14.0);
 
                 let header_height = 36.0;
@@ -255,8 +262,19 @@ impl UntamoApp {
                 let mut action: Option<DeviceMenuAction> = None;
                 let devices = self.state.devices.clone();
                 let device_count = devices.len();
+                let name_width = (columns[0] - 12.0 - 16.0 - 4.0 - 6.0).max(40.0);
                 for (row_index, device) in devices.iter().enumerate() {
-                    let row_height = 40.0;
+                    let text_height = ui
+                        .painter()
+                        .layout(
+                            device.device_name.clone(),
+                            row_font.clone(),
+                            p.base_content,
+                            name_width,
+                        )
+                        .size()
+                        .y;
+                    let row_height = (text_height + 22.0).max(40.0);
                     ui.allocate_ui_with_layout(
                         egui::vec2(table_width, row_height),
                         Layout::left_to_right(egui::Align::Min),
@@ -264,7 +282,7 @@ impl UntamoApp {
                             ui.set_width(table_width);
                             ui.set_height(row_height);
                             ui.spacing_mut().item_spacing.x = 0.0;
-                            // Device name + type icon.
+                            // Device name + type icon, wrapping within the column.
                             ui.allocate_ui_with_layout(
                                 egui::vec2(columns[0], row_height),
                                 Layout::left_to_right(egui::Align::Center),
@@ -272,10 +290,20 @@ impl UntamoApp {
                                     ui.set_width(columns[0]);
                                     ui.set_height(row_height);
                                     ui.add_space(12.0);
-                                    ui.label(
-                                        RichText::new(&device.device_name)
-                                            .font(row_font.clone())
-                                            .color(p.base_content),
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(name_width, row_height),
+                                        Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_width(name_width);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&device.device_name)
+                                                        .font(row_font.clone())
+                                                        .color(p.base_content),
+                                                )
+                                                .wrap(),
+                                            );
+                                        },
                                     );
                                     ui.add_space(4.0);
                                     icons::icon(

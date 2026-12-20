@@ -226,7 +226,11 @@ open.
   emulator) plus AAB output. Verified release x86_64 (signed with debug key)
   installs/launches on the API 35 emulator; arm64-v8a release APK verified
   statically (ELF aarch64, libs, signature, adaptive icon, version metadata).
+- **Mobile responsive polish:** Device Options wraps long device names with
+  dynamic row heights, Admin stacks header actions/ID/Email on narrow screens
+  and aligns user controls, and Owner stretches inputs, stacks Server/Port and
+  SMTP toggles, uses a responsive Session Length grid with touch-safe value
+  boxes on Android, and full-width Apply/Cancel actions.
 - **Still planned:** battery-optimization education, reminder channel
-  validation, wide-screen device/admin/owner polish, real-device FCM/Doze
-  verification, and kittest/golden snapshots (see
-  `EGUI_AND_ANDROID_TODO.md`).
+  validation, real-device FCM/Doze verification, and kittest/golden snapshots
+  (see `EGUI_AND_ANDROID_TODO.md`).

@@ -108,31 +108,64 @@ impl UntamoApp {
                 Layout::top_down(egui::Align::Center),
                 |ui| {
                     ui.set_width(width);
-                    if widgets::button(
-                        ui,
-                        p,
-                        "Update User List",
-                        ButtonVariant::Primary,
-                        ButtonSize::Md,
-                    )
-                    .clicked()
-                    {
-                        self.spawn_admin_users();
-                    }
-                    let server = ui.add_enabled_ui(is_owner, |ui| {
-                        widgets::button(
+                    let narrow = width < 420.0;
+                    if narrow {
+                        if widgets::button_full(
                             ui,
                             p,
-                            "Server Configuration (Owner Only)",
-                            ButtonVariant::Default,
+                            "Update User List",
+                            ButtonVariant::Primary,
+                            ButtonSize::Md,
+                            width,
+                        )
+                        .clicked()
+                        {
+                            self.spawn_admin_users();
+                        }
+                        ui.add_space(8.0);
+                        let server = ui.add_enabled_ui(is_owner, |ui| {
+                            widgets::button_full(
+                                ui,
+                                p,
+                                "Server Configuration (Owner Only)",
+                                ButtonVariant::Default,
+                                ButtonSize::Md,
+                                width,
+                            )
+                        });
+                        if server.inner.clicked() {
+                            self.owner.error = None;
+                            self.owner.config = None;
+                            self.spawn_owner_config();
+                            self.navigate(Route::Owner);
+                        }
+                    } else {
+                        if widgets::button(
+                            ui,
+                            p,
+                            "Update User List",
+                            ButtonVariant::Primary,
                             ButtonSize::Md,
                         )
-                    });
-                    if server.inner.clicked() {
-                        self.owner.error = None;
-                        self.owner.config = None;
-                        self.spawn_owner_config();
-                        self.navigate(Route::Owner);
+                        .clicked()
+                        {
+                            self.spawn_admin_users();
+                        }
+                        let server = ui.add_enabled_ui(is_owner, |ui| {
+                            widgets::button(
+                                ui,
+                                p,
+                                "Server Configuration (Owner Only)",
+                                ButtonVariant::Default,
+                                ButtonSize::Md,
+                            )
+                        });
+                        if server.inner.clicked() {
+                            self.owner.error = None;
+                            self.owner.config = None;
+                            self.spawn_owner_config();
+                            self.navigate(Route::Owner);
+                        }
                     }
                     ui.add_space(10.0);
 
@@ -141,48 +174,134 @@ impl UntamoApp {
                         let is_current = user.email == current_email;
                         let locked = user.owner || is_current;
                         widgets::card(ui, p, width, |ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "ID: {}    Email: {}",
-                                    user.user, user.email
-                                ))
-                                .font(theme::regular_font(14.0))
-                                .color(p.base_content),
-                            );
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                widgets::label_bold(ui, p, "Active:");
-                                let mut active = user.active;
-                                let resp = ui.add_enabled_ui(!locked, |ui| {
-                                    widgets::toggle(ui, p, &mut active, !locked)
+                            let card_inner = ui.available_width();
+                            if card_inner < 520.0 {
+                                ui.label(
+                                    RichText::new(format!("ID: {}", user.user))
+                                        .font(theme::regular_font(14.0))
+                                        .color(p.base_content),
+                                );
+                                ui.add_space(2.0);
+                                ui.label(
+                                    RichText::new(format!("Email: {}", user.email))
+                                        .font(theme::regular_font(14.0))
+                                        .color(p.base_content),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "ID: {}    Email: {}",
+                                        user.user, user.email
+                                    ))
+                                    .font(theme::regular_font(14.0))
+                                    .color(p.base_content),
+                                );
+                            }
+                            ui.add_space(6.0);
+                            let row_width = ui.available_width();
+                            if row_width < 320.0 {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    widgets::label_bold(ui, p, "Active:");
+                                    let mut active = user.active;
+                                    let resp = ui.add_enabled_ui(!locked, |ui| {
+                                        widgets::toggle(ui, p, &mut active, !locked)
+                                    });
+                                    if resp.inner.changed() {
+                                        pending =
+                                            Some(AdminConfirm::ToggleActive(user.user.clone()));
+                                    }
                                 });
-                                if resp.inner.changed() {
-                                    pending = Some(AdminConfirm::ToggleActive(user.user.clone()));
-                                }
-                                ui.add_space(14.0);
-                                widgets::label_bold(ui, p, "Admin:");
-                                let mut admin = user.admin;
-                                let resp = ui.add_enabled_ui(!locked, |ui| {
-                                    widgets::toggle(ui, p, &mut admin, !locked)
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    widgets::label_bold(ui, p, "Admin:");
+                                    let mut admin = user.admin;
+                                    let resp = ui.add_enabled_ui(!locked, |ui| {
+                                        widgets::toggle(ui, p, &mut admin, !locked)
+                                    });
+                                    if resp.inner.changed() {
+                                        pending =
+                                            Some(AdminConfirm::ToggleAdmin(user.user.clone()));
+                                    }
                                 });
-                                if resp.inner.changed() {
-                                    pending = Some(AdminConfirm::ToggleAdmin(user.user.clone()));
-                                }
-                                ui.add_space(14.0);
-                                widgets::label_bold(ui, p, "Delete:");
-                                let del = ui.add_enabled_ui(!locked, |ui| {
-                                    widgets::icon_button(
-                                        ui,
-                                        p,
-                                        Icon::Trash2,
-                                        ButtonVariant::Error,
-                                        ButtonSize::Xs,
-                                    )
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    widgets::label_bold(ui, p, "Delete:");
+                                    let del = ui.add_enabled_ui(!locked, |ui| {
+                                        widgets::icon_button(
+                                            ui,
+                                            p,
+                                            Icon::Trash2,
+                                            ButtonVariant::Error,
+                                            ButtonSize::Xs,
+                                        )
+                                    });
+                                    if del.inner.clicked() {
+                                        pending = Some(AdminConfirm::Delete(user.user.clone()));
+                                    }
                                 });
-                                if del.inner.clicked() {
-                                    pending = Some(AdminConfirm::Delete(user.user.clone()));
-                                }
-                            });
+                            } else {
+                                let gap = 8.0;
+                                let col_width = ((row_width - gap * 2.0) / 3.0).max(72.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_width, 28.0),
+                                        Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_width(col_width);
+                                            widgets::label_bold(ui, p, "Active:");
+                                            let mut active = user.active;
+                                            let resp = ui.add_enabled_ui(!locked, |ui| {
+                                                widgets::toggle(ui, p, &mut active, !locked)
+                                            });
+                                            if resp.inner.changed() {
+                                                pending = Some(AdminConfirm::ToggleActive(
+                                                    user.user.clone(),
+                                                ));
+                                            }
+                                        },
+                                    );
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_width, 28.0),
+                                        Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_width(col_width);
+                                            widgets::label_bold(ui, p, "Admin:");
+                                            let mut admin = user.admin;
+                                            let resp = ui.add_enabled_ui(!locked, |ui| {
+                                                widgets::toggle(ui, p, &mut admin, !locked)
+                                            });
+                                            if resp.inner.changed() {
+                                                pending = Some(AdminConfirm::ToggleAdmin(
+                                                    user.user.clone(),
+                                                ));
+                                            }
+                                        },
+                                    );
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(col_width, 28.0),
+                                        Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.set_width(col_width);
+                                            widgets::label_bold(ui, p, "Delete:");
+                                            let del = ui.add_enabled_ui(!locked, |ui| {
+                                                widgets::icon_button(
+                                                    ui,
+                                                    p,
+                                                    Icon::Trash2,
+                                                    ButtonVariant::Error,
+                                                    ButtonSize::Xs,
+                                                )
+                                            });
+                                            if del.inner.clicked() {
+                                                pending =
+                                                    Some(AdminConfirm::Delete(user.user.clone()));
+                                            }
+                                        },
+                                    );
+                                });
+                            }
                         });
                         ui.add_space(6.0);
                     }
@@ -264,6 +383,7 @@ impl UntamoApp {
         ui.vertical_centered(|ui| {
             ui.add_space(8.0);
             let width = ui.available_width().min(760.0);
+            let narrow = width < 420.0;
             ui.allocate_ui_with_layout(
                 egui::vec2(width, 0.0),
                 Layout::top_down(egui::Align::Min),
@@ -289,36 +409,21 @@ impl UntamoApp {
                         ui.add(egui::Spinner::new());
                         return;
                     };
+                    if self.owner.port_text.is_empty() {
+                        self.owner.port_text = config.email_port.to_string();
+                    }
 
                     // DB configuration
                     widgets::card_frame(p).show(ui, |ui| {
-                        ui.set_width(width - 32.0);
+                        ui.set_width((width - 32.0).max(120.0));
                         widgets::field_label(ui, p, "Owner ID");
-                        ui.horizontal(|ui| {
-                            widgets::text_input(
-                                ui,
-                                p,
-                                &mut config.owner_id,
-                                "",
-                                !self.owner.show_owner_id,
-                                520.0,
-                            );
-                            if widgets::button(
-                                ui,
-                                p,
-                                if self.owner.show_owner_id {
-                                    "Hide"
-                                } else {
-                                    "Show"
-                                },
-                                ButtonVariant::Default,
-                                ButtonSize::Sm,
-                            )
-                            .clicked()
-                            {
-                                self.owner.show_owner_id = !self.owner.show_owner_id;
-                            }
-                        });
+                        owner_secret_field(
+                            ui,
+                            p,
+                            &mut config.owner_id,
+                            &mut self.owner.show_owner_id,
+                        );
+                        ui.add_space(4.0);
                         ui.horizontal(|ui| {
                             let _ = widgets::checkbox(ui, p, &mut config.use_custom_uri, true);
                             ui.label(
@@ -329,62 +434,24 @@ impl UntamoApp {
                         });
                         if config.use_custom_uri {
                             widgets::field_label(ui, p, "Custom URI");
-                            ui.horizontal(|ui| {
-                                widgets::text_input(
-                                    ui,
-                                    p,
-                                    &mut config.custom_uri,
-                                    "",
-                                    !self.owner.show_custom_uri,
-                                    520.0,
-                                );
-                                if widgets::button(
-                                    ui,
-                                    p,
-                                    if self.owner.show_custom_uri {
-                                        "Hide"
-                                    } else {
-                                        "Show"
-                                    },
-                                    ButtonVariant::Default,
-                                    ButtonSize::Sm,
-                                )
-                                .clicked()
-                                {
-                                    self.owner.show_custom_uri = !self.owner.show_custom_uri;
-                                }
-                            });
+                            owner_secret_field(
+                                ui,
+                                p,
+                                &mut config.custom_uri,
+                                &mut self.owner.show_custom_uri,
+                            );
                         } else {
                             widgets::field_label(ui, p, "DB base URI");
-                            widgets::text_input(ui, p, &mut config.url_db, "", false, 620.0);
+                            owner_field(ui, p, &mut config.url_db, false);
                             widgets::field_label(ui, p, "User for DB");
-                            widgets::text_input(ui, p, &mut config.user_db, "", false, 620.0);
+                            owner_field(ui, p, &mut config.user_db, false);
                             widgets::field_label(ui, p, "Password");
-                            ui.horizontal(|ui| {
-                                widgets::text_input(
-                                    ui,
-                                    p,
-                                    &mut config.password_db,
-                                    "",
-                                    !self.owner.show_password_db,
-                                    520.0,
-                                );
-                                if widgets::button(
-                                    ui,
-                                    p,
-                                    if self.owner.show_password_db {
-                                        "Hide"
-                                    } else {
-                                        "Show"
-                                    },
-                                    ButtonVariant::Default,
-                                    ButtonSize::Sm,
-                                )
-                                .clicked()
-                                {
-                                    self.owner.show_password_db = !self.owner.show_password_db;
-                                }
-                            });
+                            owner_secret_field(
+                                ui,
+                                p,
+                                &mut config.password_db,
+                                &mut self.owner.show_password_db,
+                            );
                         }
                         widgets::small(ui, p, "DB configuration");
                     });
@@ -392,150 +459,356 @@ impl UntamoApp {
 
                     // Email configuration
                     widgets::card_frame(p).show(ui, |ui| {
-                        ui.set_width(width - 32.0);
+                        ui.set_width((width - 32.0).max(120.0));
                         widgets::field_label(ui, p, "Email Address");
-                        widgets::text_input(ui, p, &mut config.email, "", false, 620.0);
+                        owner_field(ui, p, &mut config.email, false);
                         widgets::field_label(ui, p, "Identity");
-                        widgets::text_input(ui, p, &mut config.email_identity, "", false, 620.0);
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                widgets::field_label(ui, p, "Server");
-                                widgets::text_input(
-                                    ui,
-                                    p,
-                                    &mut config.email_server,
-                                    "",
-                                    false,
-                                    430.0,
-                                );
-                            });
-                            ui.vertical(|ui| {
-                                widgets::field_label(ui, p, "Port");
-                                ui.add(
-                                    egui::DragValue::new(&mut config.email_port).range(0..=9000),
-                                );
-                            });
-                        });
-                        widgets::field_label(ui, p, "Email Password");
-                        ui.horizontal(|ui| {
-                            widgets::text_input(
+                        owner_field(ui, p, &mut config.email_identity, false);
+                        let field_total = ui.available_width();
+                        if field_total < 420.0 {
+                            widgets::field_label(ui, p, "Server");
+                            owner_field(ui, p, &mut config.email_server, false);
+                            widgets::field_label(ui, p, "Port");
+                            owner_port_field(
                                 ui,
                                 p,
-                                &mut config.password,
-                                "",
-                                !self.owner.show_password_email,
-                                520.0,
+                                &mut config.email_port,
+                                &mut self.owner.port_text,
                             );
-                            if widgets::button(
+                        } else {
+                            let gap = 12.0;
+                            let port_width = 110.0;
+                            let server_width = (field_total - port_width - gap).max(120.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(server_width, 0.0),
+                                    Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(server_width);
+                                        widgets::field_label(ui, p, "Server");
+                                        owner_field(ui, p, &mut config.email_server, false);
+                                    },
+                                );
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(port_width, 0.0),
+                                    Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_width(port_width);
+                                        widgets::field_label(ui, p, "Port");
+                                        owner_port_field(
+                                            ui,
+                                            p,
+                                            &mut config.email_port,
+                                            &mut self.owner.port_text,
+                                        );
+                                    },
+                                );
+                            });
+                        }
+                        widgets::field_label(ui, p, "Email Password");
+                        owner_secret_field(
+                            ui,
+                            p,
+                            &mut config.password,
+                            &mut self.owner.show_password_email,
+                        );
+                        ui.add_space(4.0);
+                        if narrow {
+                            owner_toggle_line(
                                 ui,
                                 p,
-                                if self.owner.show_password_email {
-                                    "Hide"
-                                } else {
-                                    "Show"
-                                },
-                                ButtonVariant::Default,
-                                ButtonSize::Sm,
-                            )
-                            .clicked()
-                            {
-                                self.owner.show_password_email = !self.owner.show_password_email;
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                widgets::toggle(ui, p, &mut config.email_plain_auth, true)
-                                    .changed();
-                                ui.label(
-                                    RichText::new("PlainAuth")
-                                        .font(theme::regular_font(13.0))
-                                        .color(p.base_content),
-                                );
-                            });
-                            ui.add_space(16.0);
-                            ui.vertical(|ui| {
-                                let _ = widgets::toggle(ui, p, &mut config.activate_auto, true);
-                                ui.label(
-                                    RichText::new("Activate Automatically")
-                                        .font(theme::regular_font(13.0))
-                                        .color(p.base_content),
-                                );
-                            });
-                            ui.add_space(16.0);
-                            ui.vertical(|ui| {
-                                let resp = ui.add_enabled_ui(!config.activate_auto, |ui| {
-                                    let mut v = config.activate_email;
-                                    let r = widgets::toggle(ui, p, &mut v, !config.activate_auto);
-                                    config.activate_email = v;
-                                    r
+                                "PlainAuth",
+                                &mut config.email_plain_auth,
+                                true,
+                            );
+                            owner_toggle_line(
+                                ui,
+                                p,
+                                "Activate Automatically",
+                                &mut config.activate_auto,
+                                true,
+                            );
+                            let activate_auto = config.activate_auto;
+                            owner_toggle_line(
+                                ui,
+                                p,
+                                "Email Activation",
+                                &mut config.activate_email,
+                                !activate_auto,
+                            );
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 16.0;
+                                ui.vertical(|ui| {
+                                    widgets::toggle(ui, p, &mut config.email_plain_auth, true)
+                                        .changed();
+                                    ui.label(
+                                        RichText::new("PlainAuth")
+                                            .font(theme::regular_font(13.0))
+                                            .color(p.base_content),
+                                    );
                                 });
-                                let _ = resp;
-                                ui.label(
-                                    RichText::new("Email Activation")
-                                        .font(theme::regular_font(13.0))
-                                        .color(p.base_content),
-                                );
+                                ui.vertical(|ui| {
+                                    let _ = widgets::toggle(ui, p, &mut config.activate_auto, true);
+                                    ui.label(
+                                        RichText::new("Activate Automatically")
+                                            .font(theme::regular_font(13.0))
+                                            .color(p.base_content),
+                                    );
+                                });
+                                ui.vertical(|ui| {
+                                    let activate_auto = config.activate_auto;
+                                    let resp = ui.add_enabled_ui(!activate_auto, |ui| {
+                                        let mut v = config.activate_email;
+                                        let r = widgets::toggle(ui, p, &mut v, !activate_auto);
+                                        config.activate_email = v;
+                                        r
+                                    });
+                                    let _ = resp;
+                                    ui.label(
+                                        RichText::new("Email Activation")
+                                            .font(theme::regular_font(13.0))
+                                            .color(p.base_content),
+                                    );
+                                });
                             });
-                        });
+                        }
                         widgets::small(ui, p, "SMTP configuration");
                     });
                     ui.add_space(8.0);
 
                     // Session length
                     widgets::card_frame(p).show(ui, |ui| {
-                        ui.set_width(width - 32.0);
+                        ui.set_width((width - 32.0).max(120.0));
                         widgets::label_bold(ui, p, "Session Length");
-                        ui.horizontal(|ui| {
-                            owner_number(ui, p, "Years", &mut self.owner.timing.years, 0, 100);
-                            owner_number(ui, p, "Months", &mut self.owner.timing.months, 0, 11);
-                            owner_number(ui, p, "Days", &mut self.owner.timing.days, 0, 30);
-                            owner_number(ui, p, "Hours", &mut self.owner.timing.hours, 0, 23);
-                            owner_number(ui, p, "Minutes", &mut self.owner.timing.minutes, 0, 59);
-                        });
+                        owner_timing_grid(ui, p, &mut self.owner.timing);
                     });
                     ui.add_space(10.0);
+                    if let Ok(port) = self.owner.port_text.trim().parse::<u16>()
+                        && port <= 9000
+                    {
+                        config.email_port = port;
+                    }
                     config.session_length = self.owner.timing.to_ms();
-                    ui.horizontal(|ui| {
-                        if widgets::button(ui, p, "Apply", ButtonVariant::Primary, ButtonSize::Md)
+                    let mut apply = false;
+                    let mut cancel = false;
+                    if narrow {
+                        apply = widgets::button_full(
+                            ui,
+                            p,
+                            "Apply",
+                            ButtonVariant::Primary,
+                            ButtonSize::Md,
+                            width,
+                        )
+                        .clicked();
+                        ui.add_space(8.0);
+                        cancel = widgets::button_full(
+                            ui,
+                            p,
+                            "Cancel",
+                            ButtonVariant::Outline,
+                            ButtonSize::Md,
+                            width,
+                        )
+                        .clicked();
+                    } else {
+                        ui.horizontal(|ui| {
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Apply",
+                                ButtonVariant::Primary,
+                                ButtonSize::Md,
+                            )
                             .clicked()
-                        {
-                            self.owner.config = Some(config.clone());
-                            self.spawn_owner_save(config);
-                        }
-                        if widgets::button(ui, p, "Cancel", ButtonVariant::Outline, ButtonSize::Md)
+                            {
+                                apply = true;
+                            }
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Cancel",
+                                ButtonVariant::Outline,
+                                ButtonSize::Md,
+                            )
                             .clicked()
-                        {
-                            self.owner.config = None;
-                            self.redirect(Route::Admin);
-                        }
-                    });
+                            {
+                                cancel = true;
+                            }
+                        });
+                    }
+                    if apply {
+                        self.owner.config = Some(config.clone());
+                        self.spawn_owner_save(config);
+                    }
+                    if cancel {
+                        self.owner.config = None;
+                        self.redirect(Route::Admin);
+                    }
                 },
             );
         });
     }
 }
 
-fn owner_number(ui: &mut Ui, p: &Palette, label: &str, value: &mut i64, min: i64, max: i64) {
-    ui.vertical(|ui| {
+fn owner_field(ui: &mut Ui, p: &Palette, value: &mut String, password: bool) {
+    let width = ui.available_width().max(80.0);
+    widgets::text_input(ui, p, value, "", password, width);
+}
+
+fn owner_secret_field(ui: &mut Ui, p: &Palette, value: &mut String, show: &mut bool) {
+    let total = ui.available_width().max(140.0);
+    let gap = 8.0;
+    let button_width = 64.0;
+    let input_width = (total - button_width - gap).max(80.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        widgets::text_input(ui, p, value, "", !*show, input_width);
+        if widgets::button(
+            ui,
+            p,
+            if *show { "Hide" } else { "Show" },
+            ButtonVariant::Default,
+            ButtonSize::Sm,
+        )
+        .clicked()
+        {
+            *show = !*show;
+        }
+    });
+}
+
+fn owner_toggle_line(ui: &mut Ui, p: &Palette, label: &str, value: &mut bool, enabled: bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.add_enabled_ui(enabled, |ui| {
+            let _ = widgets::toggle(ui, p, value, enabled);
+        });
         ui.label(
             RichText::new(label)
-                .font(theme::regular_font(12.0))
-                .color(p.muted_text()),
+                .font(theme::regular_font(13.0))
+                .color(p.base_content),
         );
-        ui.horizontal(|ui| {
-            if widgets::icon_button(ui, p, Icon::Minus, ButtonVariant::Default, ButtonSize::Xs)
-                .clicked()
-            {
-                *value = (*value - 1).max(min);
-            }
-            ui.add(egui::DragValue::new(value).range(min..=max).speed(1.0));
-            if widgets::icon_button(ui, p, Icon::Plus, ButtonVariant::Default, ButtonSize::Xs)
-                .clicked()
-            {
-                *value = (*value + 1).min(max);
-            }
-        });
     });
+}
+
+fn owner_port_field(ui: &mut Ui, p: &Palette, port: &mut u16, port_text: &mut String) {
+    if crate::platform::push_supported() {
+        let resp = widgets::text_input(ui, p, port_text, "", false, 120.0);
+        if resp.changed()
+            && let Ok(parsed) = port_text.trim().parse::<u16>()
+            && parsed <= 9000
+        {
+            *port = parsed;
+        }
+    } else {
+        ui.add(egui::DragValue::new(port).range(0..=9000).speed(1.0));
+    }
+}
+
+fn owner_value_box(ui: &mut Ui, p: &Palette, width: f32, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 24.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, p.base_100);
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, p.border()),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        theme::regular_font(14.0),
+        p.base_content,
+    );
+}
+
+fn owner_timing_grid(ui: &mut Ui, p: &Palette, timing: &mut OwnerTiming) {
+    let width = ui.available_width().max(120.0);
+    let cols = if width < 340.0 {
+        2
+    } else if width < 520.0 {
+        3
+    } else {
+        5
+    };
+    let gap = 8.0;
+    let cell_width = ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(70.0);
+    let OwnerTiming {
+        years,
+        months,
+        days,
+        hours,
+        minutes,
+    } = timing;
+    let mut cells: [(&str, &mut i64, i64, i64); 5] = [
+        ("Years", years, 0, 100),
+        ("Months", months, 0, 11),
+        ("Days", days, 0, 30),
+        ("Hours", hours, 0, 23),
+        ("Minutes", minutes, 0, 59),
+    ];
+    for chunk in cells.chunks_mut(cols) {
+        ui.allocate_ui_with_layout(
+            egui::vec2(width, 0.0),
+            Layout::left_to_right(egui::Align::Min),
+            |ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.x = gap;
+                for (label, value, min, max) in chunk.iter_mut() {
+                    owner_number_cell(ui, p, cell_width, label, value, *min, *max);
+                }
+            },
+        );
+    }
+}
+
+fn owner_number_cell(
+    ui: &mut Ui,
+    p: &Palette,
+    width: f32,
+    label: &str,
+    value: &mut i64,
+    min: i64,
+    max: i64,
+) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 0.0),
+        Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            ui.label(
+                RichText::new(label)
+                    .font(theme::regular_font(12.0))
+                    .color(p.muted_text()),
+            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if widgets::icon_button(ui, p, Icon::Minus, ButtonVariant::Default, ButtonSize::Xs)
+                    .clicked()
+                {
+                    *value = (*value - 1).max(min);
+                }
+                let value_width = (width - 56.0).max(32.0);
+                if crate::platform::push_supported() {
+                    owner_value_box(ui, p, value_width, &value.to_string());
+                } else {
+                    ui.add_sized(
+                        [value_width, 24.0],
+                        egui::DragValue::new(value).range(min..=max).speed(1.0),
+                    );
+                }
+                if widgets::icon_button(ui, p, Icon::Plus, ButtonVariant::Default, ButtonSize::Xs)
+                    .clicked()
+                {
+                    *value = (*value + 1).min(max);
+                }
+            });
+        },
+    );
 }
 
 #[allow(dead_code)]

@@ -167,6 +167,12 @@ Implemented in the first slice:
   headless `nativeSyncFromPush` snapshot sync (update + web colors + 401
   clearing) with running-UI refresh signalling, and AlarmManager rescheduling.
   Verified emulator fallback states; real Firebase/autopush-rs smoke pending.
+- Android mobile responsive polish: Device Options rows wrap long device
+  names with dynamic heights and compact narrow columns; Admin page stacks
+  top buttons/ID/Email and aligns Active/Admin/Delete columns; Owner page
+  stretches fields, stacks Server/Port and SMTP toggles, uses a responsive
+  Session Length grid with touch-safe value boxes on Android (avoiding
+  DragValue changes while scrolling) and full-width Apply/Cancel actions.
 - Android release packaging: adaptive launcher icon, versioned builds
   (`version.properties` + env/Gradle overrides), R8 minify/resource shrinking
   with JNI/GameActivity/WorkManager/Room keep rules, optional env-configured
@@ -177,8 +183,8 @@ Implemented in the first slice:
 
 Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual baseline/golden
 review and colored emoji font, battery-optimization education, reminder
-channel validation, wide-screen device/admin/owner mobile polish, real-device
-FCM/Play services smoke and Doze verification, kittest goldens.
+channel validation, real-device FCM/Play services smoke and Doze verification,
+kittest goldens.
 
 ## Deliberate/known divergences
 

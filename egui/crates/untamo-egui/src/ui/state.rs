@@ -329,6 +329,7 @@ pub struct OwnerUi {
     pub config: Option<OwnerConfig>,
     pub error: Option<String>,
     pub timing: OwnerTiming,
+    pub port_text: String,
     pub show_owner_id: bool,
     pub show_custom_uri: bool,
     pub show_password_db: bool,

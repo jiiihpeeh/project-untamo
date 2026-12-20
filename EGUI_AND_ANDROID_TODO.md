@@ -13,6 +13,13 @@ Date: 2026-12-19
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
 - [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
 - [x] Android host bring-up (`egui/android/` + `egui/scripts/build-android.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
+- [x] Android mobile responsive polish: Device Options table wraps long
+      device names with dynamic row heights and compact narrow columns;
+      Admin page stacks buttons/ID/Email and aligns Active/Admin/Delete
+      columns; Owner page stretches inputs, stacks Server/Port and SMTP
+      toggles, uses a responsive Session Length grid with touch-safe value
+      boxes (no accidental DragValue changes while scrolling) and full-width
+      Apply/Cancel actions. Verified on API 35 x86_64 emulator.
 - [x] Android release/arm64 packaging: adaptive launcher icon (foreground
       PNGs + anydpi-v26 XML), `version.properties` with env/Gradle version
       overrides, R8 minify + resource shrinking with JNI/GameActivity/
@@ -47,8 +54,7 @@ Date: 2026-12-19
       and midnight wrap. Verified with headless labwc + virtual pointer
       click/drag/wheel and unit tests.
 - [ ] Remaining items: reminder channel validation, battery-optimization
-      education, kittest/golden snapshots, real-device FCM smoke, more mobile
-      polish (device table/admin/owner wide screens).
+      education, kittest/golden snapshots, real-device FCM smoke.
 - [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
@@ -1009,15 +1015,15 @@ Android when logged in (record in `PARITY.md`).
       `libuntamo_egui` builds as `rlib` + `cdylib`; no `glow` feature.
 - [x] Basic edge-to-edge layout: status/nav/cutout/IME insets forwarded via
       JNI to Rust; nav/content margins and top toast offset respect safe areas;
-      modals clamp to phone width. [ ] Remaining: IME animation polish, full
-      responsive pass for device/admin/owner tables and alarm cards.
+      modals clamp to phone width. [ ] Remaining: IME animation polish.
 - [!] Soft keyboard/IME: GameActivity text/selection/password bridge works
       (verified typed email/password and password dots); [ ] clipboard,
       IME done/next action wiring, and scroll-focused-input-into-view pending.
-- [ ] Touch input adaptation: tap alarm cards for actions, no hover-only
-      controls, press-and-hold snooze, scrollable modals, adequate hit targets
-      while keeping visual sizes on desktop. (Alarm editor and QR/settings
-      modals are touch-usable; device table/admin/owner polish pending.)
+- [x] Touch input adaptation: tap alarm cards for actions, no hover-only
+      controls, press-and-hold snooze, scrollable modals, responsive Device
+      Options/Admin/Owner layouts (long names wrap, controls stretch/stack,
+      touch-safe owner number fields), adequate hit targets while keeping
+      visual sizes on desktop. Verified on API 35 x86_64 emulator.
 - [x] Android Back: `OnBackPressedCallback` + `enableOnBackInvokedCallback`
       routes to Rust; closes top modal/popover → route history → background
       (`moveTaskToBack`). Predictive-back animation polish remains.
