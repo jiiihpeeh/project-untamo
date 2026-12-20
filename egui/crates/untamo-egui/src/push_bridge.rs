@@ -399,6 +399,34 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeApplyAlarmAction(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_path: JString,
+        action: JString,
+        alarm_id: JString,
+    ) -> jstring {
+        let Some(state_path) = jstring_to_string(&mut env, &state_path) else {
+            return return_json(&mut env, error_json("input", "Invalid action input", false));
+        };
+        let Some(action) = jstring_to_string(&mut env, &action) else {
+            return return_json(&mut env, error_json("input", "Invalid action input", false));
+        };
+        let Some(alarm_id) = jstring_to_string(&mut env, &alarm_id) else {
+            return return_json(&mut env, error_json("input", "Invalid action input", false));
+        };
+        let Some(action) = sync_engine::AlarmActionKind::parse(&action) else {
+            return return_json(&mut env, error_json("input", "Unknown alarm action", false));
+        };
+        let outcome = runtime().block_on(sync_engine::apply_alarm_notification_action(
+            Path::new(&state_path),
+            action,
+            &alarm_id,
+        ));
+        return_text(&mut env, outcome.to_json())
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_untamo_app_PushNativeKt_nativeSyncFromPush(
         mut env: JNIEnv,
         _class: JClass,

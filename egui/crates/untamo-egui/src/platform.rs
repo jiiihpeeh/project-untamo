@@ -8,6 +8,26 @@ pub struct SystemInsets {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AndroidAlarmActionKind {
+    Snooze,
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AndroidAlarmAction {
+    pub kind: AndroidAlarmActionKind,
+    pub alarm_id: String,
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AndroidPermissionStatus {
+    pub notifications_allowed: bool,
+    pub full_screen_allowed: bool,
+    pub exact_alarm_allowed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     Toggle,
     Show,
@@ -54,6 +74,8 @@ mod android {
     static BACK_REQUESTED: AtomicBool = AtomicBool::new(false);
     static CAMERA_PERMISSION_RESULT: AtomicI32 = AtomicI32::new(0);
     static LAUNCH_ALARM_ID: Mutex<Option<String>> = Mutex::new(None);
+    static ALARM_ACTION: Mutex<Option<super::AndroidAlarmAction>> = Mutex::new(None);
+    static PERMISSION_STATUS: Mutex<Option<String>> = Mutex::new(None);
 
     static TOP: AtomicU32 = AtomicU32::new(0);
     static BOTTOM: AtomicU32 = AtomicU32::new(0);
@@ -184,6 +206,59 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeOnAlarmAction(
+        mut env: JNIEnv,
+        _class: JClass,
+        action: JString,
+        alarm_id: JString,
+    ) -> jboolean {
+        let Ok(action) = env.get_string(&action) else {
+            return 0;
+        };
+        let Ok(alarm_id) = env.get_string(&alarm_id) else {
+            return 0;
+        };
+        let action: String = action.into();
+        let alarm_id: String = alarm_id.into();
+        let kind = match action.as_str() {
+            "snooze" => super::AndroidAlarmActionKind::Snooze,
+            "stop" => super::AndroidAlarmActionKind::Stop,
+            _ => return 0,
+        };
+        if let Ok(mut launch) = LAUNCH_ALARM_ID.lock()
+            && launch.as_deref() == Some(alarm_id.as_str())
+        {
+            *launch = None;
+        }
+        let ui_alive = EGUI_CONTEXT.lock().ok().is_some_and(|slot| slot.is_some());
+        if !ui_alive {
+            return 0;
+        }
+        if let Ok(mut slot) = ALARM_ACTION.lock() {
+            *slot = Some(super::AndroidAlarmAction {
+                kind,
+                alarm_id: alarm_id.clone(),
+            });
+        }
+        request_repaint();
+        1
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_MainActivity_nativeOnPermissionStatus(
+        mut env: JNIEnv,
+        _this: JObject,
+        status: JString,
+    ) {
+        if let Ok(value) = env.get_string(&status)
+            && let Ok(mut slot) = PERMISSION_STATUS.lock()
+        {
+            *slot = Some(value.into());
+        }
+        request_repaint();
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeComputeNextAlarm(
         mut env: JNIEnv,
         _class: JClass,
@@ -254,6 +329,30 @@ mod android {
 
     pub(super) fn take_launch_alarm() -> Option<String> {
         LAUNCH_ALARM_ID.lock().ok().and_then(|mut slot| slot.take())
+    }
+
+    pub(super) fn take_alarm_action() -> Option<super::AndroidAlarmAction> {
+        ALARM_ACTION.lock().ok().and_then(|mut slot| slot.take())
+    }
+
+    pub(super) fn permission_status_json() -> Option<String> {
+        PERMISSION_STATUS.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    pub(super) fn show_alarm_over_lock_screen() {
+        call_activity_no_args("showAlarmOverLockScreen");
+    }
+
+    pub(super) fn request_permission_status() {
+        call_activity_no_args("requestPermissionStatus");
+    }
+
+    pub(super) fn open_full_screen_intent_settings() {
+        call_activity_no_args("openFullScreenIntentSettings");
+    }
+
+    pub(super) fn open_exact_alarm_settings() {
+        call_activity_no_args("openExactAlarmSettings");
     }
 
     pub(super) fn reschedule_alarm() {
@@ -802,6 +901,49 @@ pub fn android_reschedule_alarm() {
 pub fn android_clear_alarm_notification() {
     #[cfg(target_os = "android")]
     android::clear_alarm_notification();
+}
+
+pub fn take_android_alarm_action() -> Option<AndroidAlarmAction> {
+    #[cfg(target_os = "android")]
+    {
+        android::take_alarm_action()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+pub fn android_permission_status() -> Option<AndroidPermissionStatus> {
+    #[cfg(target_os = "android")]
+    {
+        android::permission_status_json()
+            .and_then(|json| serde_json::from_str::<AndroidPermissionStatus>(&json).ok())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+pub fn android_request_permission_status() {
+    #[cfg(target_os = "android")]
+    android::request_permission_status();
+}
+
+pub fn android_show_alarm_over_lock_screen() {
+    #[cfg(target_os = "android")]
+    android::show_alarm_over_lock_screen();
+}
+
+pub fn android_open_full_screen_intent_settings() {
+    #[cfg(target_os = "android")]
+    android::open_full_screen_intent_settings();
+}
+
+pub fn android_open_exact_alarm_settings() {
+    #[cfg(target_os = "android")]
+    android::open_exact_alarm_settings();
 }
 
 pub fn push_supported() -> bool {

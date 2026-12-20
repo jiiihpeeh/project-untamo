@@ -123,6 +123,14 @@ impl UntamoApp {
         if !self.settings.show {
             return;
         }
+        #[cfg(target_os = "android")]
+        {
+            let now = chrono::Local::now().timestamp_millis();
+            if now - self.settings.last_permission_poll_ms >= 750 {
+                self.settings.last_permission_poll_ms = now;
+                crate::platform::android_request_permission_status();
+            }
+        }
         let screen = ctx.viewport_rect();
         let is_mobile = crate::platform::push_supported() || screen.width() < 600.0;
         let max_size = if screen.height() < 745.0 {
@@ -332,6 +340,10 @@ impl UntamoApp {
                     }
                 });
 
+                #[cfg(target_os = "android")]
+                {
+                    self.show_android_permission_section(ui, p, dialog_size);
+                }
                 if crate::platform::push_supported() {
                     self.show_push_settings_section(ui, p);
                 }
@@ -347,6 +359,125 @@ impl UntamoApp {
         self.settings.dialog_size = next_dialog_size;
         if outcome.close {
             self.settings.show = false;
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn show_android_permission_section(&mut self, ui: &mut Ui, p: &Palette, dialog_size: u8) {
+        let status = crate::platform::android_permission_status();
+        setting_row(
+            ui,
+            p,
+            dialog_size,
+            "Notification permission",
+            |ui| match status.as_ref() {
+                None => {
+                    ui.label(
+                        RichText::new("Checking…")
+                            .font(theme::regular_font(14.0))
+                            .color(p.muted_text()),
+                    );
+                }
+                Some(status) if status.notifications_allowed => {
+                    ui.label(
+                        RichText::new("Allowed")
+                            .font(theme::regular_font(14.0))
+                            .color(p.success),
+                    );
+                }
+                Some(_) => {
+                    ui.label(
+                        RichText::new("Blocked")
+                            .font(theme::regular_font(14.0))
+                            .color(p.error),
+                    );
+                    if widgets::button(ui, p, "Allow", ButtonVariant::Primary, ButtonSize::Xs)
+                        .clicked()
+                    {
+                        crate::platform::request_notification_permission();
+                    }
+                }
+            },
+        );
+        setting_row(
+            ui,
+            p,
+            dialog_size,
+            "Full-screen alarms",
+            |ui| match status.as_ref() {
+                None => {
+                    ui.label(
+                        RichText::new("Checking…")
+                            .font(theme::regular_font(14.0))
+                            .color(p.muted_text()),
+                    );
+                }
+                Some(status) if status.full_screen_allowed => {
+                    ui.label(
+                        RichText::new("Allowed")
+                            .font(theme::regular_font(14.0))
+                            .color(p.success),
+                    );
+                }
+                Some(_) => {
+                    ui.label(
+                        RichText::new("Not allowed")
+                            .font(theme::regular_font(14.0))
+                            .color(p.error),
+                    );
+                    if widgets::button(ui, p, "Allow", ButtonVariant::Primary, ButtonSize::Xs)
+                        .clicked()
+                    {
+                        crate::platform::android_open_full_screen_intent_settings();
+                    }
+                }
+            },
+        );
+        setting_row(ui, p, dialog_size, "Exact alarms", |ui| {
+            match status.as_ref() {
+                None => {
+                    ui.label(
+                        RichText::new("Checking…")
+                            .font(theme::regular_font(14.0))
+                            .color(p.muted_text()),
+                    );
+                }
+                Some(status) if status.exact_alarm_allowed => {
+                    ui.label(
+                        RichText::new("Allowed")
+                            .font(theme::regular_font(14.0))
+                            .color(p.success),
+                    );
+                }
+                Some(_) => {
+                    ui.label(
+                        RichText::new("Not allowed")
+                            .font(theme::regular_font(14.0))
+                            .color(p.error),
+                    );
+                    if widgets::button(ui, p, "Allow", ButtonVariant::Primary, ButtonSize::Xs)
+                        .clicked()
+                    {
+                        crate::platform::android_open_exact_alarm_settings();
+                    }
+                }
+            }
+        });
+        let needs_attention = status.as_ref().is_some_and(|status| {
+            !status.notifications_allowed
+                || !status.full_screen_allowed
+                || !status.exact_alarm_allowed
+        });
+        if needs_attention {
+            ui.label(
+                RichText::new(
+                    "Allow these permissions so alarms can ring on time and show over the lock screen.",
+                )
+                .font(theme::regular_font(12.0))
+                .color(p.muted_text()),
+            );
+            ui.add_space(4.0);
+            ui.separator();
         }
     }
 

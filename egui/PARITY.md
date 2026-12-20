@@ -251,14 +251,26 @@ FCM/Play services smoke and Doze verification, kittest goldens.
   Android matches the frontend `.opus` path and plays cached Ogg Opus through
   Media3 ExoPlayer in a foreground `mediaPlayback` service using
   `USAGE_ALARM`, wake lock, looping/volume, audio focus, and a playback
-  notification with Stop. Preview/ringing live in the same service.
+  notification (Stop for previews, Snooze/Stop for alarm playback). Preview/
+  ringing live in the same service.
 - **Android exact alarms:** a Kotlin `AlarmScheduler` mirrors the foreground
   watcher via a Rust `nativeComputeNextAlarm` helper, schedules
   `setExactAndAllowWhileIdle`, reschedules on state saves/time/boot events, and
   fires cached alarm audio + a high-priority/full-screen notification even when
   the app process was killed. Notification/deep-link launch routes directly to
-  PlayAlarm. Lock-screen full-screen-intent verification, WorkManager refresh,
-  and remote Snooze/Stop notification actions remain pending.
+  PlayAlarm. Both alarm notifications expose remote Snooze/Stop actions: with
+  the egui UI attached the action goes through the normal in-app snooze/turn-off
+  path (state + server update + reschedule); from a killed process the action
+  is applied headlessly to the persisted snapshot and PUT to the server (marked
+  offline on failure) before rescheduling, with a short dismissal guard so a
+  stale launch intent cannot re-ring a dismissed alarm. The alarm activity
+  requests show-when-locked/turn-screen-on only for alarm launches and clears
+  them when the alarm ends; Android 14+ full-screen-intent availability is
+  checked via `canUseFullScreenIntent()` and surfaced in Android Settings with
+  Notification permission / Exact alarms statuses and system-settings links
+  (denied full-screen falls back to the high-priority heads-up notification).
+  WorkManager periodic refresh and battery-optimization education remain
+  pending.
 - **Android host:** uses GameActivity + a small Kotlin/JNI bridge for insets,
   IME text state, Back, and camera permission; standard system bars remain
   visible (edge-to-edge with content inset), and modals clamp to the phone

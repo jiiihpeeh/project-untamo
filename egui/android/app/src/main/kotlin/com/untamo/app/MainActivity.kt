@@ -1,6 +1,8 @@
 package com.untamo.app
 
 import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -11,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,11 +23,19 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.androidgamesdk.GameActivity
 import com.google.androidgamesdk.gametextinput.State
+import org.json.JSONObject
 
 class MainActivity : GameActivity() {
     companion object {
         init {
             System.loadLibrary("untamo_egui")
+        }
+
+        @Volatile
+        private var instance: MainActivity? = null
+
+        fun clearAlarmLockScreenIfAny() {
+            instance?.clearAlarmOverLockScreen()
         }
     }
 
@@ -36,7 +47,9 @@ class MainActivity : GameActivity() {
         }
 
     private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+            emitPermissionStatus()
+        }
 
     private external fun nativeSetInsets(
         top: Float,
@@ -61,9 +74,12 @@ class MainActivity : GameActivity() {
 
     private external fun nativeOnAlarmLaunch(alarmId: String)
 
+    private external fun nativeOnPermissionStatus(statusJson: String)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
+        instance = this
 
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = true
@@ -101,11 +117,13 @@ class MainActivity : GameActivity() {
         AlarmScheduler.sync(this)
         PushManager.start(applicationContext)
         requestNotificationPermissionIfNeeded()
+        emitPermissionStatus()
     }
 
     override fun onResume() {
         super.onResume()
         PushManager.emitStatus(applicationContext)
+        emitPermissionStatus()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -114,17 +132,121 @@ class MainActivity : GameActivity() {
         handleAlarmLaunch(intent)
     }
 
+    override fun onDestroy() {
+        if (instance === this) {
+            instance = null
+        }
+        super.onDestroy()
+    }
+
     private fun handleAlarmLaunch(intent: Intent?) {
         val alarmId = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID) ?: return
         if (alarmId.isNotEmpty()) {
-            nativeOnAlarmLaunch(alarmId)
             intent.removeExtra(AlarmScheduler.EXTRA_ALARM_ID)
+            if (AlarmScheduler.isRecentlyDismissed(this, alarmId)) {
+                clearAlarmOverLockScreen()
+                return
+            }
+            showAlarmOverLockScreen()
+            nativeOnAlarmLaunch(alarmId)
+        }
+    }
+
+    fun showAlarmOverLockScreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+            )
+        }
+    }
+
+    private fun clearAlarmOverLockScreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(false)
+            setTurnScreenOn(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.clearFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+            )
         }
     }
 
     private fun notificationPermissionGranted(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun notificationsAllowed(): Boolean {
+        val manager = getSystemService(NotificationManager::class.java)
+        return manager?.areNotificationsEnabled() ?: notificationPermissionGranted()
+    }
+
+    private fun fullScreenAllowed(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: false
+        } else {
+            true
+        }
+
+    private fun exactAlarmAllowed(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() ?: false
+        } else {
+            true
+        }
+
+    fun emitPermissionStatus() {
+        val json = JSONObject().apply {
+            put("notificationsAllowed", notificationsAllowed())
+            put("fullScreenAllowed", fullScreenAllowed())
+            put("exactAlarmAllowed", exactAlarmAllowed())
+        }.toString()
+        try {
+            nativeOnPermissionStatus(json)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun requestPermissionStatus() {
+        emitPermissionStatus()
+    }
+
+    fun openFullScreenIntentSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                        Uri.parse("package:$packageName"),
+                    ),
+                )
+            } catch (_: Throwable) {
+                openNotificationSettings()
+            }
+        } else {
+            openNotificationSettings()
+        }
+    }
+
+    fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        Uri.parse("package:$packageName"),
+                    ),
+                )
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     private fun requestNotificationPermissionIfNeeded() {
         if (!notificationPermissionGranted()) {
@@ -186,6 +308,7 @@ class MainActivity : GameActivity() {
 
     fun clearAlarmNotification() {
         AlarmScheduler.clearFiringNotification(this)
+        clearAlarmOverLockScreen()
     }
 
     fun requestPushEnable() {

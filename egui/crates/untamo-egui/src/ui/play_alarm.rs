@@ -47,6 +47,7 @@ impl UntamoApp {
     }
 
     pub(crate) fn start_ringing(&mut self, ctx: &Context, alarm: Alarm) {
+        crate::platform::android_show_alarm_over_lock_screen();
         let now = Local::now().timestamp_millis();
         self.scheduled_alarm = None;
         self.ringing_alarm = Some(alarm.id.clone());
@@ -92,6 +93,71 @@ impl UntamoApp {
         self.play_press_start = None;
         self.task = TaskUi::default();
         self.redirect(Route::Alarms);
+    }
+
+    pub(crate) fn handle_android_alarm_action(
+        &mut self,
+        ctx: &Context,
+        action: crate::platform::AndroidAlarmAction,
+    ) {
+        use crate::platform::AndroidAlarmActionKind;
+        let id = action.alarm_id;
+        let ringing = self.ringing_alarm.as_deref() == Some(id.as_str());
+        match action.kind {
+            AndroidAlarmActionKind::Snooze => {
+                if ringing && self.route == Route::PlayAlarm {
+                    self.snooze_current_alarm(ctx);
+                    return;
+                }
+                let now = Local::now().timestamp_millis();
+                let updated = if let Some(alarm) =
+                    self.state.alarms.iter_mut().find(|alarm| alarm.id == id)
+                {
+                    alarm.snooze.retain(|snooze| *snooze > now - 60 * 60 * 1000);
+                    alarm.snooze.push(now);
+                    alarm.fingerprint = self.state.fingerprint.clone();
+                    alarm.modified = now;
+                    Some(alarm.clone())
+                } else {
+                    None
+                };
+                self.finish_notification_alarm_action(updated);
+            }
+            AndroidAlarmActionKind::Stop => {
+                if ringing && self.route == Route::PlayAlarm {
+                    self.finish_turn_off(ctx);
+                    return;
+                }
+                let now = Local::now().timestamp_millis();
+                let updated = if let Some(alarm) =
+                    self.state.alarms.iter_mut().find(|alarm| alarm.id == id)
+                {
+                    alarm.snooze = vec![0];
+                    alarm.fingerprint = self.state.fingerprint.clone();
+                    alarm.modified = now;
+                    Some(alarm.clone())
+                } else {
+                    None
+                };
+                self.finish_notification_alarm_action(updated);
+            }
+        }
+    }
+
+    fn finish_notification_alarm_action(&mut self, updated: Option<Alarm>) {
+        self.stop_audio();
+        self.ringing_alarm = None;
+        self.ring_started_at = None;
+        self.turn_off_toggle = false;
+        self.play_press_start = None;
+        self.task = TaskUi::default();
+        if self.route == Route::PlayAlarm {
+            self.redirect(Route::Alarms);
+        }
+        if let Some(alarm) = updated {
+            self.save();
+            self.spawn_silent_alarm_update(alarm);
+        }
     }
 
     pub(crate) fn finish_turn_off(&mut self, _ctx: &Context) {

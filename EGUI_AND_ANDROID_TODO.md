@@ -30,10 +30,9 @@ Date: 2026-12-19
       and midnight wrap. Verified with headless labwc + virtual pointer
       click/drag/wheel and unit tests.
 - [ ] Remaining items: WorkManager baseline periodic sync/offline queue,
-      notification type mapping/reminder channels/notification actions,
-      full-screen lock-screen/permission polish, kittest/golden snapshots,
-      release/arm64 packaging, real-device FCM smoke, more mobile polish
-      (device table/admin/owner wide screens).
+      reminder channel validation, battery-optimization education, kittest/
+      golden snapshots, release/arm64 packaging, real-device FCM smoke, more
+      mobile polish (device table/admin/owner wide screens).
 - [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
@@ -1030,19 +1029,23 @@ Android when logged in (record in `PARITY.md`).
 - [x] **Audio:** Android fetches/caches `.opus` tracks; `AudioPlaybackService`
       (Media3/ExoPlayer foreground service, `mediaPlayback` type) plays them with
       `USAGE_ALARM`, audio focus request, looping, volume, local wake lock, and
-      an ongoing notification + Stop action. JNI maps egui play/stop/volume and
-      reports playing state back; preview and PlayAlarm use the same service.
-      Verified Ogg Opus decode (`c2.android.opus.decoder`), preview, looping,
-      foreground notification and cleanup. [ ] Optional: MediaSession controls.
-- [x] **Notifications (partial):** `untamo_alarms` high-importance alarm channel
-      + full-screen-intent notification, `untamo_playback` playback channel,
-      runtime POST_NOTIFICATIONS request launched from `MainActivity`,
-      notification/deep-link tap opening PlayAlarm, `untamo_notifications`
-      high-importance generic alert channel (`AppNotifications`), and
-      NotificationType System/Toast/Both/None mapping (with permission opt-in
-      from Settings and toast fallback) are implemented/verified on API 35
-      x86_64. [ ] Still pending: remote notification actions and dedicated
-      reminder scheduling/validation.
+      an ongoing notification (Stop for previews; Snooze/Stop for alarm
+      playback). JNI maps egui play/stop/volume and reports playing state back;
+      preview and PlayAlarm use the same service. Verified Ogg Opus decode
+      (`c2.android.opus.decoder`), preview, looping, foreground notification,
+      remote Snooze/Stop and cleanup. [ ] Optional: MediaSession controls.
+- [x] **Notifications:** `untamo_alarms` high-importance alarm channel +
+      full-screen-intent notification with remote Snooze/Stop actions,
+      `untamo_playback` playback channel, runtime POST_NOTIFICATIONS request
+      launched from `MainActivity`, notification/deep-link tap opening
+      PlayAlarm, `untamo_notifications` high-importance generic alert channel
+      (`AppNotifications`), and NotificationType System/Toast/Both/None
+      mapping (with permission opt-in from Settings and toast fallback) are
+      implemented/verified on API 35 x86_64. Remote Snooze/Stop works both with
+      the egui UI attached (Rust updates state + server) and headlessly from a
+      killed process (Rust snapshot update + PUT + AlarmManager reschedule),
+      with a recent-dismissal guard against duplicate launch intents. [ ] Still
+      pending: dedicated reminder scheduling/validation.
 - [x] **Exact alarm scheduling:** `AlarmScheduler` uses
       `AlarmManager.setExactAndAllowWhileIdle` (`USE_EXACT_ALARM` +
       `SCHEDULE_EXACT_ALARM` maxSdk 32 fallback), computes earliest active alarm
@@ -1057,8 +1060,12 @@ Android when logged in (record in `PARITY.md`).
       intent, and launches MainActivity with an alarm extra; Rust cold-start and
       `onNewIntent` deep links enter PlayAlarm (including session-restore
       ordering fix). Existing PlayAlarm snooze/turn-off/task flows write back
-      and reschedule through state saves. [ ] Locked-screen full-screen-intent
-      validation and notification Snooze/Stop actions pending.
+      and reschedule through state saves. Notification Snooze/Stop actions
+      verified with the UI attached and headless from a killed process; the
+      alarm activity requests show-when-locked/turn-screen-on only for alarm
+      launches and clears them when the alarm ends. Full-screen-intent
+      validation uses `NotificationManager.canUseFullScreenIntent()` with a
+      high-priority notification + tap-to-open fallback when denied.
 - [ ] **Background sync/offline (baseline, always available):** while
       foreground, WS keeps state live and snapshot updated. When backgrounded/
       killed, alarms fire from last snapshot; resync `/api/update` on resume
@@ -1066,12 +1073,15 @@ Android when logged in (record in `PARITY.md`).
       assigned and cancel if remotely removed, falling back to snapshot when
       offline. Without opt-in push this is the fallback path; document
       limitation that edits from other devices may wait for the next sync.
-- [ ] **Permissions onboarding (partial):** runtime CAMERA on first QR use and
-      POST_NOTIFICATIONS prompt implemented; `USE_EXACT_ALARM` declared for
-      alarm functionality. Still pending: rationale/status UI, full-screen
-      intent / battery-optimization education, and system-settings links.
+- [x] **Permissions onboarding (core):** runtime CAMERA on first QR use and
+      POST_NOTIFICATIONS prompt implemented; Android Settings now shows live
+      Notification permission, Full-screen alarms
+      (`canUseFullScreenIntent`), and Exact alarms (`canScheduleExactAlarms`)
+      statuses with Allow buttons opening the relevant system settings, plus
+      denied-state guidance. [ ] Remaining: battery-optimization education.
 - [ ] **WorkManager periodic refresh / offline queue:** periodic snapshot sync
-      and queued snooze/turn-off API writes; notification Snooze/Stop actions.
+      and queued snooze/turn-off API writes (notification Snooze/Stop actions
+      are implemented; remaining work is periodic snapshot refresh).
 - [ ] **Haptics/UX:** optional short vibration on snooze hold/solve; respect
       system settings; stop when alarm stops.
 - [x] Android Back and notification/alarm deep links: Back closes top

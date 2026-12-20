@@ -63,6 +63,139 @@ pub fn apply_update(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlarmActionKind {
+    Snooze,
+    Stop,
+}
+
+impl AlarmActionKind {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "snooze" => Some(Self::Snooze),
+            "stop" => Some(Self::Stop),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Snooze => "snooze",
+            Self::Stop => "stop",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlarmActionOutcome {
+    Updated { offline: bool },
+    NotFound,
+    Error { message: String },
+}
+
+impl AlarmActionOutcome {
+    pub fn to_json(&self) -> String {
+        match self {
+            Self::Updated { offline } => serde_json::json!({
+                "status": "updated",
+                "offline": offline,
+            })
+            .to_string(),
+            Self::NotFound => serde_json::json!({
+                "status": "not_found",
+                "message": "Alarm not found",
+            })
+            .to_string(),
+            Self::Error { message } => serde_json::json!({
+                "status": "error",
+                "message": message,
+            })
+            .to_string(),
+        }
+    }
+}
+
+/// Applies the same snooze/reset semantics as the in-app PlayAlarm actions to
+/// an alarm in a persisted state snapshot. Snooze appends the current time
+/// (dropping entries older than one hour); Stop resets snooze to `[0]`.
+pub fn apply_alarm_action_to_state(
+    state: &mut PersistedState,
+    action: AlarmActionKind,
+    alarm_id: &str,
+    now_ms: i64,
+) -> Option<crate::models::Alarm> {
+    let fingerprint = state.fingerprint.clone();
+    let alarm = state.alarms.iter_mut().find(|alarm| alarm.id == alarm_id)?;
+    match action {
+        AlarmActionKind::Snooze => {
+            alarm
+                .snooze
+                .retain(|snooze| *snooze > now_ms - 60 * 60 * 1000);
+            alarm.snooze.push(now_ms);
+        }
+        AlarmActionKind::Stop => {
+            alarm.snooze = vec![0];
+        }
+    }
+    alarm.fingerprint = fingerprint;
+    alarm.modified = now_ms;
+    Some(alarm.clone())
+}
+
+/// Headless notification Snooze/Stop handling for a killed or backgrounded UI:
+/// updates the persisted snapshot immediately and then best-effort PUTs the
+/// alarm to the server (marking it offline on failure, mirroring the in-app
+/// silent update path).
+pub async fn apply_alarm_notification_action(
+    state_path: &Path,
+    action: AlarmActionKind,
+    alarm_id: &str,
+) -> AlarmActionOutcome {
+    let now_ms = chrono::Local::now().timestamp_millis();
+    let mut snapshot = load_state(state_path);
+    let Some(alarm) = apply_alarm_action_to_state(&mut snapshot, action, alarm_id, now_ms) else {
+        return AlarmActionOutcome::NotFound;
+    };
+    if let Err(error) = save_state(state_path, &snapshot) {
+        return AlarmActionOutcome::Error {
+            message: format!("Failed to save state: {error}"),
+        };
+    }
+    if snapshot.token.is_empty() {
+        return AlarmActionOutcome::Updated { offline: true };
+    }
+
+    let mut api = ApiClient::new(snapshot.address.clone());
+    api.set_token(snapshot.token.clone());
+    match api.update_alarm(&alarm).await {
+        Ok(updated) => {
+            let mut latest = load_state(state_path);
+            if latest.token == snapshot.token
+                && let Some(existing) = latest.alarms.iter_mut().find(|item| item.id == updated.id)
+                && existing.modified == now_ms
+            {
+                *existing = updated;
+                if let Err(error) = save_state(state_path, &latest) {
+                    return AlarmActionOutcome::Error {
+                        message: format!("Failed to save state: {error}"),
+                    };
+                }
+            }
+            AlarmActionOutcome::Updated { offline: false }
+        }
+        Err(_) => {
+            let mut latest = load_state(state_path);
+            if let Some(existing) = latest.alarms.iter_mut().find(|item| item.id == alarm.id)
+                && existing.modified == now_ms
+            {
+                existing.offline = true;
+                let _ = save_state(state_path, &latest);
+            }
+            AlarmActionOutcome::Updated { offline: true }
+        }
+    }
+}
+
 pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
     let snapshot = load_state(state_path);
     if snapshot.token.is_empty() {
@@ -341,6 +474,128 @@ mod tests {
         let state = load_state(&path);
         assert!(state.token.is_empty());
         assert!(state.user.email.is_empty());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn alarm_action_snooze_and_stop_mutate_state() {
+        let mut state = PersistedState {
+            fingerprint: "device-fp".to_owned(),
+            alarms: vec![alarm("alarm-1", "Wake"), alarm("alarm-2", "Other")],
+            ..Default::default()
+        };
+        state.alarms[0].snooze = vec![0, 3_500_000];
+        let now = 4_000_000_i64;
+        let snoozed =
+            apply_alarm_action_to_state(&mut state, AlarmActionKind::Snooze, "alarm-1", now)
+                .expect("alarm exists");
+        assert_eq!(snoozed.snooze, vec![3_500_000, now]);
+        assert_eq!(snoozed.modified, now);
+        assert_eq!(snoozed.fingerprint, "device-fp");
+        assert_eq!(state.alarms[1].snooze, vec![0]);
+
+        let stopped =
+            apply_alarm_action_to_state(&mut state, AlarmActionKind::Stop, "alarm-1", now + 1)
+                .expect("alarm exists");
+        assert_eq!(stopped.snooze, vec![0]);
+        assert_eq!(stopped.modified, now + 1);
+        assert!(
+            apply_alarm_action_to_state(&mut state, AlarmActionKind::Stop, "missing", now)
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn alarm_action_syncs_server_and_falls_back_offline() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-alarm-action-sync-{}.json",
+            std::process::id()
+        ));
+        let mut initial = PersistedState {
+            token: "session-token".to_owned(),
+            fingerprint: "device-fp".to_owned(),
+            alarms: vec![alarm("alarm-1", "Wake")],
+            ..Default::default()
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            let mut content_length = 0usize;
+            let mut header_end = None;
+            loop {
+                let read = socket.read(&mut buffer).await.unwrap_or(0);
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buffer[..read]);
+                if header_end.is_none()
+                    && let Some(index) = request.windows(4).position(|window| window == b"\r\n\r\n")
+                {
+                    header_end = Some(index + 4);
+                    let headers = String::from_utf8_lossy(&request[..index]);
+                    for line in headers.lines() {
+                        if let Some((name, value)) = line.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            content_length = value.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                if let Some(end) = header_end
+                    && request.len() >= end + content_length
+                {
+                    break;
+                }
+            }
+            let end = header_end.unwrap_or(request.len());
+            let headers = String::from_utf8_lossy(&request[..end]);
+            assert!(headers.starts_with("PUT /api/alarm/alarm-1 "));
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("token: session-token")
+            );
+            let body = String::from_utf8_lossy(&request[end..]);
+            let sent: crate::models::Alarm = serde_json::from_str(&body).unwrap();
+            let mut updated = sent;
+            updated.offline = false;
+            let response_body = serde_json::to_string(&updated).unwrap();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response_body}",
+                response_body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+        });
+
+        let outcome =
+            apply_alarm_notification_action(&path, AlarmActionKind::Snooze, "alarm-1").await;
+        assert_eq!(outcome, AlarmActionOutcome::Updated { offline: false });
+        server.await.unwrap();
+        let state = load_state(&path);
+        assert_eq!(state.alarms[0].snooze.len(), 1);
+        assert!(state.alarms[0].snooze[0] > 0);
+        assert!(!state.alarms[0].offline);
+        assert_eq!(
+            apply_alarm_notification_action(&path, AlarmActionKind::Stop, "missing").await,
+            AlarmActionOutcome::NotFound
+        );
+
+        let mut offline_state = load_state(&path);
+        offline_state.set_address("http://127.0.0.1:9");
+        save_state(&path, &offline_state).unwrap();
+        let offline =
+            apply_alarm_notification_action(&path, AlarmActionKind::Stop, "alarm-1").await;
+        assert_eq!(offline, AlarmActionOutcome::Updated { offline: true });
+        let state = load_state(&path);
+        assert_eq!(state.alarms[0].snooze, vec![0]);
+        assert!(state.alarms[0].offline);
         let _ = std::fs::remove_file(&path);
     }
 

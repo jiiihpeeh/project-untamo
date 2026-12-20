@@ -264,6 +264,7 @@ pub struct SettingsUi {
     pub show: bool,
     pub dialog_size: u8,
     pub push: PushUi,
+    pub last_permission_poll_ms: i64,
 }
 
 #[derive(Clone, Debug, Default)]

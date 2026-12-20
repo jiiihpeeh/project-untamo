@@ -7,8 +7,19 @@ import android.content.Intent
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val safeIntent = intent ?: return
-        if (safeIntent.action == AlarmScheduler.ACTION_FIRE) {
-            AlarmScheduler.handleAlarmFired(context.applicationContext, safeIntent)
+        when (safeIntent.action) {
+            AlarmScheduler.ACTION_FIRE ->
+                AlarmScheduler.handleAlarmFired(context.applicationContext, safeIntent)
+            AlarmScheduler.ACTION_ALARM_ACTION -> {
+                val action = safeIntent.getStringExtra(AlarmScheduler.EXTRA_ACTION) ?: return
+                val alarmId = safeIntent.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID).orEmpty()
+                AlarmScheduler.handleAlarmAction(
+                    context.applicationContext,
+                    action,
+                    alarmId,
+                    goAsync(),
+                )
+            }
         }
     }
 }

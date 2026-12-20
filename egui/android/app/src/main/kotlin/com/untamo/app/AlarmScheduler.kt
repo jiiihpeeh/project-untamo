@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -12,21 +13,34 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
 
 object AlarmScheduler {
     const val ACTION_FIRE = "com.untamo.app.action.FIRE_ALARM"
+    const val ACTION_ALARM_ACTION = "com.untamo.app.action.ALARM_ACTION"
     const val EXTRA_ALARM_ID = "untamo_alarm_id"
     const val EXTRA_LABEL = "untamo_alarm_label"
     const val EXTRA_TUNE = "untamo_alarm_tune"
     const val EXTRA_VOLUME = "untamo_alarm_volume"
     const val EXTRA_DUE_AT = "untamo_alarm_due_at"
+    const val EXTRA_ACTION = "untamo_alarm_action"
+    const val ACTION_SNOOZE = "snooze"
+    const val ACTION_STOP = "stop"
 
     private const val REQUEST_CODE = 9001
+    private const val REQUEST_ALARM_SNOOZE = 9005
+    private const val REQUEST_ALARM_STOP = 9006
     private const val ALARM_CHANNEL_ID = "untamo_alarms"
     private const val ALARM_CHANNEL_NAME = "Alarms"
     private const val FIRING_NOTIFICATION_ID = 4202
     private const val PREFS = "untamo_alarm_scheduler"
     private const val KEY_SNAPSHOT = "next_alarm"
+    private const val KEY_FIRING_ALARM_ID = "firing_alarm_id"
+    private const val KEY_DISMISSED_ALARM_ID = "dismissed_alarm_id"
+    private const val KEY_DISMISSED_AT = "dismissed_at"
+    private const val DISMISS_GUARD_MS = 30_000L
+
+    private val actionExecutor = Executors.newSingleThreadExecutor()
 
     data class ScheduledAlarm(
         val id: String,
@@ -40,6 +54,67 @@ object AlarmScheduler {
 
     private fun stateFile(context: Context): File =
         File(File(context.filesDir, "untamo-egui"), "state.json")
+
+    fun firingAlarmId(context: Context): String? {
+        val id = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_FIRING_ALARM_ID, null)
+        return id?.takeIf { it.isNotBlank() }
+    }
+
+    fun isRecentlyDismissed(context: Context, alarmId: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val id = prefs.getString(KEY_DISMISSED_ALARM_ID, null) ?: return false
+        val at = prefs.getLong(KEY_DISMISSED_AT, 0L)
+        return id == alarmId && System.currentTimeMillis() - at in 0..DISMISS_GUARD_MS
+    }
+
+    /**
+     * Handles a remote Snooze/Stop notification action. If the egui UI is
+     * alive it owns the state mutation and server sync; otherwise the action
+     * is applied headlessly to the persisted snapshot and synced.
+     */
+    fun handleAlarmAction(
+        context: Context,
+        action: String,
+        alarmId: String,
+        pendingResult: BroadcastReceiver.PendingResult? = null,
+    ) {
+        if (action != ACTION_SNOOZE && action != ACTION_STOP) {
+            pendingResult?.finish()
+            return
+        }
+        if (alarmId.isBlank()) {
+            pendingResult?.finish()
+            return
+        }
+        val appContext = context.applicationContext
+        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DISMISSED_ALARM_ID, alarmId)
+            .putLong(KEY_DISMISSED_AT, System.currentTimeMillis())
+            .apply()
+        clearFiringNotification(appContext)
+        MainActivity.clearAlarmLockScreenIfAny()
+        try {
+            AudioPlaybackService.stop(appContext)
+        } catch (_: Throwable) {
+        }
+        val uiAlive = notifyAlarmAction(action, alarmId)
+        if (uiAlive) {
+            pendingResult?.finish()
+            return
+        }
+        val statePath = stateFile(appContext).absolutePath
+        actionExecutor.execute {
+            try {
+                applyAlarmActionNative(statePath, action, alarmId)
+                sync(appContext)
+            } catch (_: Throwable) {
+            } finally {
+                pendingResult?.finish()
+            }
+        }
+    }
 
     private fun baseFireIntent(context: Context): Intent =
         Intent(context, AlarmReceiver::class.java).setAction(ACTION_FIRE)
@@ -211,10 +286,34 @@ object AlarmScheduler {
         label: String,
     ) {
         createAlarmChannel(context)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FIRING_ALARM_ID, alarmId)
+            .apply()
         val fullScreenIntent = PendingIntent.getActivity(
             context,
             alarmId.hashCode(),
             launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val snoozeIntent = Intent(context, AlarmReceiver::class.java)
+            .setAction(ACTION_ALARM_ACTION)
+            .putExtra(EXTRA_ACTION, ACTION_SNOOZE)
+            .putExtra(EXTRA_ALARM_ID, alarmId)
+        val snoozePendingIntent = PendingIntent.getBroadcast(
+            context,
+            REQUEST_ALARM_SNOOZE,
+            snoozeIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopIntent = Intent(context, AlarmReceiver::class.java)
+            .setAction(ACTION_ALARM_ACTION)
+            .putExtra(EXTRA_ACTION, ACTION_STOP)
+            .putExtra(EXTRA_ALARM_ID, alarmId)
+        val stopPendingIntent = PendingIntent.getBroadcast(
+            context,
+            REQUEST_ALARM_STOP,
+            stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
@@ -228,6 +327,8 @@ object AlarmScheduler {
             .setAutoCancel(false)
             .setFullScreenIntent(fullScreenIntent, true)
             .setContentIntent(fullScreenIntent)
+            .addAction(0, "Snooze", snoozePendingIntent)
+            .addAction(0, "Stop", stopPendingIntent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
@@ -238,5 +339,9 @@ object AlarmScheduler {
     fun clearFiringNotification(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.cancel(FIRING_NOTIFICATION_ID)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_FIRING_ALARM_ID)
+            .apply()
     }
 }
