@@ -13,6 +13,16 @@ Date: 2026-12-19
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
 - [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
 - [x] Android host bring-up (`egui/android/` + `egui/scripts/build-android.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
+- [x] TypeScript frontend reference baseline: `egui/tests/reference/` now
+      contains a reproducible Puppeteer capture script (`capture.mjs`), 13
+      reference PNGs, `manifest.json`, and `README.md`. Captures cover login,
+      alarms (light desktop/dark mobile), settings (light desktop/dark mobile),
+      device options, alarm editor, alarm colors, about, user menu, profile,
+      add device, and register against a temporary seeded `back_rust` server
+      with animations disabled. Documented known differences (old TS logo,
+      narrow Settings overflow in TS vs native responsive layout, dense TS Add
+      Alarm grid vs native stacked form, Android-only settings rows); pixel
+      diff comparison remains manual.
 - [x] `egui_kittest` snapshot harness: `UntamoApp::draw` is shared with the
       desktop eframe loop and a test-only constructor drives the real app UI
       under wgpu snapshots. 20 checked-in golden snapshots cover login,
@@ -78,8 +88,8 @@ Date: 2026-12-19
       20ms debounce, 150ms 3x/4x acceleration, left-hours/right-minutes split
       and midnight wrap. Verified with headless labwc + virtual pointer
       click/drag/wheel and unit tests.
-- [ ] Remaining items: dedicated reminder scheduling, TS reference screenshot
-      comparison, real-device FCM smoke.
+- [ ] Remaining items: dedicated reminder scheduling, reference visual
+      comparison pass (baseline captures in place), real-device FCM smoke.
 - [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
@@ -927,11 +937,13 @@ Android when logged in (record in `PARITY.md`).
 
 ### M0 — Baselines and risk spikes (do first)
 
-- [ ] Run `front/` against a seeded `back_rust/` instance; capture reference
-      screenshots for every route, modal, popover, toast, empty/error/offline
-      state in light/dark at desktop (1440×900, 1280×800) and mobile
-      (390×844, 844×390) viewports using Puppeteer. Save under
-      `egui/tests/reference/` with a manifest describing seed data/state.
+- [x] Run `front/` against a seeded `back_rust/` instance and capture a
+      Puppeteer reference baseline under `egui/tests/reference/` with
+      `capture.mjs`, `manifest.json`, and `README.md` (13 states: login,
+      alarms, settings, device options, alarm editor, alarm colors, about,
+      user menu, profile, add device, register across light/dark and
+      desktop/mobile). [ ] Extend captures to remaining routes/modals/popovers/
+      toasts/empty-error-offline states and 1440×900 / 844×390 viewports.
 - [ ] Extract computed DaisyUI/Tailwind tokens (colours, font sizes, line
       heights, paddings, radii, shadows, button/input/toggle/range/modal
       dimensions) from the running TS app; write `egui/DESIGN_TOKENS.md`.
@@ -1234,9 +1246,10 @@ Android when logged in (record in `PARITY.md`).
       activate, reset password, alarms, settings, device options, alarm editor,
       welcome, play alarm, user menu, profile, alarm colors, about, QR
       login/pairing, add device, and delete alarm, plus admin/owner narrow
-      semantic tests (see progress snapshot). [ ] Compare against TS reference
-      captures with a documented tolerance for font rasterisation/antialiasing;
-      Android-only push rows tested separately.
+      semantic tests (see progress snapshot). [ ] Complete a manual/pixel
+      comparison pass against the captured TS reference baseline with a
+      documented tolerance for font rasterisation/antialiasing; Android-only
+      push rows tested separately.
 - [ ] Integration tests against a temp `back_rust` instance covering all REST
       endpoints, auth/activation/reset/QR, offline alarms, two-session WS sync,
       audio downloads, admin/owner flows, and push config/subscription flows.

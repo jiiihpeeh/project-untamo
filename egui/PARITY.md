@@ -169,6 +169,12 @@ Implemented in the first slice:
   headless `nativeSyncFromPush` snapshot sync (update + web colors + 401
   clearing) with running-UI refresh signalling, and AlarmManager rescheduling.
   Verified emulator fallback states; real Firebase/autopush-rs smoke pending.
+- TypeScript reference screenshot baseline under `egui/tests/reference/`
+  (`capture.mjs`, 13 PNGs, `manifest.json`, `README.md`) captured from the
+  live `front/` against a seeded temporary `back_rust` server with
+  animations disabled. Known reference differences are documented there
+  (updated native logo, native responsive narrow modals/forms, Android-only
+  settings rows, HTML/CSS vs egui painting).
 - `egui_kittest` wgpu snapshot harness: shared `UntamoApp::draw` plus a
   test-only constructor drives the real app under golden snapshots. 20
   snapshots cover login, register, activate, reset password, alarm list,
@@ -200,8 +206,8 @@ Implemented in the first slice:
   `--locked` `build-android.sh`. Verified signed release x86_64 install/launch
   on API 35 and arm64-v8a APK contents/signature statically.
 
-Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual baseline/golden
-review against captured TS reference screenshots and colored emoji font,
+Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual comparison
+review using the captured TS reference baseline and colored emoji font,
 dedicated reminder scheduling, and real-device FCM/Play services smoke and Doze
 verification.
 
@@ -219,6 +225,9 @@ verification.
 - **Icons:** Lucide/inline SVGs from the React frontend are bundled and
   rasterized/tinted for egui; button icon sizing follows egui layout rather
   than HTML SVG flow.
+- **Logo:** the native app uses the updated `kello.svg` logo for the navbar
+  and generated app/tray/launcher icons; the reference `front/` still renders
+  the older alarm-clock artwork.
 - **Device icons:** now use the imported Lucide SVGs via the shared icon helper.
 - **QR login camera:** live scanning uses the shared Rust `camera-rs` + `rqrr`
   worker and an egui preview texture instead of the browser `qr-scanner`
