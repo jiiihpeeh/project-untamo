@@ -152,6 +152,7 @@ impl UntamoApp {
         self.qr.login_error = None;
         self.qr.camera_error = None;
         self.qr.camera_zoom = MIN_CAMERA_ZOOM;
+        self.qr.camera_zoom_max = MAX_CAMERA_ZOOM;
         self.qr.camera_zoom_tx = None;
     }
 
@@ -172,7 +173,14 @@ impl UntamoApp {
         self.qr.camera_generation = self.qr.camera_generation.wrapping_add(1);
         let generation = self.qr.camera_generation;
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-        let zoom = self.qr.camera_zoom.clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+        let max_zoom = if self.qr.camera_zoom_max >= MIN_CAMERA_ZOOM {
+            self.qr
+                .camera_zoom_max
+                .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
+        } else {
+            MAX_CAMERA_ZOOM
+        };
+        let zoom = self.qr.camera_zoom.clamp(MIN_CAMERA_ZOOM, max_zoom);
         self.qr.camera_zoom = zoom;
         let (zoom_tx, zoom_rx) = tokio::sync::watch::channel(zoom);
         self.qr.camera_stop = Some(stop_tx);
@@ -407,8 +415,15 @@ impl UntamoApp {
                         }
                     });
                     if (zoom_delta - 1.0).abs() > 0.001 {
-                        let next = (self.qr.camera_zoom * zoom_delta)
-                            .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+                        let max_zoom = if self.qr.camera_zoom_max >= MIN_CAMERA_ZOOM {
+                            self.qr
+                                .camera_zoom_max
+                                .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
+                        } else {
+                            MAX_CAMERA_ZOOM
+                        };
+                        let next =
+                            (self.qr.camera_zoom * zoom_delta).clamp(MIN_CAMERA_ZOOM, max_zoom);
                         if (next - self.qr.camera_zoom).abs() > 0.001 {
                             self.qr.camera_zoom = next;
                             if let Some(tx) = &self.qr.camera_zoom_tx {
@@ -550,6 +565,51 @@ mod tests {
         let size = image.resolution();
         assert_eq!(size[0], size[1]);
         assert!(size[0] >= 228);
+    }
+
+    #[test]
+    fn logo_qr_decodes_rotated() {
+        let payload =
+            r#"{"token":"MzlTvCd3NXArcpEX0kStspKLu3YJLoWA","server":"http://192.168.1.100:3001"}"#;
+        let image = render_qr(payload).unwrap();
+        let [width, height] = image.resolution();
+        let raw = image.as_raw();
+        let mut luma = Vec::with_capacity(width * height);
+        for pixel in raw.as_chunks::<4>().0 {
+            luma.push(
+                ((77 * u32::from(pixel[0]) + 150 * u32::from(pixel[1]) + 29 * u32::from(pixel[2]))
+                    >> 8) as u8,
+            );
+        }
+        for rotation in [0u16, 90, 180, 270] {
+            let (out_w, out_h) = if rotation == 180 || rotation == 0 {
+                (width, height)
+            } else {
+                (height, width)
+            };
+            let mut data = vec![0u8; out_w * out_h];
+            for y in 0..height {
+                for x in 0..width {
+                    let (dx, dy) = match rotation {
+                        90 => (height - 1 - y, x),
+                        180 => (width - 1 - x, height - 1 - y),
+                        270 => (y, width - 1 - x),
+                        _ => (x, y),
+                    };
+                    data[dy * out_w + dx] = luma[y * width + x];
+                }
+            }
+            let frame = crate::qr_camera::LumaFrame {
+                width: out_w,
+                height: out_h,
+                data,
+            };
+            assert_eq!(
+                crate::qr_camera::decode_qr_luma(&frame).as_deref(),
+                Some(payload),
+                "rotation {rotation}"
+            );
+        }
     }
 
     #[test]

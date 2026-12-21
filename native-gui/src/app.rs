@@ -120,6 +120,10 @@ pub enum AppEvent {
         height: usize,
         rgba: Vec<u8>,
     },
+    CameraZoomRange {
+        generation: u64,
+        max_zoom: f32,
+    },
     CameraCode {
         generation: u64,
         code: String,
@@ -1758,6 +1762,23 @@ impl UntamoApp {
                     self.qr.camera_starting = false;
                     self.qr.camera_active = true;
                     self.qr.camera_error = None;
+                }
+            }
+            AppEvent::CameraZoomRange {
+                generation,
+                max_zoom,
+            } => {
+                if self.qr.login_open && generation == self.qr.camera_generation {
+                    self.qr.camera_zoom_max = max_zoom.clamp(
+                        crate::qr_camera::MIN_CAMERA_ZOOM,
+                        crate::qr_camera::MAX_CAMERA_ZOOM,
+                    );
+                    if self.qr.camera_zoom > self.qr.camera_zoom_max {
+                        self.qr.camera_zoom = self.qr.camera_zoom_max;
+                        if let Some(tx) = &self.qr.camera_zoom_tx {
+                            let _ = tx.send(self.qr.camera_zoom);
+                        }
+                    }
                 }
             }
             AppEvent::CameraCode { generation, code } => {

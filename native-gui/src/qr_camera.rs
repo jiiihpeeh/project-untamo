@@ -3,15 +3,19 @@ use std::time::Duration;
 
 use camera::{
     CameraError, CameraErrorKind, CameraFacing, CameraSystem, CapabilityKnowledge, CaptureFormat,
-    CaptureRequest, ColorRange, DeviceSelector, Frame, FrameRate, NegotiationPriority, Orientation,
-    PixelFormat, SessionEvent, SessionState, SubscriptionOptions,
+    CaptureRequest, ColorRange, ControlId, ControlUnit, ControlValue, DeviceSelector, Frame,
+    FrameRate, NegotiationPriority, Orientation, PixelFormat, SessionEvent, SessionState,
+    SubscriptionOptions,
 };
 use tokio::sync::watch;
 
 use crate::app::{AppEvent, EventSender};
 
-const PREVIEW_MAX_WIDTH: usize = 360;
+const PREVIEW_MAX_WIDTH: usize = 480;
 const SCAN_FPS: u32 = 15;
+/// Cap the image size handed to `rqrr`; 1440p frames are still captured, but
+/// decoding a 1280px box average is much faster while keeping QR modules sharp.
+const QR_DECODE_MAX_DIMENSION: usize = 1280;
 pub(crate) const MIN_CAMERA_ZOOM: f32 = 1.0;
 pub(crate) const MAX_CAMERA_ZOOM: f32 = 4.0;
 /// Prefer the highest supported resolution up to a sensible 1440p cap so QR
@@ -207,6 +211,28 @@ async fn scan_session(
     zoom: watch::Receiver<f32>,
     events: &EventSender,
 ) -> Result<(), String> {
+    let hardware_zoom = session
+        .controls()
+        .await
+        .ok()
+        .and_then(|controls| {
+            controls.into_iter().find(|control| {
+                control.id == ControlId::Zoom
+                    && control.unit == ControlUnit::Percent
+                    && control.writable != Some(false)
+                    && control
+                        .range
+                        .as_ref()
+                        .is_some_and(|range| range.max > range.min)
+            })
+        })
+        .and_then(|control| control.range.map(|range| (range.min, range.max)));
+    if let Some((_, max)) = hardware_zoom {
+        events.send(AppEvent::CameraZoomRange {
+            generation,
+            max_zoom: (max / 100.0) as f32,
+        });
+    }
     let (luma_tx, luma_rx) = watch::channel::<Option<Arc<LumaFrame>>>(None);
     let decode_events = events.clone();
     let decode_task = tokio::spawn(async move {
@@ -219,17 +245,29 @@ async fn scan_session(
             let Some(frame) = frame else {
                 continue;
             };
-            let decoded = tokio::task::spawn_blocking(move || decode_qr_luma(&frame))
-                .await
-                .ok()
-                .flatten();
+            let decoded = tokio::task::spawn_blocking(move || {
+                let frame = downscaled_luma(&frame, QR_DECODE_MAX_DIMENSION);
+                decode_qr_luma(&frame)
+            })
+            .await
+            .ok()
+            .flatten();
             if let Some(code) = decoded {
                 decode_events.send(AppEvent::CameraCode { generation, code });
                 break;
             }
         }
     });
-    let result = scan_frames(session, generation, stop, zoom, events, &luma_tx).await;
+    let result = scan_frames(
+        session,
+        generation,
+        stop,
+        zoom,
+        hardware_zoom,
+        events,
+        &luma_tx,
+    )
+    .await;
     decode_task.abort();
     let _ = decode_task.await;
     result
@@ -240,6 +278,7 @@ async fn scan_frames(
     generation: u64,
     stop: &mut watch::Receiver<bool>,
     zoom: watch::Receiver<f32>,
+    mut hardware_zoom: Option<(f64, f64)>,
     events: &EventSender,
     luma_tx: &watch::Sender<Option<Arc<LumaFrame>>>,
 ) -> Result<(), String> {
@@ -251,6 +290,7 @@ async fn scan_frames(
     let first_frame_deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     let mut received_frame = false;
     let mut conversion_errors = 0usize;
+    let mut applied_zoom = f32::NAN;
     loop {
         tokio::select! {
             _ = wait_stop(stop) => return Ok(()),
@@ -259,8 +299,28 @@ async fn scan_frames(
             }
             frame = frames.next() => {
                 let frame = frame.map_err(|err| camera_error_message(&err))?;
-                let zoom = (*zoom.borrow()).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
-                let preview = match preview_rgba_from_frame(&frame, PREVIEW_MAX_WIDTH, zoom) {
+                let requested_zoom = (*zoom.borrow()).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+                let mut software_zoom = requested_zoom;
+                if let Some((min, max)) = hardware_zoom {
+                    software_zoom = 1.0;
+                    if (requested_zoom - applied_zoom).abs() > 0.01 {
+                        let value = (f64::from(requested_zoom) * 100.0).clamp(min, max);
+                        match session
+                            .set_control(ControlId::Zoom, ControlValue::Number(value))
+                            .await
+                        {
+                            Ok(()) => applied_zoom = requested_zoom,
+                            Err(error) => {
+                                tracing::warn!("qr camera: hardware zoom failed: {error}");
+                                hardware_zoom = None;
+                                applied_zoom = f32::NAN;
+                                software_zoom = requested_zoom;
+                            }
+                        }
+                    }
+                }
+                let preview =
+                    match preview_rgba_from_frame(&frame, PREVIEW_MAX_WIDTH, software_zoom) {
                     Ok(preview) => preview,
                     Err(error) => {
                         conversion_errors += 1;
@@ -1208,6 +1268,44 @@ pub(crate) fn preview_rgba_from_frame(
     Ok(apply_frame_orientation(preview, layout.orientation))
 }
 
+fn downscaled_luma(frame: &LumaFrame, max_dimension: usize) -> LumaFrame {
+    let longest = frame.width.max(frame.height);
+    if longest <= max_dimension || frame.width == 0 || frame.height == 0 {
+        return frame.clone();
+    }
+    let scale = max_dimension as f32 / longest as f32;
+    let width = ((frame.width as f32 * scale).round() as usize).max(1);
+    let height = ((frame.height as f32 * scale).round() as usize).max(1);
+    let mut data = vec![0u8; width * height];
+    for y in 0..height {
+        let y0 = y * frame.height / height;
+        let y1 = (((y + 1) * frame.height) / height)
+            .max(y0 + 1)
+            .min(frame.height);
+        for x in 0..width {
+            let x0 = x * frame.width / width;
+            let x1 = (((x + 1) * frame.width) / width)
+                .max(x0 + 1)
+                .min(frame.width);
+            let mut sum = 0u32;
+            let mut count = 0u32;
+            for source_y in y0..y1 {
+                let row = &frame.data[source_y * frame.width..];
+                for &value in &row[x0..x1] {
+                    sum += u32::from(value);
+                    count += 1;
+                }
+            }
+            data[y * width + x] = (sum / count.max(1)) as u8;
+        }
+    }
+    LumaFrame {
+        width,
+        height,
+        data,
+    }
+}
+
 pub(crate) fn decode_qr_luma(frame: &LumaFrame) -> Option<String> {
     if frame.width == 0 || frame.height == 0 || frame.data.len() < frame.width * frame.height {
         return None;
@@ -1410,6 +1508,15 @@ mod tests {
         assert_eq!((rotated.width, rotated.height), (1, 2));
         assert_eq!(&rotated.rgba[0..4], &[1, 0, 0, 255]);
         assert_eq!(&rotated.rgba[4..8], &[2, 0, 0, 255]);
+    }
+
+    #[test]
+    fn decodes_downscaled_luma_qr_payload() {
+        let payload = r#"{"token":"qr-token-123","server":"http://localhost:3001"}"#;
+        let frame = luma_qr_image(payload);
+        let scaled = downscaled_luma(&frame, 160);
+        assert!(scaled.width.max(scaled.height) <= 160);
+        assert_eq!(decode_qr_luma(&scaled).as_deref(), Some(payload));
     }
 
     #[tokio::test]
