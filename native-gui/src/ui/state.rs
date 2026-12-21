@@ -530,6 +530,8 @@ pub struct QrUi {
     pub camera_error: Option<String>,
     pub camera_texture: Option<eframe::egui::TextureHandle>,
     pub camera_stop: Option<tokio::sync::watch::Sender<bool>>,
+    pub camera_zoom: f32,
+    pub camera_zoom_tx: Option<tokio::sync::watch::Sender<f32>>,
 }
 
 #[derive(Clone, Debug, Default)]

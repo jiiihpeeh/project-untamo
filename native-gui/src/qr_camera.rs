@@ -11,7 +11,9 @@ use tokio::sync::watch;
 use crate::app::{AppEvent, EventSender};
 
 const PREVIEW_MAX_WIDTH: usize = 360;
-const SCAN_FPS: u32 = 8;
+const SCAN_FPS: u32 = 15;
+pub(crate) const MIN_CAMERA_ZOOM: f32 = 1.0;
+pub(crate) const MAX_CAMERA_ZOOM: f32 = 4.0;
 /// Prefer the highest supported resolution up to a sensible 1440p cap so QR
 /// modules stay sharp without decoding 12 MP frames every tick.
 const MAX_SCAN_PIXELS: u64 = 2560 * 1440;
@@ -58,9 +60,10 @@ impl RgbaFrame {
 pub(crate) async fn run_qr_camera(
     generation: u64,
     mut stop: watch::Receiver<bool>,
+    zoom: watch::Receiver<f32>,
     events: EventSender,
 ) {
-    let result = scan_camera(generation, &mut stop, &events).await;
+    let result = scan_camera(generation, &mut stop, zoom, &events).await;
     let stopped = *stop.borrow();
     let error = match result {
         Ok(()) => None,
@@ -158,6 +161,7 @@ async fn preferred_scan_resolution(
 async fn scan_camera(
     generation: u64,
     stop: &mut watch::Receiver<bool>,
+    zoom: watch::Receiver<f32>,
     events: &EventSender,
 ) -> Result<(), String> {
     let system = CameraSystem::new();
@@ -191,7 +195,7 @@ async fn scan_camera(
         result = device.start(request) => result.map_err(|err| camera_error_message(&err))?,
     };
     tracing::info!("qr camera: session started");
-    let result = scan_session(&session, generation, stop, events).await;
+    let result = scan_session(&session, generation, stop, zoom, events).await;
     let _ = session.close().await;
     result
 }
@@ -200,6 +204,7 @@ async fn scan_session(
     session: &camera::Session,
     generation: u64,
     stop: &mut watch::Receiver<bool>,
+    zoom: watch::Receiver<f32>,
     events: &EventSender,
 ) -> Result<(), String> {
     let (luma_tx, luma_rx) = watch::channel::<Option<Arc<LumaFrame>>>(None);
@@ -224,7 +229,7 @@ async fn scan_session(
             }
         }
     });
-    let result = scan_frames(session, generation, stop, events, &luma_tx).await;
+    let result = scan_frames(session, generation, stop, zoom, events, &luma_tx).await;
     decode_task.abort();
     let _ = decode_task.await;
     result
@@ -234,6 +239,7 @@ async fn scan_frames(
     session: &camera::Session,
     generation: u64,
     stop: &mut watch::Receiver<bool>,
+    zoom: watch::Receiver<f32>,
     events: &EventSender,
     luma_tx: &watch::Sender<Option<Arc<LumaFrame>>>,
 ) -> Result<(), String> {
@@ -253,7 +259,8 @@ async fn scan_frames(
             }
             frame = frames.next() => {
                 let frame = frame.map_err(|err| camera_error_message(&err))?;
-                let preview = match preview_rgba_from_frame(&frame, PREVIEW_MAX_WIDTH) {
+                let zoom = (*zoom.borrow()).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+                let preview = match preview_rgba_from_frame(&frame, PREVIEW_MAX_WIDTH, zoom) {
                     Ok(preview) => preview,
                     Err(error) => {
                         conversion_errors += 1;
@@ -281,7 +288,7 @@ async fn scan_frames(
                     height: preview.height,
                     rgba: preview.rgba,
                 });
-                let luma = match luma_from_frame(&frame) {
+                let luma = match luma_from_frame(&frame, zoom) {
                     Ok(luma) => luma,
                     Err(error) => {
                         conversion_errors += 1;
@@ -700,7 +707,7 @@ pub(crate) struct LumaFrame {
 
 /// Extract grayscale pixels directly from the camera frame planes. This avoids
 /// converting a high-resolution frame to RGBA just to run QR detection.
-pub(crate) fn luma_from_frame(frame: &Frame) -> Result<LumaFrame, String> {
+pub(crate) fn luma_from_frame(frame: &Frame, zoom: f32) -> Result<LumaFrame, String> {
     let layout = frame.layout();
     let width = layout.width as usize;
     let height = layout.height as usize;
@@ -826,11 +833,14 @@ pub(crate) fn luma_from_frame(frame: &Frame) -> Result<LumaFrame, String> {
                     );
                 }
             }
-            return Ok(LumaFrame {
-                width: decoded_width,
-                height: decoded_height,
-                data: out,
-            });
+            return Ok(crop_luma(
+                LumaFrame {
+                    width: decoded_width,
+                    height: decoded_height,
+                    data: out,
+                },
+                zoom,
+            ));
         }
         _ => {
             return Err(format!(
@@ -839,11 +849,35 @@ pub(crate) fn luma_from_frame(frame: &Frame) -> Result<LumaFrame, String> {
             ));
         }
     };
-    Ok(LumaFrame {
+    Ok(crop_luma(
+        LumaFrame {
+            width,
+            height,
+            data,
+        },
+        zoom,
+    ))
+}
+
+fn crop_luma(frame: LumaFrame, zoom: f32) -> LumaFrame {
+    let zoom = zoom.clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+    if zoom <= 1.001 || frame.width < 2 || frame.height < 2 {
+        return frame;
+    }
+    let width = ((frame.width as f32) / zoom).round().max(1.0) as usize;
+    let height = ((frame.height as f32) / zoom).round().max(1.0) as usize;
+    let left = (frame.width - width) / 2;
+    let top = (frame.height - height) / 2;
+    let mut data = Vec::with_capacity(width * height);
+    for y in 0..height {
+        let start = (top + y) * frame.width + left;
+        data.extend_from_slice(&frame.data[start..start + width]);
+    }
+    LumaFrame {
         width,
         height,
         data,
-    })
+    }
 }
 
 struct PlaneSlice<'a> {
@@ -1164,6 +1198,7 @@ impl<'a> PreviewSource<'a> {
 pub(crate) fn preview_rgba_from_frame(
     frame: &Frame,
     max_width: usize,
+    zoom: f32,
 ) -> Result<RgbaFrame, String> {
     let layout = frame.layout();
     let source_width = layout.width as usize;
@@ -1179,11 +1214,16 @@ pub(crate) fn preview_rgba_from_frame(
         let width = max_width.max(1);
         (width, ((source_height * width) / source_width).max(1))
     };
+    let zoom = zoom.clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+    let crop_width = ((source_width as f32) / zoom).round().max(1.0) as usize;
+    let crop_height = ((source_height as f32) / zoom).round().max(1.0) as usize;
+    let crop_left = (source_width - crop_width) / 2;
+    let crop_top = (source_height - crop_height) / 2;
     let mut rgba = vec![0u8; width * height * 4];
     for y in 0..height {
-        let sy = ((y * source_height) / height).min(source_height - 1);
+        let sy = crop_top + ((y * crop_height) / height).min(crop_height - 1);
         for x in 0..width {
-            let sx = ((x * source_width) / width).min(source_width - 1);
+            let sx = crop_left + ((x * crop_width) / width).min(crop_width - 1);
             write_rgb(&mut rgba, width, x, y, source.sample(sx, sy, full_range));
         }
     }
@@ -1399,6 +1439,18 @@ mod tests {
         assert_eq!(&rotated.rgba[4..8], &[2, 0, 0, 255]);
     }
 
+    #[test]
+    fn zoom_crops_center_of_luma_frame() {
+        let frame = LumaFrame {
+            width: 4,
+            height: 4,
+            data: (0..16).collect(),
+        };
+        let zoomed = crop_luma(frame, 2.0);
+        assert_eq!((zoomed.width, zoomed.height), (2, 2));
+        assert_eq!(zoomed.data, vec![5, 6, 9, 10]);
+    }
+
     #[tokio::test]
     async fn synthetic_camera_frame_previews_and_luma_are_smaller() {
         let system = CameraSystem::synthetic();
@@ -1413,10 +1465,10 @@ mod tests {
             .await
             .unwrap();
         let frame = capture.next_frame().await.unwrap();
-        let luma = luma_from_frame(&frame).unwrap();
+        let luma = luma_from_frame(&frame, 1.0).unwrap();
         assert_eq!((luma.width, luma.height), (32, 24));
         assert_eq!(luma.data.len(), 32 * 24);
-        let preview = preview_rgba_from_frame(&frame, 16).unwrap();
+        let preview = preview_rgba_from_frame(&frame, 16, 1.0).unwrap();
         assert_eq!((preview.width, preview.height), (16, 12));
         assert_eq!(preview.rgba.len(), 16 * 12 * 4);
         capture.close().await.unwrap();

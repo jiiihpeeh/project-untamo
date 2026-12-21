@@ -3,7 +3,7 @@ use eframe::egui::{self, Align2, Context, RichText, TextureHandle, TextureOption
 use serde::Deserialize;
 
 use crate::app::{AppEvent, UntamoApp};
-use crate::qr_camera::run_qr_camera;
+use crate::qr_camera::{MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, run_qr_camera};
 use crate::ui::icons::{self, Icon};
 use crate::ui::state::ToastKind;
 use crate::ui::theme::{self, Palette};
@@ -151,6 +151,8 @@ impl UntamoApp {
         self.qr.login_input.clear();
         self.qr.login_error = None;
         self.qr.camera_error = None;
+        self.qr.camera_zoom = MIN_CAMERA_ZOOM;
+        self.qr.camera_zoom_tx = None;
     }
 
     pub(crate) fn stop_qr_camera(&mut self) {
@@ -162,6 +164,7 @@ impl UntamoApp {
         self.qr.camera_waiting_permission = false;
         self.qr.camera_active = false;
         self.qr.camera_texture = None;
+        self.qr.camera_zoom_tx = None;
     }
 
     pub(crate) fn start_qr_camera(&mut self) {
@@ -169,7 +172,11 @@ impl UntamoApp {
         self.qr.camera_generation = self.qr.camera_generation.wrapping_add(1);
         let generation = self.qr.camera_generation;
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let zoom = self.qr.camera_zoom.clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+        self.qr.camera_zoom = zoom;
+        let (zoom_tx, zoom_rx) = tokio::sync::watch::channel(zoom);
         self.qr.camera_stop = Some(stop_tx);
+        self.qr.camera_zoom_tx = Some(zoom_tx);
         self.qr.camera_starting = true;
         self.qr.camera_waiting_permission = false;
         self.qr.camera_active = false;
@@ -177,7 +184,7 @@ impl UntamoApp {
         self.qr.camera_texture = None;
         let events = self.events.clone();
         self.runtime
-            .spawn(run_qr_camera(generation, stop_rx, events));
+            .spawn(run_qr_camera(generation, stop_rx, zoom_rx, events));
     }
 
     fn activate_qr_camera(&mut self) {
@@ -310,6 +317,7 @@ impl UntamoApp {
         }
         let outcome = widgets::modal(ctx, p, "qr-login", "Scan QR code", 384.0, 560.0, |ui| {
             let mut close = false;
+            let mut preview_rect = None;
             ui.vertical_centered(|ui| {
                 let preview_width = ui.available_width().clamp(220.0, 360.0);
                 if let Some(texture) = self.qr.camera_texture.clone() {
@@ -323,13 +331,14 @@ impl UntamoApp {
                     } else {
                         egui::vec2(preview_width, preview_width * 0.75)
                     };
-                    ui.add(
+                    let response = ui.add(
                         egui::Image::from_texture(egui::load::SizedTexture::new(
                             texture.id(),
                             size,
                         ))
                         .fit_to_exact_size(size),
                     );
+                    preview_rect = Some(response.rect);
                 } else {
                     let (rect, _) = ui.allocate_exact_size(
                         egui::vec2(preview_width, preview_width * 0.75),
@@ -360,12 +369,45 @@ impl UntamoApp {
                     );
                 }
             });
+            if let Some(rect) = preview_rect {
+                let zoom_delta = ui.input(|input| {
+                    if let Some(multi) = input.multi_touch() {
+                        if multi.num_touches >= 2 && rect.expand(24.0).contains(multi.center_pos) {
+                            multi.zoom_delta
+                        } else {
+                            1.0
+                        }
+                    } else if input.modifiers.ctrl
+                        && input
+                            .pointer
+                            .hover_pos()
+                            .is_some_and(|pos| rect.contains(pos))
+                    {
+                        input.zoom_delta()
+                    } else {
+                        1.0
+                    }
+                });
+                if (zoom_delta - 1.0).abs() > 0.001 {
+                    let next =
+                        (self.qr.camera_zoom * zoom_delta).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+                    if (next - self.qr.camera_zoom).abs() > 0.001 {
+                        self.qr.camera_zoom = next;
+                        if let Some(tx) = &self.qr.camera_zoom_tx {
+                            let _ = tx.send(next);
+                        }
+                    }
+                }
+            }
             if self.qr.camera_active {
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("Point the camera at the QR code.")
-                        .font(theme::regular_font(13.0))
-                        .color(p.muted_text()),
+                    RichText::new(format!(
+                        "Point the camera at the QR code. Pinch to zoom ({:.1}×).",
+                        self.qr.camera_zoom
+                    ))
+                    .font(theme::regular_font(13.0))
+                    .color(p.muted_text()),
                 );
             }
             if let Some(error) = &self.qr.camera_error {
