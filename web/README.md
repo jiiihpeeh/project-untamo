@@ -52,7 +52,7 @@ release builds omit them. `web/src/state.rs` persists state under the same
 
 The Leptos SPA now includes CBOR-first emoji data (`/assets/emoji-data.cbor`
 with JSON fallback), lucide SVG icons, QR pairing image generation with the app
-logo embedded (error-correction level H), camera QR
+logo embedded (error-correction level Q), camera QR
 login scanning where `BarcodeDetector` is available (manual payload fallback),
 emoji picker, alarm editor time/tune pickers, browser notifications, task
 modal, admin/owner settings, color scheme management, dark input contrast,

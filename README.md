@@ -100,7 +100,7 @@ notifications, desktop taskbar icon and system tray (Show/Hide, Quit,
 hide-to-tray removes the Wayland window from the taskbar and keeps the app alive
 until Show/alarm recreates it), user menu/profile, admin/owner screens, the
 React/Lucide SVG icon set, QR pairing generation with the app logo embedded
-(error-correction level H), QR login with live camera
+(error-correction level Q), QR login with live camera
 preview and scanning, an emoji picker, a stopwatch with lap saving and local
 CSV/XLSX export via native save dialogs, and synced countdown timers with
 per-device selection and a finished-timer popup. State is stored in the platform data

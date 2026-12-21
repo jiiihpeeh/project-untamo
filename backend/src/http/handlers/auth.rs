@@ -12,7 +12,9 @@ use crate::services::settings::Settings;
 use crate::services::ws_hub::WsHub;
 use crate::support::password::{hash_password, verify_password};
 use crate::support::strength::{check_edit_password, check_password_strength, check_registration_password};
-use crate::support::token::{TOKEN_STRING_LENGTH, WS_PAIR_LENGTH, WS_TOKEN_STRING_LENGTH, generate_token, new_ulid};
+use crate::support::token::{
+    TOKEN_STRING_LENGTH, WS_PAIR_LENGTH, WS_TOKEN_STRING_LENGTH, generate_qr_token, generate_token, new_ulid,
+};
 use crate::support::{is_valid_email, now_ms};
 
 #[derive(Debug, Default, Deserialize)]
@@ -363,7 +365,7 @@ pub async fn get_qr_token(request: Request) -> Response {
     };
 
     let user_id = context.session.user_id.clone();
-    let qr_token = format!("{user_id}{}", generate_token(196));
+    let qr_token = generate_qr_token();
     let token_for_cleanup = qr_token.clone();
 
     let inserted = create!(QrToken {

@@ -2229,7 +2229,7 @@ const QR_LOGO_PNG: &[u8] = include_bytes!("../assets/icon-128.png");
 
 fn render_qr_data_url(payload: &str) -> Option<String> {
     let code =
-        qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::H).ok()?;
+        qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::Q).ok()?;
     let width = code.width();
     let colors = code.to_colors();
     let mut path = String::new();

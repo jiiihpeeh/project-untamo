@@ -3,6 +3,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const TOKEN_STRING_LENGTH: u16 = 64;
 pub const WS_TOKEN_STRING_LENGTH: u16 = 66;
 pub const WS_PAIR_LENGTH: u16 = 16;
+/// Short-lived QR login tokens only need enough entropy to be unguessable for
+/// their 25 second lifetime; a compact token keeps pairing QR codes scannable.
+pub const QR_TOKEN_LENGTH: usize = 24;
 
 const BASE36: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
@@ -38,4 +41,8 @@ pub fn generate_token(bytes: u16) -> String {
 
 pub fn new_ulid() -> String {
     laravel::str::ulid().to_string().to_uppercase()
+}
+
+pub fn generate_qr_token() -> String {
+    laravel::str::random(QR_TOKEN_LENGTH)
 }

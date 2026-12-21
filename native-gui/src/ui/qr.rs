@@ -20,7 +20,7 @@ const QR_LOGO_PNG: &[u8] = include_bytes!("../../assets/icons/icon-128.png");
 
 fn render_qr(payload: &str) -> Option<egui::ColorImage> {
     let code =
-        qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::H).ok()?;
+        qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::Q).ok()?;
     let image = code
         .render::<image::Luma<u8>>()
         .quiet_zone(true)
