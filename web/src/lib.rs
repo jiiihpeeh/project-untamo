@@ -16,7 +16,12 @@ use crate::pages::{
 use gloo_timers::callback::Timeout;
 
 use crate::icons::{Icon, LucideIcon};
-use crate::state::{Modal, Route, Store, ToastKind, format_countdown, init_browser_navigation};
+use untamo_core::domain::alarm_time::{time_for_next_alarm, time_to_next_alarm, time_to_units};
+use untamo_core::models::Alarm;
+
+use crate::state::{
+    Modal, Route, Store, ToastKind, alarm_time_label, format_countdown, init_browser_navigation,
+};
 
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
@@ -48,6 +53,7 @@ fn App() -> impl IntoView {
     view! {
         <div class="App">
             <NavBar />
+            <AlarmPop />
             <main id="App-Container" style=main_style>
                 {move || match store.route.get() {
                     Route::Login => view! { <LoginPage /> }.into_any(),
@@ -148,16 +154,54 @@ fn NavBar() -> impl IntoView {
                             <a href="/alarms" id="link-alarm" class="btn btn-ghost btn-sm font-bold"
                                 on:click=move |ev| {
                                     ev.prevent_default();
+                                    let route = store.route.get_untracked();
+                                    if route == Route::Alarms {
+                                        store.alarm_pop_open.update(|open| *open = !*open);
+                                        return;
+                                    }
+                                    store.alarm_pop_open.set(false);
                                     let has_current = store
                                         .data
                                         .with_untracked(|data| data.state.current_device.is_some());
-                                    store.navigate(if has_current { Route::Alarms } else { Route::Welcome });
+                                    let target = if route != Route::PlayAlarm && has_current {
+                                        Route::Alarms
+                                    } else if !has_current {
+                                        Route::Welcome
+                                    } else {
+                                        Route::PlayAlarm
+                                    };
+                                    store.navigate(target);
                                 }>
                                 "Alarms"
-                                {move || if nav_top() {
-                                    view! { <LucideIcon icon=Icon::ChevronDown size=13 /> }.into_any()
-                                } else {
-                                    view! { <LucideIcon icon=Icon::ChevronUp size=13 /> }.into_any()
+                                {move || {
+                                    if store.data.with(|data| data.ringing_alarm.is_some()) {
+                                        Some(view! {
+                                            <span class="ml-1 align-middle inline-flex">
+                                                <LucideIcon icon=Icon::Play size=13 />
+                                            </span>
+                                        })
+                                    } else {
+                                        None
+                                    }
+                                }}
+                                {move || {
+                                    if store.route.get() == Route::Alarms {
+                                        if nav_top() {
+                                            Some(view! {
+                                                <span class="ml-0.5 align-middle inline-flex">
+                                                    <LucideIcon icon=Icon::ChevronDown size=13 />
+                                                </span>
+                                            })
+                                        } else {
+                                            Some(view! {
+                                                <span class="ml-0.5 align-middle inline-flex">
+                                                    <LucideIcon icon=Icon::ChevronUp size=13 />
+                                                </span>
+                                            })
+                                        }
+                                    } else {
+                                        None
+                                    }
                                 }}
                             </a>
                             <a href="#" class="btn btn-ghost btn-sm font-bold"
@@ -222,6 +266,187 @@ fn NavBar() -> impl IntoView {
                 }}
             </div>
         </header>
+    }
+}
+
+fn alarm_is_snoozed(alarm: &Alarm) -> bool {
+    let base = time_for_next_alarm(alarm)
+        .map(|time| time.timestamp_millis() - js_sys::Date::now() as i64)
+        .unwrap_or(0);
+    let next = time_to_next_alarm(alarm);
+    (next - base).abs() >= 20
+}
+
+#[component]
+fn AlarmPop() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let screen_name = move || store.data.with(|data| data.state.user.screen_name.clone());
+    let device_name = move || {
+        store.data.with(|data| {
+            let Some(current) = data.state.current_device.as_ref() else {
+                return String::new();
+            };
+            data.state
+                .devices
+                .iter()
+                .find(|device| &device.id == current)
+                .map(|device| device.device_name.clone())
+                .unwrap_or_default()
+        })
+    };
+    let next_alarm = move || -> Option<(Alarm, i64)> {
+        store.data.with(|data| {
+            let _ = data.now;
+            let current = data.state.current_device.as_ref()?;
+            let mut best: Option<(Alarm, i64)> = None;
+            for alarm in &data.state.alarms {
+                if !alarm.active || alarm.id.ends_with("OFFLINE") {
+                    continue;
+                }
+                if !alarm.devices.iter().any(|device| device == current) {
+                    continue;
+                }
+                let remaining = time_to_next_alarm(alarm);
+                if remaining <= 100 {
+                    continue;
+                }
+                if best
+                    .as_ref()
+                    .is_none_or(|(_, best_remaining)| remaining < *best_remaining)
+                {
+                    best = Some((alarm.clone(), remaining));
+                }
+            }
+            best
+        })
+    };
+    let pop_style = move || {
+        let left = web_sys::window()
+            .and_then(|window| window.document())
+            .and_then(|document| document.get_element_by_id("link-alarm"))
+            .map(|element| element.get_bounding_client_rect().left() - 100.0)
+            .unwrap_or(8.0);
+        let top = store.data.with(|data| {
+            let _ = data.now;
+            if data.state.nav_bar_top {
+                data.state.height as f64
+            } else {
+                web_sys::window()
+                    .and_then(|window| window.inner_height().ok())
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.0)
+                    - data.state.height as f64
+            }
+        });
+        format!("position: fixed; left: {left}px; top: {top}px; z-index: 510;")
+    };
+    let pop_open = move || store.alarm_pop_open.get() && store.route.get() == Route::Alarms;
+    view! {
+        {move || {
+            if pop_open() {
+                Some(view! {
+                    <div
+                        style="position: fixed; inset: 0; z-index: 490;"
+                        on:click=move |_| store.alarm_pop_open.set(false)>
+                    </div>
+                })
+            } else {
+                None
+            }
+        }}
+        {move || {
+            if !pop_open() {
+                return None;
+            }
+            let body = match next_alarm() {
+                Some((alarm, remaining)) => {
+                    let clock24 = store.data.with(|data| data.state.clock24);
+                    let time_label = alarm_time_label(&alarm, clock24);
+                    let id_edit = alarm.id.clone();
+                    let id_reset = alarm.id.clone();
+                    let snoozed = alarm_is_snoozed(&alarm);
+                    let seconds = (remaining.max(0) as f64 / 1000.0).round() as i64;
+                    let units = time_to_units(seconds);
+                    let time_left = if units.days == 0 {
+                        if units.hours == 0 {
+                            format!("{:02}:{:02}", units.minutes, units.seconds)
+                        } else {
+                            format!("{:02}:{:02}", units.hours, units.minutes)
+                        }
+                    } else {
+                        format!(
+                            "{} days {:02}:{:02}",
+                            units.days, units.hours, units.minutes
+                        )
+                    };
+                    let ringing = store.data.with(|data| data.ringing_alarm.is_some());
+                    view! {
+                        <div class="p-3">
+                            <div class="flex flex-col gap-2">
+                                <div class="font-bold text-sm text-center">
+                                    {format!("Coming Up: {time_label}")}
+                                </div>
+                                <div class="flex gap-2 justify-center">
+                                    <button class="btn btn-xs btn-primary"
+                                        on:click=move |_| store.open_edit_alarm(id_edit.clone())>
+                                        "Edit the Alarm"
+                                    </button>
+                                    {snoozed.then(|| view! {
+                                        <button class="btn btn-xs"
+                                            on:click=move |_| store.reset_snooze(id_reset.clone())>
+                                            "Reset Snooze"
+                                        </button>
+                                    })}
+                                </div>
+                            </div>
+                            {ringing.then(|| view! {
+                                <div class="flex justify-center mt-2">
+                                    <button class="btn btn-sm"
+                                        on:click=move |_| store.stop_audio()>
+                                        "Turn off Sound"
+                                    </button>
+                                </div>
+                            })}
+                        </div>
+                        <div class="p-3 border-t border-base-200">
+                            <div class="text-sm text-center">
+                                {format!("Time left to next alarm: {time_left}")}
+                            </div>
+                            <button class="btn btn-sm w-full mt-2"
+                                on:click=move |_| {
+                                    store.alarm_pop_open.set(false);
+                                    store.open_add_alarm();
+                                }>
+                                "Add an Alarm"
+                            </button>
+                        </div>
+                    }.into_any()
+                }
+                None => view! {
+                    <div class="p-3 border-t border-base-200">
+                        <div class="text-sm text-center">"No alarms for this device"</div>
+                        <button class="btn btn-sm w-full mt-2"
+                            on:click=move |_| {
+                                store.alarm_pop_open.set(false);
+                                store.open_add_alarm();
+                            }>
+                            "Add an Alarm"
+                        </button>
+                    </div>
+                }.into_any(),
+            };
+            Some(view! {
+                <div
+                    class="alarm-pop bg-base-100 rounded-box shadow-lg border border-base-300 min-w-52 max-w-xs"
+                    style=pop_style
+                    on:mousedown=move |ev| ev.prevent_default()>
+                    <div class="p-3 border-b border-base-200 text-center font-semibold text-sm">
+                        {move || format!("Alarms for {} on {}", screen_name(), device_name())}
+                    </div>
+                    {body}
+                </div>
+            })
+        }}
     }
 }
 

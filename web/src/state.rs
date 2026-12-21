@@ -276,6 +276,7 @@ pub struct Store {
     pub data: RwSignal<AppData>,
     pub route: RwSignal<Route>,
     pub modal: RwSignal<Option<Modal>>,
+    pub alarm_pop_open: RwSignal<bool>,
 }
 
 fn now_ms() -> i64 {
@@ -563,6 +564,7 @@ impl Store {
             data,
             route: RwSignal::new(route),
             modal: RwSignal::new(None),
+            alarm_pop_open: RwSignal::new(false),
         };
         store.start();
         store
@@ -663,6 +665,7 @@ impl Store {
     }
 
     pub fn navigate(&self, route: Route) {
+        self.alarm_pop_open.set(false);
         if let Some(window) = window()
             && let Ok(history) = window.history()
         {
@@ -673,6 +676,7 @@ impl Store {
     }
 
     pub fn open_modal(&self, modal: Modal) {
+        self.alarm_pop_open.set(false);
         self.modal.set(Some(modal));
     }
 
@@ -1648,6 +1652,70 @@ impl Store {
         });
     }
 
+    pub fn reset_snooze(&self, id: String) {
+        let store = *self;
+        spawn_local(async move {
+            let alarm = store.data.with_untracked(|data| {
+                data.state
+                    .alarms
+                    .iter()
+                    .find(|alarm| alarm.id == id)
+                    .cloned()
+            });
+            let Some(mut alarm) = alarm else {
+                return;
+            };
+            alarm.snooze = vec![0];
+            alarm.modified = now_ms();
+            alarm.fingerprint = store
+                .data
+                .with_untracked(|data| data.state.fingerprint.clone());
+            if id.ends_with("OFFLINE") {
+                alarm.offline = true;
+                store.data.update(|data| {
+                    if let Some(existing) = data
+                        .state
+                        .alarms
+                        .iter_mut()
+                        .find(|item| item.id == alarm.id)
+                    {
+                        *existing = alarm.clone();
+                    }
+                });
+                persist(store);
+                return;
+            }
+            match store.client().update_alarm(&alarm).await {
+                Ok(saved) => {
+                    store.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .alarms
+                            .iter_mut()
+                            .find(|item| item.id == saved.id)
+                        {
+                            *existing = saved;
+                        }
+                    });
+                }
+                Err(_) => {
+                    alarm.offline = true;
+                    store.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .alarms
+                            .iter_mut()
+                            .find(|item| item.id == alarm.id)
+                        {
+                            *existing = alarm.clone();
+                        }
+                    });
+                }
+            }
+            persist(store);
+        });
+    }
+
     pub fn attempt_turn_off_alarm(&self) {
         let (setting, alarm) = self
             .data
@@ -2333,6 +2401,7 @@ pub fn init_browser_navigation(store: Store) {
                 .and_then(|w| w.location().pathname().ok())
                 .unwrap_or_default();
             store.route.set(Route::from_path(&path));
+            store.alarm_pop_open.set(false);
         });
         let _ = win.add_event_listener_with_callback("popstate", callback.as_ref().unchecked_ref());
         callback.forget();
