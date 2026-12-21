@@ -348,6 +348,10 @@ pub struct TimerEditorUi {
     pub seconds: u64,
     pub devices: Vec<String>,
     pub devices_initialized: bool,
+    pub picker_open: bool,
+    pub picker_hours: f32,
+    pub picker_minutes: f32,
+    pub picker_seconds: f32,
 }
 
 impl Default for TimerEditorUi {
@@ -359,6 +363,10 @@ impl Default for TimerEditorUi {
             seconds: 0,
             devices: Vec::new(),
             devices_initialized: false,
+            picker_open: false,
+            picker_hours: 0.0,
+            picker_minutes: 0.0,
+            picker_seconds: 0.0,
         }
     }
 }

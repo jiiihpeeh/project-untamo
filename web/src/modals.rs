@@ -1041,6 +1041,245 @@ fn TimePickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     }
 }
 
+const HOUR_RULER_WIDTH: f64 = 260.0;
+const HOUR_RULER_STEP: f64 = 26.0;
+
+fn hour_ruler_offset(ev: &web_sys::MouseEvent) -> Option<f64> {
+    let target = ev.current_target()?;
+    let element = target.dyn_into::<web_sys::Element>().ok()?;
+    let rect = element.get_bounding_client_rect();
+    let width = rect.width().max(1.0);
+    let x = (ev.client_x() as f64 - rect.left()) * (HOUR_RULER_WIDTH / width);
+    Some(x - HOUR_RULER_WIDTH / 2.0)
+}
+
+#[component]
+fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
+    let dragging = RwSignal::new(false);
+    let last_x = RwSignal::new(0.0f64);
+    let on_mousedown = move |ev: web_sys::MouseEvent| {
+        ev.prevent_default();
+        dragging.set(true);
+        last_x.set(ev.client_x() as f64);
+        if let Some(offset) = hour_ruler_offset(&ev) {
+            value.update(|v| *v = (*v + offset / HOUR_RULER_STEP).max(0.0).round());
+        }
+    };
+    let on_mousemove = move |ev: web_sys::MouseEvent| {
+        if !dragging.get_untracked() {
+            return;
+        }
+        let x = ev.client_x() as f64;
+        let delta = x - last_x.get_untracked();
+        last_x.set(x);
+        if delta != 0.0 {
+            value.update(|v| *v = (*v - delta / HOUR_RULER_STEP).max(0.0));
+        }
+    };
+    let on_mouseup = move |_| {
+        if dragging.get_untracked() {
+            dragging.set(false);
+            value.update(|v| *v = v.round().max(0.0));
+        }
+    };
+    let on_mouseleave = move |_| {
+        if dragging.get_untracked() {
+            dragging.set(false);
+            value.update(|v| *v = v.round().max(0.0));
+        }
+    };
+    let on_wheel = move |ev: web_sys::WheelEvent| {
+        ev.prevent_default();
+        let delta = if ev.delta_y() != 0.0 {
+            ev.delta_y()
+        } else {
+            ev.delta_x()
+        };
+        if delta == 0.0 {
+            return;
+        }
+        let step = if delta > 0.0 { 1.0 } else { -1.0 };
+        value.update(|v| *v = (*v + step).max(0.0).round());
+    };
+    let ticks = move || {
+        let current = value.get();
+        let base = current.round() as i64;
+        let first = (base - 8).max(0);
+        let last = base + 8;
+        (first..=last)
+            .map(|tick| {
+                let x = HOUR_RULER_WIDTH / 2.0 + (tick as f64 - current) * HOUR_RULER_STEP;
+                let x_attr = format!("{x:.2}");
+                let label = format!("{tick:02}");
+                view! {
+                    <g>
+                        <line x1=x_attr.clone() x2=x_attr.clone() y1="34" y2="54"
+                            stroke="currentColor" stroke-width="1.5" />
+                        <text x=x_attr y="21" text-anchor="middle" font-size="12"
+                            fill="currentColor">{label}</text>
+                    </g>
+                }
+            })
+            .collect_view()
+    };
+    view! {
+        <svg class="infinite-hour-ruler" width="260" height="64" viewBox="0 0 260 64"
+            role="slider" aria-label="Hours" aria-valuemin="0"
+            aria-valuenow=move || format!("{:.0}", value.get().round().max(0.0))
+            on:mousedown=on_mousedown
+            on:mousemove=on_mousemove
+            on:mouseup=on_mouseup
+            on:mouseleave=on_mouseleave
+            on:wheel=on_wheel>
+            <rect x="0" y="0" width="260" height="64" rx="8" fill="var(--color-base-200)" />
+            {ticks}
+            <line class="ruler-center" x1="130" x2="130" y1="30" y2="58" />
+            <circle class="ruler-center-dot" cx="130" cy="58" r="3" />
+        </svg>
+    }
+}
+
+#[component]
+pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
+    let store = expect_context::<Store>();
+    let initial = store.data.with_untracked(|data| {
+        (
+            data.timer_editor.hours,
+            data.timer_editor.minutes,
+            data.timer_editor.seconds,
+        )
+    });
+    let hours = RwSignal::new(initial.0 as f64);
+    let minutes = RwSignal::new(initial.1 as f64);
+    let seconds = RwSignal::new(initial.2 as f64);
+    let minutes_slider = Signal::derive(move || minutes.get() * 5.0 / 3.0);
+    let seconds_slider = Signal::derive(move || seconds.get() * 5.0 / 3.0);
+    let on_minutes_change = Callback::new(move |value: f64| minutes.set(2.99 * value / 5.0));
+    let on_seconds_change = Callback::new(move |value: f64| seconds.set(2.99 * value / 5.0));
+    let display_hours = move || format!("{:02}", hours.get().round().max(0.0) as u64);
+    let display_minutes = move || format!("{:02}", minutes.get().floor() as i32);
+    let display_seconds = move || format!("{:02}", seconds.get().floor() as i32);
+    let close = move |_| on_close.run(());
+    let accept = move |_| {
+        let hours_value = hours.get().round().max(0.0);
+        let hours_u64 = if hours_value >= u64::MAX as f64 {
+            u64::MAX
+        } else {
+            hours_value as u64
+        };
+        let minute_value = (minutes.get().floor() as i32).clamp(0, 59) as u64;
+        let second_value = (seconds.get().floor() as i32).clamp(0, 59) as u64;
+        store.data.update(|data| {
+            data.timer_editor.hours = hours_u64;
+            data.timer_editor.minutes = minute_value;
+            data.timer_editor.seconds = second_value;
+        });
+        on_close.run(());
+    };
+    view! {
+        <div class="modal modal-open" style="z-index: 1020;">
+            <div class="modal-box clock-modal">
+                <div class="clock-modal-header">
+                    "Set Timer"
+                    <button type="button" class="clock-modal-close" aria-label="Close" title="Close" on:click=close>"×"</button>
+                </div>
+                <div class="clock-modal-body" on:mousedown=|ev| ev.prevent_default()>
+                    <div class="flex flex-col items-center gap-1 mb-3">
+                        <span class="text-xs opacity-60">"Hours"</span>
+                        <div class="clock-center">
+                            <span class="clock-value">{display_hours}</span>
+                            <div class="clock-stepper">
+                                <button type="button" class="clock-arrow-btn" aria-label="Increase hours"
+                                    on:click=move |_| hours.update(|hour| *hour = hour.round().max(0.0) + 1.0)>
+                                    <LucideIcon icon=Icon::ChevronUp size=16 />
+                                </button>
+                                <button type="button" class="clock-arrow-btn" aria-label="Decrease hours"
+                                    on:click=move |_| hours.update(|hour| {
+                                        *hour = (hour.round().max(0.0) - 1.0).max(0.0);
+                                    })>
+                                    <LucideIcon icon=Icon::ChevronDown size=16 />
+                                </button>
+                            </div>
+                        </div>
+                        <InfiniteHourRuler value=hours />
+                    </div>
+                    <table class="clock-table">
+                        <tbody>
+                            <tr>
+                                <td>
+                                    <div class="clock-center">
+                                        <ClockCircularSlider value=minutes_slider on_change=on_minutes_change
+                                            arc_color="blue" arc_background_color="gray" aria_label="Minutes" />
+                                    </div>
+                                </td>
+                                <td></td>
+                                <td>
+                                    <div class="clock-center">
+                                        <ClockCircularSlider value=seconds_slider on_change=on_seconds_change
+                                            arc_color="#690" arc_background_color="gray" aria_label="Seconds" />
+                                    </div>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>
+                                    <div class="clock-center">
+                                        <span class="clock-value">{display_minutes}</span>
+                                        <div class="clock-stepper">
+                                            <button type="button" class="clock-arrow-btn" aria-label="Increase minutes"
+                                                on:click=move |_| minutes.update(|minute| {
+                                                    *minute = (minute.floor() + 1.0) % 60.0;
+                                                })>
+                                                <LucideIcon icon=Icon::ChevronUp size=16 />
+                                            </button>
+                                            <button type="button" class="clock-arrow-btn" aria-label="Decrease minutes"
+                                                on:click=move |_| minutes.update(|minute| {
+                                                    let current = minute.floor();
+                                                    *minute = if current == 0.0 { 59.0 } else { current - 1.0 };
+                                                })>
+                                                <LucideIcon icon=Icon::ChevronDown size=16 />
+                                            </button>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="clock-center">
+                                        <span class="clock-value">":"</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="clock-center">
+                                        <span class="clock-value">{display_seconds}</span>
+                                        <div class="clock-stepper">
+                                            <button type="button" class="clock-arrow-btn" aria-label="Increase seconds"
+                                                on:click=move |_| seconds.update(|second| {
+                                                    *second = (second.floor() + 1.0) % 60.0;
+                                                })>
+                                                <LucideIcon icon=Icon::ChevronUp size=16 />
+                                            </button>
+                                            <button type="button" class="clock-arrow-btn" aria-label="Decrease seconds"
+                                                on:click=move |_| seconds.update(|second| {
+                                                    let current = second.floor();
+                                                    *second = if current == 0.0 { 59.0 } else { current - 1.0 };
+                                                })>
+                                                <LucideIcon icon=Icon::ChevronDown size=16 />
+                                            </button>
+                                        </div>
+                                    </div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="clock-modal-footer">
+                    <button type="button" class="btn btn-primary" style="margin-right: 12px;" on:click=accept>"OK"</button>
+                    <button type="button" class="btn btn-ghost" on:click=close>"Cancel"</button>
+                </div>
+            </div>
+            <div class="modal-backdrop" on:click=close></div>
+        </div>
+    }
+}
+
 #[component]
 fn DeleteAlarmModal(id: String) -> impl IntoView {
     let store = expect_context::<Store>();

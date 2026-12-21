@@ -725,6 +725,25 @@ fn snapshot_timers_dark_mobile() {
 }
 
 #[test]
+fn snapshot_timer_picker_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Timers;
+            app.timer_editor.title = "Tea".to_owned();
+            app.timer_editor.hours = 5;
+            app.timer_editor.minutes = 30;
+            app.timer_editor.seconds = 15;
+            app.open_timer_picker();
+        },
+        egui::vec2(390.0, 844.0),
+        "timer_picker_dark_mobile",
+    );
+}
+
+#[test]
 fn snapshot_stopwatch_saved_light_desktop() {
     let mut state = with_alarms(base_state(ColorMode::Light));
     let mut timer = Timer::new_stopwatch("Morning Run", vec![12_340, 61_230], 1_735_000_000_000);

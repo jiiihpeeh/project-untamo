@@ -2369,6 +2369,7 @@ impl UntamoApp {
         self.show_delete_device_modal(ctx, p);
         self.show_qr_pairing_modal(ctx, p);
         self.show_qr_login_modal(ctx, p);
+        self.show_timer_picker_modal(ctx, p);
         self.show_emoji_picker_modal(ctx, p);
     }
 }

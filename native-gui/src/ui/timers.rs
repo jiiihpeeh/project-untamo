@@ -647,22 +647,35 @@ impl UntamoApp {
                     let colon_width = text_width(ui, ":", theme::bold_font(22.0));
                     let spacing = 6.0;
                     let total = spin_width * 3.0 + colon_width * 2.0 + spacing * 4.0;
+                    let mut open_picker = false;
                     centered_row(ui, total, |ui| {
                         ui.spacing_mut().item_spacing.x = spacing;
-                        spinbox(ui, p, "Hours", &mut self.timer_editor.hours, 99, false);
+                        open_picker |= spinbox(
+                            ui,
+                            p,
+                            "Hours",
+                            &mut self.timer_editor.hours,
+                            u64::MAX,
+                            false,
+                        );
                         ui.label(
                             RichText::new(":")
                                 .font(theme::bold_font(22.0))
                                 .color(p.muted_text()),
                         );
-                        spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59, true);
+                        open_picker |=
+                            spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59, true);
                         ui.label(
                             RichText::new(":")
                                 .font(theme::bold_font(22.0))
                                 .color(p.muted_text()),
                         );
-                        spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59, true);
+                        open_picker |=
+                            spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59, true);
                     });
+                    if open_picker {
+                        self.open_timer_picker();
+                    }
                     ui.add_space(8.0);
                     widgets::label_bold(ui, p, "Devices");
                     let mut devices_to_toggle: Option<String> = None;
@@ -888,7 +901,15 @@ fn spin_step(value: &mut u64, max: u64, increment: bool, circular: bool) {
     }
 }
 
-fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64, circular: bool) {
+fn spinbox(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    value: &mut u64,
+    max: u64,
+    circular: bool,
+) -> bool {
+    let mut open_picker = false;
     ui.allocate_ui_with_layout(
         vec2(46.0, 116.0),
         Layout::top_down(egui::Align::Center),
@@ -898,11 +919,20 @@ fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64, cir
                 spin_step(value, max, true, circular);
             }
             ui.add_space(2.0);
-            ui.label(
-                RichText::new(format!("{:02}", *value))
-                    .font(theme::semibold_font(22.0))
-                    .color(p.base_content),
+            let number = ui.add(
+                egui::Label::new(
+                    RichText::new(format!("{:02}", *value))
+                        .font(theme::semibold_font(22.0))
+                        .color(p.base_content),
+                )
+                .sense(Sense::click()),
             );
+            if number
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                open_picker = true;
+            }
             ui.add_space(2.0);
             if widgets::button(ui, p, "-", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
                 spin_step(value, max, false, circular);
@@ -915,6 +945,7 @@ fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64, cir
             );
         },
     );
+    open_picker
 }
 
 fn timer_device_names(timer: &Timer, devices: &[Device]) -> String {
@@ -971,5 +1002,11 @@ mod tests {
         assert_eq!(hours, 99);
         spin_step(&mut hours, 99, false, false);
         assert_eq!(hours, 98);
+
+        let mut hours = u64::MAX;
+        spin_step(&mut hours, u64::MAX, true, false);
+        assert_eq!(hours, u64::MAX);
+        spin_step(&mut hours, u64::MAX, false, false);
+        assert_eq!(hours, u64::MAX - 1);
     }
 }

@@ -1,5 +1,5 @@
 use chrono::{Datelike, Local};
-use eframe::egui::{self, Color32, Context, Pos2, RichText, Sense, Shape, Stroke, Ui};
+use eframe::egui::{self, Align2, Color32, Context, Pos2, RichText, Sense, Shape, Stroke, Ui};
 
 use crate::app::UntamoApp;
 use crate::ui::icons::Icon;
@@ -295,7 +295,316 @@ fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32, suffix: Option<&str
     });
 }
 
+const HOUR_RULER_STEP: f32 = 28.0;
+const HOUR_RULER_HEIGHT: f32 = 68.0;
+
+fn timer_unit_control(ui: &mut Ui, p: &Palette, value: &mut f32, max: Option<u64>) {
+    let display = match max {
+        Some(max) => (*value).floor().clamp(0.0, max as f32) as u64,
+        None => (*value).round().max(0.0) as u64,
+    };
+    let label = format!("{display:02}");
+    let button_height = spin_button_height(ui, &label);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.label(
+            RichText::new(label)
+                .font(theme::bold_font(32.0))
+                .color(p.base_content),
+        );
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            if widgets::icon_button_natural_sized(
+                ui,
+                p,
+                Icon::ChevronUp,
+                ButtonVariant::Default,
+                ButtonSize::Sm,
+                SPIN_BUTTON_ICON_SIZE,
+                button_height,
+            )
+            .clicked()
+            {
+                *value = match max {
+                    Some(max) => (display.saturating_add(1) % (max + 1)) as f32,
+                    None => display.saturating_add(1) as f32,
+                };
+            }
+            if widgets::icon_button_natural_sized(
+                ui,
+                p,
+                Icon::ChevronDown,
+                ButtonVariant::Default,
+                ButtonSize::Sm,
+                SPIN_BUTTON_ICON_SIZE,
+                button_height,
+            )
+            .clicked()
+            {
+                *value = match max {
+                    Some(max) => {
+                        if display == 0 {
+                            max as f32
+                        } else {
+                            (display - 1) as f32
+                        }
+                    }
+                    None => display.saturating_sub(1) as f32,
+                };
+            }
+        });
+    });
+}
+
+/// Infinite, non-circular horizontal ruler for hours. Dragging left or
+/// scrolling increases the value without wrapping or clamping to 24/99.
+fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
+    let width = ui.available_width().clamp(220.0, 320.0);
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(width, HOUR_RULER_HEIGHT),
+        Sense::click_and_drag(),
+    );
+    let center_x = rect.center().x;
+    if response.dragged() {
+        let delta = response.drag_delta().x;
+        if delta != 0.0 {
+            *value = (*value - delta / HOUR_RULER_STEP).max(0.0);
+        }
+    }
+    if response.drag_stopped() {
+        *value = value.round().max(0.0);
+    }
+    if response.clicked()
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        *value = (*value + (pos.x - center_x) / HOUR_RULER_STEP)
+            .round()
+            .max(0.0);
+    }
+    if response.hovered() {
+        let wheel: f32 = ui.input(|input| {
+            input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::MouseWheel { delta, .. } => Some(delta.y + delta.x),
+                    _ => None,
+                })
+                .sum()
+        });
+        if wheel != 0.0 {
+            *value = (*value + wheel / HOUR_RULER_STEP).round().max(0.0);
+        }
+    }
+    if response.hovered() || response.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, egui::CornerRadius::same(8), p.base_200);
+        let clipped = painter.with_clip_rect(rect);
+        let center_value = value.round().max(0.0) as i64;
+        let base = value.floor() as i64;
+        for tick in (base - 12).max(0)..=(base + 12) {
+            let x = center_x + (tick as f32 - *value) * HOUR_RULER_STEP;
+            if x < rect.left() - HOUR_RULER_STEP || x > rect.right() + HOUR_RULER_STEP {
+                continue;
+            }
+            let selected = tick == center_value;
+            let color = if selected { p.primary } else { p.muted_text() };
+            clipped.line_segment(
+                [
+                    egui::pos2(x, rect.center().y + 2.0),
+                    egui::pos2(x, rect.bottom() - 10.0),
+                ],
+                Stroke::new(if selected { 2.0 } else { 1.5 }, color),
+            );
+            clipped.text(
+                egui::pos2(x, rect.top() + 20.0),
+                Align2::CENTER_CENTER,
+                format!("{tick:02}"),
+                theme::semibold_font(if selected { 15.0 } else { 12.0 }),
+                color,
+            );
+        }
+        clipped.line_segment(
+            [
+                egui::pos2(center_x, rect.center().y - 2.0),
+                egui::pos2(center_x, rect.bottom() - 6.0),
+            ],
+            Stroke::new(2.0, p.primary),
+        );
+        clipped.circle_filled(egui::pos2(center_x, rect.bottom() - 6.0), 3.0, p.primary);
+    }
+}
+
 impl UntamoApp {
+    pub(crate) fn open_timer_picker(&mut self) {
+        self.timer_editor.picker_open = true;
+        self.timer_editor.picker_hours = self.timer_editor.hours as f32;
+        self.timer_editor.picker_minutes = self.timer_editor.minutes as f32;
+        self.timer_editor.picker_seconds = self.timer_editor.seconds as f32;
+    }
+
+    pub(crate) fn show_timer_picker_modal(&mut self, ctx: &Context, p: &Palette) {
+        if !self.timer_editor.picker_open {
+            return;
+        }
+        if self.route != crate::ui::state::Route::Timers {
+            self.timer_editor.picker_open = false;
+            return;
+        }
+        let mut hours = self.timer_editor.picker_hours.max(0.0);
+        let mut minutes = self.timer_editor.picker_minutes;
+        let mut seconds = self.timer_editor.picker_seconds;
+        let mut accepted = false;
+        let outcome = widgets::modal(ctx, p, "timer-picker", "Set Timer", 400.0, 480.0, |ui| {
+            let mut close = false;
+            let group_w = number_group_width(ui, "00");
+            let col_w = SLIDER_SIZE.max(group_w);
+            let colon_col_w = 32.0;
+            let table_width = col_w * 2.0 + colon_col_w;
+
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 0.0),
+                egui::Layout::top_down(egui::Align::Center).with_main_align(egui::Align::Min),
+                |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+
+                    ui.label(
+                        RichText::new("Hours")
+                            .font(theme::regular_font(12.0))
+                            .color(p.muted_text()),
+                    );
+                    ui.add_space(4.0);
+                    timer_unit_control(ui, p, &mut hours, None);
+                    ui.add_space(4.0);
+                    hour_ruler(ui, p, &mut hours);
+                    ui.add_space(14.0);
+
+                    // Minutes / seconds keep the circular Set Time sliders.
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(table_width, SLIDER_SIZE),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(table_width);
+                            ui.set_height(SLIDER_SIZE);
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(col_w, SLIDER_SIZE),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(col_w);
+                                    ui.set_height(SLIDER_SIZE);
+                                    ui.add_space(((col_w - SLIDER_SIZE) / 2.0).max(0.0));
+                                    circular_slider(
+                                        ui,
+                                        &mut minutes,
+                                        60.0,
+                                        MINUTES_ARC_COLOR,
+                                        MINUTES_BG_COLOR,
+                                    );
+                                },
+                            );
+                            ui.add_space(colon_col_w);
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(col_w, SLIDER_SIZE),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(col_w);
+                                    ui.set_height(SLIDER_SIZE);
+                                    ui.add_space(((col_w - SLIDER_SIZE) / 2.0).max(0.0));
+                                    circular_slider(
+                                        ui,
+                                        &mut seconds,
+                                        60.0,
+                                        HOURS_ARC_COLOR,
+                                        MINUTES_BG_COLOR,
+                                    );
+                                },
+                            );
+                        },
+                    );
+                    ui.add_space(6.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(table_width, 0.0),
+                        egui::Layout::left_to_right(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(table_width);
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(col_w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(col_w);
+                                    ui.add_space(((col_w - group_w) / 2.0).max(0.0));
+                                    timer_unit_control(ui, p, &mut minutes, Some(59));
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(colon_col_w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_width(colon_col_w);
+                                    let colon_w = ui
+                                        .painter()
+                                        .layout_no_wrap(
+                                            ":".to_owned(),
+                                            theme::bold_font(30.0),
+                                            Color32::WHITE,
+                                        )
+                                        .size()
+                                        .x;
+                                    ui.add_space(((colon_col_w - colon_w) / 2.0).max(0.0));
+                                    ui.label(
+                                        RichText::new(":")
+                                            .font(theme::bold_font(30.0))
+                                            .color(p.base_content),
+                                    );
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(col_w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(col_w);
+                                    ui.add_space(((col_w - group_w) / 2.0).max(0.0));
+                                    timer_unit_control(ui, p, &mut seconds, Some(59));
+                                },
+                            );
+                        },
+                    );
+                },
+            );
+            ui.add_space(12.0);
+            widgets::modal_actions(ui, |ui| {
+                if widgets::button(ui, p, "OK", ButtonVariant::Primary, ButtonSize::Md).clicked() {
+                    accepted = true;
+                    close = true;
+                }
+                if widgets::button(ui, p, "Cancel", ButtonVariant::Ghost, ButtonSize::Md).clicked()
+                {
+                    close = true;
+                }
+            });
+            close
+        });
+        let closed = outcome.close || outcome.inner;
+        if closed {
+            if accepted {
+                self.timer_editor.hours = hours.round().max(0.0) as u64;
+                self.timer_editor.minutes = (minutes.floor() as i64).clamp(0, 59) as u64;
+                self.timer_editor.seconds = (seconds.floor() as i64).clamp(0, 59) as u64;
+            }
+            self.timer_editor.picker_open = false;
+        } else {
+            self.timer_editor.picker_hours = hours;
+            self.timer_editor.picker_minutes = minutes;
+            self.timer_editor.picker_seconds = seconds;
+        }
+    }
+
     pub(crate) fn open_time_picker(&mut self) {
         let time = self.alarm_editor.alarm.time;
         self.alarm_editor.picker_hours = time[0] as f32;

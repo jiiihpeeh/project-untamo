@@ -471,6 +471,21 @@ body.dark {
   filter: drop-shadow(0 0 5px rgb(0 0 0 / 0.25));
 }
 
+.infinite-hour-ruler {
+  display: block;
+  touch-action: none;
+  cursor: ew-resize;
+  user-select: none;
+  color: var(--color-base-content);
+}
+.infinite-hour-ruler .ruler-center {
+  stroke: var(--color-primary);
+  stroke-width: 2;
+}
+.infinite-hour-ruler .ruler-center-dot {
+  fill: var(--color-primary);
+}
+
 /* Dropdown menus should not render menu items as default blue underlined links. */
 .menu a,
 .menu button {
