@@ -337,10 +337,11 @@ fn load_state() -> WebState {
     let Some(storage) = storage() else {
         return WebState::default();
     };
-    let Ok(Some(raw)) = storage.get_item("store") else {
-        return WebState::default();
-    };
-    let mut state = serde_json::from_str::<StoredEnvelope>(&raw)
+    let mut state = storage
+        .get_item("store")
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<StoredEnvelope>(&raw).ok())
         .map(|envelope| envelope.state)
         .unwrap_or_default();
     if let Ok(Some(theme)) = storage.get_item("ui-theme")

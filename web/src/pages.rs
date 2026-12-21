@@ -39,7 +39,12 @@ pub fn LoginPage() -> impl IntoView {
 
     view! {
         <div>
-            <form on:submit=move |ev| { ev.prevent_default(); }>
+            <form on:submit=move |ev| {
+                ev.prevent_default();
+                if can_submit() {
+                    store.login(email.get(), password.get());
+                }
+            }>
                 <div
                     class=move || if light() { "UserForm" } else { "UserFormDark" }
                     style="width: min(500px, 90vw); margin: 35% auto 0 auto;"
@@ -53,6 +58,7 @@ pub fn LoginPage() -> impl IntoView {
                                 class="input input-bordered w-full"
                                 type="email"
                                 id="email"
+                                autocomplete="email"
                                 prop:value=move || email.get()
                                 on:input=move |ev| email.set(input_value(&ev))
                             />
@@ -65,22 +71,18 @@ pub fn LoginPage() -> impl IntoView {
                                 class="input input-bordered w-full"
                                 type="password"
                                 id="password"
+                                autocomplete="current-password"
                                 prop:value=move || password.get()
                                 on:input=move |ev| password.set(input_value(&ev))
                             />
                         </div>
                         <div class="divider my-1"></div>
                         <button
-                            type="button"
+                            type="submit"
                             id="submit"
                             class=move || format!("btn {}", submit_button_class(light()))
                             style="margin-top: 1%; margin-bottom: 1%;"
                             disabled=move || !can_submit()
-                            on:click=move |_| {
-                                if can_submit() {
-                                    store.login(email.get(), password.get());
-                                }
-                            }
                         >
                             "Log In"
                         </button>
@@ -179,7 +181,7 @@ pub fn RegisterPage() -> impl IntoView {
         });
     });
 
-    let submit = move |_| {
+    let submit = Callback::new(move |_: ()| {
         if !match_ok() {
             return;
         }
@@ -201,39 +203,45 @@ pub fn RegisterPage() -> impl IntoView {
                 Err(error) => store.toast(ToastKind::Error, "Registration", error.message),
             }
         });
-    };
+    });
 
     view! {
-        <div
+        <form
             class=move || if light() { "UserForm" } else { "UserFormDark" }
             style="width: min(500px, 90vw); margin: 30% auto 0 auto;"
+            on:submit=move |ev| {
+                ev.prevent_default();
+                if match_ok() && form_pass.get_untracked() != Some(false) {
+                    submit.run(());
+                }
+            }
         >
             <div style="width: 95%; margin: 0 auto; padding: 16px 0;">
                 <div class="form-control">
                     <label class="label" for="firstName"><span class="label-text">"First name (Optional)"</span></label>
-                    <input class="input input-bordered w-full" id="firstName" type="text"
+                    <input class="input input-bordered w-full" id="firstName" type="text" autocomplete="given-name"
                         prop:value=move || first_name.get()
                         on:input=move |ev| first_name.set(input_value(&ev)) />
                 </div>
                 <div class="form-control">
                     <label class="label" for="lastName"><span class="label-text">"Last name (Optional)"</span></label>
-                    <input class="input input-bordered w-full" id="lastName" type="text"
+                    <input class="input input-bordered w-full" id="lastName" type="text" autocomplete="family-name"
                         prop:value=move || last_name.get()
                         on:input=move |ev| last_name.set(input_value(&ev)) />
                 </div>
                 <div class="form-control">
                     <label class="label" for="registerEmail"><span class="label-text">"Email (Required)"</span></label>
-                    <input class="input input-bordered w-full" id="registerEmail" type="email"
+                    <input class="input input-bordered w-full" id="registerEmail" type="email" autocomplete="email"
                         prop:value=move || email.get()
                         on:input=move |ev| email.set(input_value(&ev)) />
                 </div>
                 <div class="form-control">
                     <label class="label" for="registerPassword"><span class="label-text">"Password"</span></label>
-                    <div class="flex items-center gap-0">
-                        <input class="input input-bordered flex-1" id="registerPassword" type="password"
+                    <div class="input-group">
+                        <input class="input input-bordered flex-1" id="registerPassword" type="password" autocomplete="new-password"
                             prop:value=move || password.get()
                             on:input=move |ev| password.set(input_value(&ev)) />
-                        <span class="input input-bordered flex items-center justify-center px-3">
+                        <span class="input-addon">
                             {move || if password.get().len() > 5 && form_pass.get() == Some(true) {
                                 view! { <span class="text-success"><LucideIcon icon=Icon::CheckCircle size=16 /></span> }.into_any()
                             } else {
@@ -244,11 +252,11 @@ pub fn RegisterPage() -> impl IntoView {
                 </div>
                 <div class="form-control">
                     <label class="label" for="confirmPassword"><span class="label-text">"Confirm Password"</span></label>
-                    <div class="flex items-center gap-0">
-                        <input class="input input-bordered flex-1" id="confirmPassword" type="password"
+                    <div class="input-group">
+                        <input class="input input-bordered flex-1" id="confirmPassword" type="password" autocomplete="new-password"
                             prop:value=move || confirm.get()
                             on:input=move |ev| confirm.set(input_value(&ev)) />
-                        <span class="input input-bordered flex items-center justify-center px-3">
+                        <span class="input-addon">
                             {move || if match_ok() {
                                 view! { <span class="text-success"><LucideIcon icon=Icon::CheckCircle size=16 /></span> }.into_any()
                             } else {
@@ -263,22 +271,24 @@ pub fn RegisterPage() -> impl IntoView {
                         prop:value=move || question.get()
                         on:input=move |ev| question.set(input_value(&ev)) />
                 </div>
-                <button
-                    class="btn btn-primary"
-                    style="margin: 5px;"
-                    disabled=move || !match_ok() || form_pass.get() == Some(false)
-                    on:click=submit
-                >
-                    "Register"
-                </button>
-                <button
-                    class="btn btn-ghost"
-                    on:click=move |_| store.navigate(Route::Login)
-                >
-                    "Back to Log In"
-                </button>
+                <div class="flex items-center gap-2 mt-2">
+                    <button
+                        type="submit"
+                        class="btn btn-primary"
+                        disabled=move || !match_ok() || form_pass.get() == Some(false)
+                    >
+                        "Register"
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-ghost"
+                        on:click=move |_| store.navigate(Route::Login)
+                    >
+                        "Back to Log In"
+                    </button>
+                </div>
             </div>
-        </div>
+        </form>
     }
 }
 
@@ -353,7 +363,17 @@ pub fn ResetPasswordPage() -> impl IntoView {
     };
 
     view! {
-        <form on:submit=move |ev| ev.prevent_default()>
+        <form on:submit=move |ev| {
+            ev.prevent_default();
+            if can_submit() {
+                store.reset_password(ResetPasswordRequest {
+                    email: email.get(),
+                    password: password.get(),
+                    confirm_password: confirm.get(),
+                    password_reset_token: token.get(),
+                });
+            }
+        }>
             <div
                 class=move || if light() { "UserForm" } else { "UserFormDark" }
                 style="width: min(500px, 90vw); margin: 35% auto 0 auto;"
@@ -361,20 +381,20 @@ pub fn ResetPasswordPage() -> impl IntoView {
                 <div style="width: 95%; margin: 0 auto; padding: 16px 0;">
                     <div class="form-control">
                         <label class="label" for="resetEmail"><span class="label-text">"Email"</span></label>
-                        <input class="input input-bordered w-full" id="resetEmail" type="email"
+                        <input class="input input-bordered w-full" id="resetEmail" type="email" autocomplete="email"
                             prop:value=move || email.get()
                             on:input=move |ev| email.set(input_value(&ev)) />
                     </div>
                     <div class="form-control">
                         <label class="label" for="resetPassword"><span class="label-text">"Password"</span></label>
-                        <input class="input input-bordered w-full" id="resetPassword" type="password"
+                        <input class="input input-bordered w-full" id="resetPassword" type="password" autocomplete="new-password"
                             prop:value=move || password.get()
                             on:input=move |ev| password.set(input_value(&ev)) />
                     </div>
                     <div class="divider my-1"></div>
                     <div class="form-control">
                         <label class="label" for="resetConfirm"><span class="label-text">"Confirm Password"</span></label>
-                        <input class="input input-bordered w-full" id="resetConfirm" type="password"
+                        <input class="input input-bordered w-full" id="resetConfirm" type="password" autocomplete="new-password"
                             prop:value=move || confirm.get()
                             on:input=move |ev| confirm.set(input_value(&ev)) />
                     </div>
@@ -385,30 +405,32 @@ pub fn ResetPasswordPage() -> impl IntoView {
                             on:input=move |ev| token.set(input_value(&ev)) />
                     </div>
                     <div class="divider my-1"></div>
-                    <button
-                        type="button"
-                        class=move || format!("btn {}", submit_button_class(light()))
-                        disabled=move || !can_submit()
-                        on:click=move |_| {
-                            if can_submit() {
-                                store.reset_password(ResetPasswordRequest {
-                                    email: email.get(),
-                                    password: password.get(),
-                                    confirm_password: confirm.get(),
-                                    password_reset_token: token.get(),
-                                });
+                    <div class="flex items-center gap-2 mt-2">
+                        <button
+                            type="button"
+                            class=move || format!("btn {}", submit_button_class(light()))
+                            disabled=move || !can_submit()
+                            on:click=move |_| {
+                                if can_submit() {
+                                    store.reset_password(ResetPasswordRequest {
+                                        email: email.get(),
+                                        password: password.get(),
+                                        confirm_password: confirm.get(),
+                                        password_reset_token: token.get(),
+                                    });
+                                }
                             }
-                        }
-                    >
-                        "Reset Password"
-                    </button>
-                    <button
-                        type="button"
-                        class=move || format!("btn {}", submit_button_class(light()))
-                        on:click=move |_| store.navigate(Route::Login)
-                    >
-                        "Back to LogIn"
-                    </button>
+                        >
+                            "Reset Password"
+                        </button>
+                        <button
+                            type="button"
+                            class=move || format!("btn {}", submit_button_class(light()))
+                            on:click=move |_| store.navigate(Route::Login)
+                        >
+                            "Back to LogIn"
+                        </button>
+                    </div>
                 </div>
             </div>
         </form>
@@ -581,7 +603,7 @@ pub fn AlarmsPage() -> impl IntoView {
                     };
                     let active = alarm.active;
                     view! {
-                        <div class="card shadow-sm mb-1" id=format!("alarmCardContainer-{index}")
+                        <div class="card shadow-sm mb-1 alarm-card" id=format!("alarmCardContainer-{index}")
                             style=format!("background-color: {bg}; margin-bottom: 8px;")>
                             <div class="card-body p-2">
                                 <div class="text-sm">

@@ -443,8 +443,7 @@ fn AlarmEditorForm() -> impl IntoView {
                                     let label = *label;
                                     view! {
                                         <button type="button"
-                                            class=if active { "btn btn-xs btn-success" } else { "btn btn-xs" }
-                                            style=if active { "background-color: green; color: white; border-color: black;" } else { "background-color: #6b7280; color: white; border-color: black;" }
+                                            class=if active { "btn btn-xs weekday-toggle active" } else { "btn btn-xs weekday-toggle" }
                                             on:click=move |_| {
                                                 store.data.update(|data| data.editor.weekdays ^= 1 << index);
                                             }
@@ -932,38 +931,163 @@ fn PressSnoozeSlider() -> impl IntoView {
     }
 }
 
+fn normalize_hex(value: &str) -> Option<String> {
+    let trimmed = value.trim().trim_start_matches('#');
+    let expanded = match trimmed.len() {
+        3 => trimmed.chars().flat_map(|ch| [ch, ch]).collect::<String>(),
+        6 => trimmed.to_owned(),
+        _ => return None,
+    };
+    if !expanded.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("#{}", expanded.to_ascii_lowercase()))
+}
+
+fn hex_to_rgb(value: &str) -> Option<(u8, u8, u8)> {
+    let normalized = normalize_hex(value)?;
+    let red = u8::from_str_radix(&normalized[1..3], 16).ok()?;
+    let green = u8::from_str_radix(&normalized[3..5], 16).ok()?;
+    let blue = u8::from_str_radix(&normalized[5..7], 16).ok()?;
+    Some((red, green, blue))
+}
+
+fn rgb_to_hsl(red: u8, green: u8, blue: u8) -> (f64, f64, f64) {
+    let r = red as f64 / 255.0;
+    let g = green as f64 / 255.0;
+    let b = blue as f64 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let lightness = (max + min) / 2.0;
+    let delta = max - min;
+    if delta.abs() < f64::EPSILON {
+        return (0.0, 0.0, lightness * 100.0);
+    }
+    let saturation = delta / (1.0 - (2.0 * lightness - 1.0).abs());
+    let hue = if max == r {
+        60.0 * (((g - b) / delta) % 6.0)
+    } else if max == g {
+        60.0 * (((b - r) / delta) + 2.0)
+    } else {
+        60.0 * (((r - g) / delta) + 4.0)
+    };
+    let hue = if hue < 0.0 { hue + 360.0 } else { hue };
+    (hue, saturation.clamp(0.0, 1.0) * 100.0, lightness * 100.0)
+}
+
+fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> (u8, u8, u8) {
+    let h = ((hue % 360.0) + 360.0) % 360.0;
+    let s = (saturation / 100.0).clamp(0.0, 1.0);
+    let l = (lightness / 100.0).clamp(0.0, 1.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match h as u32 / 60 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    (
+        ((r + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+fn hsl_to_hex(hue: f64, saturation: f64, lightness: f64) -> String {
+    let (r, g, b) = hsl_to_rgb(hue, saturation, lightness);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn hex_to_hsl(value: &str) -> (f64, f64, f64) {
+    match hex_to_rgb(value) {
+        Some((r, g, b)) => rgb_to_hsl(r, g, b),
+        None => (0.0, 0.0, 0.0),
+    }
+}
+
+fn contrast_text(value: &str) -> &'static str {
+    let Some((r, g, b)) = hex_to_rgb(value) else {
+        return "#111827";
+    };
+    let luminance = (0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64) / 255.0;
+    if luminance > 0.6 {
+        "#111827"
+    } else {
+        "#ffffff"
+    }
+}
+
+fn card_color(store: Store, field: &str) -> String {
+    store.data.with_untracked(|data| match field {
+        "even" => data.state.card_colors.even.clone(),
+        "odd" => data.state.card_colors.odd.clone(),
+        "inactive" => data.state.card_colors.inactive.clone(),
+        _ => data.state.card_colors.background.clone(),
+    })
+}
+
 #[component]
 fn AlarmColorsModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let selected = RwSignal::new("odd".to_owned());
     let scheme_name = RwSignal::new(String::new());
+    let hue = RwSignal::new(0.0f64);
+    let saturation = RwSignal::new(0.0f64);
+    let lightness = RwSignal::new(0.0f64);
+    let hex_value = RwSignal::new(String::new());
     let close = move || store.close_modal();
-    let color = move || {
-        let field = selected.get();
-        store.data.with(|data| match field.as_str() {
-            "even" => data.state.card_colors.even.clone(),
-            "odd" => data.state.card_colors.odd.clone(),
-            "inactive" => data.state.card_colors.inactive.clone(),
-            _ => data.state.card_colors.background.clone(),
-        })
-    };
+
+    let sync_from_store = Callback::new(move |_: ()| {
+        let field = selected.get_untracked();
+        let color = card_color(store, &field);
+        let normalized = normalize_hex(&color).unwrap_or_else(|| "#000000".to_owned());
+        let (h, s, l) = hex_to_hsl(&normalized);
+        hue.set(h);
+        saturation.set(s);
+        lightness.set(l);
+        hex_value.set(normalized);
+    });
+
+    Effect::new(move |_| {
+        selected.get();
+        sync_from_store.run(());
+    });
+
+    let apply_hsl = Callback::new(move |_: ()| {
+        let hex = hsl_to_hex(
+            hue.get_untracked(),
+            saturation.get_untracked(),
+            lightness.get_untracked(),
+        );
+        let field = selected.get_untracked();
+        store.set_card_color_field(&field, hex.clone());
+        hex_value.set(hex);
+    });
+
     let swatch = move |field: &'static str, label: &'static str| {
         let field_value = field.to_owned();
-        let bg = store.data.with(|data| match field {
-            "even" => data.state.card_colors.even.clone(),
-            "odd" => data.state.card_colors.odd.clone(),
-            "inactive" => data.state.card_colors.inactive.clone(),
-            _ => data.state.card_colors.background.clone(),
-        });
         view! {
             <button type="button"
-                class=move || if selected.get() == field { "btn w-48 ring-2 ring-primary" } else { "btn w-48" }
-                style=format!("background-color: {bg};")
+                class=move || if selected.get() == field { "btn w-full ring-2 ring-primary" } else { "btn w-full" }
+                style=move || {
+                    let background = store.data.with(|data| match field {
+                        "even" => data.state.card_colors.even.clone(),
+                        "odd" => data.state.card_colors.odd.clone(),
+                        "inactive" => data.state.card_colors.inactive.clone(),
+                        _ => data.state.card_colors.background.clone(),
+                    });
+                    format!("background-color: {background}; color: {};", contrast_text(&background))
+                }
                 on:click=move |_| selected.set(field_value.clone())>
                 {label}
             </button>
         }
     };
+
     let save_valid = move || {
         let name = scheme_name.get();
         let trimmed = name.trim();
@@ -992,52 +1116,119 @@ fn AlarmColorsModal() -> impl IntoView {
             String::new()
         }
     };
+
     view! {
         <div class="modal modal-open" style="z-index: 1010;">
-            <div class="modal-box">
+            <div class="modal-box" style="max-width: min(760px, 92vw);">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
                 </button>
                 <h3 class="font-bold text-lg mb-4">"Set Alarm Colors"</h3>
                 <div class="flex gap-4 flex-wrap">
-                    <div class="flex flex-col gap-2 items-center">
-                        <input type="color" class="input input-bordered w-20 h-12"
-                            prop:value=color
-                            on:input=move |ev| {
-                                let value = input_value(&ev);
+                    <div class="flex flex-col gap-2" style="flex: 1 1 280px; min-width: 240px;">
+                        <div class="rounded-box border"
+                            style=move || {
                                 let field = selected.get();
-                                store.set_card_color_field(&field, value);
-                            } />
-                        <div class="flex flex-col gap-2 items-center mt-2">
-                            <input class="input input-bordered w-full" type="text" placeholder="Scheme name"
-                                prop:value=move || scheme_name.get()
-                                on:input=move |ev| scheme_name.set(input_value(&ev)) />
-                            {move || {
-                                let info = name_info();
-                                if info.is_empty() { None } else {
-                                    Some(view! { <p class="text-error text-xs">{info}</p> })
-                                }
-                            }}
-                            <button class=move || if name_exists() { "btn btn-sm w-full btn-error" } else { "btn btn-sm w-full btn-success" }
-                                disabled=move || !save_valid()
-                                on:click=move |_| {
-                                    let name = scheme_name.get().trim().to_owned();
-                                    if save_valid() {
-                                        store.save_color_scheme(name);
-                                        scheme_name.set(String::new());
+                                let background = store.data.with(|data| match field.as_str() {
+                                    "even" => data.state.card_colors.even.clone(),
+                                    "odd" => data.state.card_colors.odd.clone(),
+                                    "inactive" => data.state.card_colors.inactive.clone(),
+                                    _ => data.state.card_colors.background.clone(),
+                                });
+                                format!("background-color: {background}; height: 112px; width: 100%; border-color: var(--untamo-input-border, #cbd5e1);")
+                            }>
+                        </div>
+                        <div class="form-control">
+                            <label class="label"><span class="label-text">"Hue"</span></label>
+                            <input type="range" class="color-slider" min="0" max="360" step="1"
+                                style="background: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);"
+                                prop:value=move || format!("{:.0}", hue.get())
+                                on:input=move |ev| {
+                                    if let Ok(value) = input_value(&ev).parse::<f64>() {
+                                        hue.set(value);
+                                        apply_hsl.run(());
                                     }
-                                }>
-                                {move || if name_exists() { "Overwrite" } else { "Save Theme" }}
-                            </button>
+                                } />
+                        </div>
+                        <div class="form-control">
+                            <label class="label"><span class="label-text">"Saturation"</span></label>
+                            <input type="range" class="color-slider" min="0" max="100" step="1"
+                                style=move || format!(
+                                    "background: linear-gradient(to right, hsl({} 0% {}%), hsl({} 100% {}%));",
+                                    hue.get(), lightness.get(), hue.get(), lightness.get()
+                                )
+                                prop:value=move || format!("{:.0}", saturation.get())
+                                on:input=move |ev| {
+                                    if let Ok(value) = input_value(&ev).parse::<f64>() {
+                                        saturation.set(value);
+                                        apply_hsl.run(());
+                                    }
+                                } />
+                        </div>
+                        <div class="form-control">
+                            <label class="label"><span class="label-text">"Lightness"</span></label>
+                            <input type="range" class="color-slider" min="0" max="100" step="1"
+                                style=move || format!(
+                                    "background: linear-gradient(to right, hsl({} {}% 0%), hsl({} {}% 50%), hsl({} {}% 100%));",
+                                    hue.get(), saturation.get(), hue.get(), saturation.get(), hue.get(), saturation.get()
+                                )
+                                prop:value=move || format!("{:.0}", lightness.get())
+                                on:input=move |ev| {
+                                    if let Ok(value) = input_value(&ev).parse::<f64>() {
+                                        lightness.set(value);
+                                        apply_hsl.run(());
+                                    }
+                                } />
+                        </div>
+                        <div class="form-control">
+                            <label class="label"><span class="label-text">"Hex"</span></label>
+                            <input class="input input-bordered w-full" type="text" placeholder="#ffff9d"
+                                prop:value=move || hex_value.get()
+                                on:input=move |ev| {
+                                    let value = input_value(&ev);
+                                    hex_value.set(value.clone());
+                                    if let Some(normalized) = normalize_hex(&value) {
+                                        let (h, s, l) = hex_to_hsl(&normalized);
+                                        hue.set(h);
+                                        saturation.set(s);
+                                        lightness.set(l);
+                                        let field = selected.get_untracked();
+                                        store.set_card_color_field(&field, normalized);
+                                    }
+                                } />
                         </div>
                     </div>
-                    <div class="flex flex-col gap-2">
+                    <div class="flex flex-col gap-2" style="flex: 1 1 220px; min-width: 200px;">
                         {swatch("odd", "Odd")}
                         {swatch("even", "Even")}
                         {swatch("inactive", "Inactive")}
                         {swatch("background", "Background")}
+                        <button type="button" class="btn w-full"
+                            on:click=move |_| {
+                                store.set_default_card_colors();
+                                sync_from_store.run(());
+                            }>"Default"</button>
                         <hr class="my-1" />
-                        <button type="button" class="btn w-48" on:click=move |_| store.set_default_card_colors()>"Default"</button>
+                        <input class="input input-bordered w-full" type="text" placeholder="Scheme name"
+                            prop:value=move || scheme_name.get()
+                            on:input=move |ev| scheme_name.set(input_value(&ev)) />
+                        {move || {
+                            let info = name_info();
+                            if info.is_empty() { None } else {
+                                Some(view! { <p class="text-error text-xs">{info}</p> })
+                            }
+                        }}
+                        <button class=move || if name_exists() { "btn btn-sm w-full btn-error" } else { "btn btn-sm w-full btn-success" }
+                            disabled=move || !save_valid()
+                            on:click=move |_| {
+                                let name = scheme_name.get().trim().to_owned();
+                                if save_valid() {
+                                    store.save_color_scheme(name);
+                                    scheme_name.set(String::new());
+                                }
+                            }>
+                            {move || if name_exists() { "Overwrite" } else { "Save Theme" }}
+                        </button>
                     </div>
                 </div>
                 <div class="mt-4">
@@ -1050,11 +1241,15 @@ fn AlarmColorsModal() -> impl IntoView {
                                 let name_load = name.clone();
                                 let name_delete = name.clone();
                                 let locked = name == "Light" || name == "Dark";
+                                let background = colors.background.clone();
                                 view! {
                                     <div class="flex items-center gap-2">
                                         <button type="button" class="btn btn-sm flex-1 justify-start"
-                                            style=format!("background-color: {};", colors.background)
-                                            on:click=move |_| store.load_color_scheme(&name_load)>
+                                            style=format!("background-color: {background}; color: {};", contrast_text(&background))
+                                            on:click=move |_| {
+                                                store.load_color_scheme(&name_load);
+                                                sync_from_store.run(());
+                                            }>
                                             {name.clone()}
                                         </button>
                                         <button type="button" class="btn btn-xs btn-error" disabled=locked
