@@ -13,7 +13,7 @@ Date: 2026-12-19
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
 - [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
 - [x] Android host bring-up (`android/` + `android/build.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
-- [x] TypeScript frontend reference baseline: `egui/tests/reference/` now
+- [x] TypeScript frontend reference baseline: `native-gui/tests/reference/` now
       contains a reproducible Puppeteer capture script (`capture.mjs`), 13
       reference PNGs, `manifest.json`, and `README.md`. Captures cover login,
       alarms (light desktop/dark mobile), settings (light desktop/dark mobile),
@@ -38,7 +38,7 @@ Date: 2026-12-19
       Snapshot harness runs are serialized because concurrent wgpu/llvmpipe
       contexts can crash in-process. Update goldens with
       `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests` from
-      `egui/`. Also fixed alarm-card grid minimum widths so single device-name
+      `native-gui/`. Also fixed alarm-card grid minimum widths so single device-name
       words like "Desktop" are not split mid-word on narrow phones while dates
       wrap at spaces. Weekday selectors now use equal-width centered toggle
       columns like radio groups, and dark-mode inputs/auth forms use dedicated
@@ -120,7 +120,7 @@ Date: 2026-12-19
       Leptos release bundle. Remaining parity items and checklist:
       `LEPTOS_FRONTEND_TODO.md`.
 
-Goal: build an alternative native frontend in `egui/` that reproduces the live
+Goal: build an alternative native frontend in `native-gui/` that reproduces the live
 TypeScript frontend in `old_experiments/front/` **1:1 in looks and behaviour**, and ships as a
 native **Android** app with the same UI plus the platform integrations a
 browser cannot provide (background alarms, native audio, notifications, camera
@@ -189,7 +189,7 @@ sender (disabled unless configured).
     snapshot and reschedules the local alarm plan.
 - **Android-only background reliability is an intentional superset** of the
   browser frontend (see §6).
-- **Scope:** new `egui/` workspace (headless core + egui app), new
+- **Scope:** new `native-gui/` crate (headless core + egui app), new
   `deploy/autopush/` stack, additive push support in `backend/`; `old_experiments/front/`
   stays the web frontend, `old_experiments/back_go/` stays reference-only. Existing experiments
   in `old_experiments/iced-gui/` and `old_experiments/dioxus/` may be used for API/idea lookup, not copied as
@@ -293,7 +293,7 @@ core/                       # headless shared core: no egui/eframe/wgpu dependen
     push/                   # opt-in autopush client state machine
                             # (registration, FCM token update, check-in, unregister)
 
-egui/                       # untamo-egui package: eframe app (lib + desktop bin + Android cdylib)
+native-gui/                 # untamo-egui package: eframe app (lib + desktop bin + Android cdylib)
   Cargo.toml
   Cargo.lock                # commit lockfile (exception to root **/Cargo.lock ignore)
   build.rs
@@ -334,7 +334,7 @@ any window. `untamo-egui` re-exports/exposes a minimal JNI entry
 (`nativeSyncFromPush`) that runs `untamo-core`'s sync engine headlessly; the UI
 reads the updated snapshot on resume (or receives an event if running).
 
-Server/deployment additions outside `egui/`:
+Server/deployment additions outside `native-gui/`:
 
 ```text
 deploy/autopush/            # pinned autopush-rs compose + env template + reverse proxy notes
@@ -965,7 +965,7 @@ Android when logged in (record in `PARITY.md`).
 ### M0 — Baselines and risk spikes (do first)
 
 - [x] Run `old_experiments/front/` against a seeded `backend/` instance and capture a
-      Puppeteer reference baseline under `egui/tests/reference/` with
+      Puppeteer reference baseline under `native-gui/tests/reference/` with
       `capture.mjs`, `manifest.json`, and `README.md` (13 states: login,
       alarms, settings, device options, alarm editor, alarm colors, about,
       user menu, profile, add device, register across light/dark and
@@ -973,7 +973,7 @@ Android when logged in (record in `PARITY.md`).
       toasts/empty-error-offline states and 1440×900 / 844×390 viewports.
 - [ ] Extract computed DaisyUI/Tailwind tokens (colours, font sizes, line
       heights, paddings, radii, shadows, button/input/toggle/range/modal
-      dimensions) from the running TS app; write `egui/DESIGN_TOKENS.md`.
+      dimensions) from the running TS app; write `native-gui/DESIGN_TOKENS.md`.
 - [ ] Record API/WS transcript fixtures and `calcAlarmTime`/weekday/string
       fixtures from TS for parity tests.
 - [ ] **wgpu Android spike:** build a minimal eframe 0.38 GameActivity app with
@@ -1006,9 +1006,9 @@ Android when logged in (record in `PARITY.md`).
 ### M1 — Crate, theme, widget kit, shell
 
 - [ ] Scaffold the shared `core/` crate (`untamo-core`, headless,
-      no egui/eframe/wgpu) and `egui/` (lib + desktop bin +
+      no egui/eframe/wgpu) and `native-gui/` (lib + desktop bin +
       Android `cdylib`), feature split, `.gitignore` adjustments (allow
-      `egui/Cargo.lock`, ignore generated Android artifacts), `cargo fmt`/
+      `native-gui/Cargo.lock`, ignore generated Android artifacts), `cargo fmt`/
       clippy config, CI skeleton.
 - [ ] Desktop entry using wgpu renderer; window title/icon/min size; clean
       shutdown; `tracing` logging.
@@ -1474,7 +1474,7 @@ FCM requires Google Play services on the device.
 ### Commands (expected)
 
 ```sh
-cd egui
+cd native-gui
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
@@ -1571,7 +1571,7 @@ cd ../../backend && cargo test         # includes push unit/integration tests
 
 ## 9. Definition of done
 
-- [ ] `egui/` builds as desktop binary and Android APK/AAB using wgpu only.
+- [ ] `native-gui/` builds as desktop binary and Android APK/AAB using wgpu only.
 - [ ] Every §4 parity item is checked off or explicitly documented as a
       platform adaptation in `docs/PARITY.md`.
 - [ ] Golden/reference screenshot review passed for desktop and mobile layouts
@@ -1621,5 +1621,5 @@ Detailed protocol, compatibility matrix, and per-file checklist:
       `/api/update` payload measurement (563 JSON vs 439 CBOR bytes), desktop +
       Android builds, fmt/clippy/workspace tests. Known framework limitation:
       router-generated 405 HTML pages remain HTML despite `Accept: cbor`.
-- [x] Docs: update `README.md`, `docs/PARITY.md`, and this TODO; `egui/Cargo.lock`
+- [x] Docs: update `README.md`, `docs/PARITY.md`, and this TODO; `native-gui/Cargo.lock`
       updated (backend lockfile is gitignored).

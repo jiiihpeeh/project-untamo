@@ -2,7 +2,7 @@
 
 Baseline screenshots of the live `old_experiments/front/` (TypeScript + Preact + DaisyUI) UI
 captured with Puppeteer for visual comparison against the native `egui`
-goldens in `egui/tests/snapshots/`.
+goldens in `native-gui/tests/snapshots/`.
 
 ## Reproduce
 
@@ -20,7 +20,7 @@ goldens in `egui/tests/snapshots/`.
    ```bash
    UNTAMO_REF_FRONT=http://127.0.0.1:5192 \
    UNTAMO_REF_SERVER=http://127.0.0.1:3002 \
-   node egui/tests/reference/capture.mjs
+   node native-gui/tests/reference/capture.mjs
    ```
 
 `capture.mjs` logs in as `demo@example.com`, sets the current device, opens

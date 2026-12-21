@@ -91,7 +91,7 @@ fn run() -> Result<(), String> {
     println!("Building egui app ({profile})...");
     build_target(
         &root,
-        &root.join("egui").join("Cargo.toml"),
+        &root.join("native-gui").join("Cargo.toml"),
         &["--bin", "untamo"],
         options.release,
     )?;
@@ -102,7 +102,7 @@ fn run() -> Result<(), String> {
         .join(profile)
         .join(format!("untamo_server{}", env::consts::EXE_SUFFIX));
     let app_bin = root
-        .join("egui")
+        .join("native-gui")
         .join("target")
         .join(profile)
         .join(format!("untamo{}", env::consts::EXE_SUFFIX));
@@ -250,14 +250,14 @@ fn find_repo_root() -> Result<PathBuf, String> {
         return Ok(manifest_dir);
     }
     Err(
-        "cannot locate repository root (expected backend/Cargo.toml and egui/Cargo.toml)"
+        "cannot locate repository root (expected backend/Cargo.toml and native-gui/Cargo.toml)"
             .to_owned(),
     )
 }
 
 fn is_repo_root(path: &Path) -> bool {
     path.join("backend").join("Cargo.toml").is_file()
-        && path.join("egui").join("Cargo.toml").is_file()
+        && path.join("native-gui").join("Cargo.toml").is_file()
 }
 
 fn cargo_program() -> OsString {

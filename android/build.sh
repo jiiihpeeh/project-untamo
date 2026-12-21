@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-EGUI_DIR="$REPO_ROOT/egui"
+NATIVE_GUI_DIR="$REPO_ROOT/native-gui"
 ANDROID_DIR="$SCRIPT_DIR"
 
 ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
@@ -66,7 +66,7 @@ done
 JNI_DIR="$ANDROID_DIR/app/src/main/jniLibs"
 rm -rf "$JNI_DIR"
 (
-    cd "$EGUI_DIR"
+    cd "$NATIVE_GUI_DIR"
     cargo ndk "${ndk_target_args[@]}" -P "$NDK_PLATFORM" -o "$JNI_DIR" build --locked --lib "${CARGO_PROFILE_ARGS[@]}"
 )
 

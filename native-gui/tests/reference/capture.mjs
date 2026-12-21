@@ -11,7 +11,7 @@
 //   - `old_experiments/front/node_modules` installed (puppeteer)
 //
 // Run from the repository root:
-//   node egui/tests/reference/capture.mjs
+//   node native-gui/tests/reference/capture.mjs
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -307,7 +307,7 @@ try {
                 },
                 notes: [
                     'Animations and transitions are disabled via injected CSS for deterministic captures.',
-                    'Goldens for the same states live in egui/tests/snapshots/.',
+                    'Goldens for the same states live in native-gui/tests/snapshots/.',
                     'Pixel-perfect comparison is not automated because the reference uses HTML/CSS/Tailwind and egui paints widgets itself; compare layout/copy/spacing manually.',
                 ],
                 screenshots: captured,

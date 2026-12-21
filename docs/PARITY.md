@@ -8,7 +8,7 @@ intentionally differs from the reference.
 
 Implemented in the first slice:
 
-- Desktop crate (`untamo-core` headless in `core/` + `untamo-egui` eframe 0.38 + wgpu in `egui/`).
+- Desktop crate (`untamo-core` headless in `core/` + `untamo-egui` eframe 0.38 + wgpu in `native-gui/`).
 - Inter fonts, DaisyUI light/dark palette approximation, custom styled
   buttons/toggles/checkboxes/radio/sliders/inputs/modals/toasts/dropdowns.
 - Session restore/login/logout, registration with `/register-check` WebSocket
@@ -169,7 +169,7 @@ Implemented in the first slice:
   headless `nativeSyncFromPush` snapshot sync (update + web colors + 401
   clearing) with running-UI refresh signalling, and AlarmManager rescheduling.
   Verified emulator fallback states; real Firebase/autopush-rs smoke pending.
-- TypeScript reference screenshot baseline under `egui/tests/reference/`
+- TypeScript reference screenshot baseline under `native-gui/tests/reference/`
   (`capture.mjs`, 13 PNGs, `manifest.json`, `README.md`) captured from the
   live `old_experiments/front/` against a seeded temporary `backend` server with
   animations disabled. Known reference differences are documented there
@@ -183,7 +183,7 @@ Implemented in the first slice:
   play alarm, user menu, profile, alarm colors, about, QR login/pairing, add
   device, and delete alarm across light/dark and desktop/mobile widths;
   admin/owner narrow layouts have accessibility/semantic assertions. Goldens live under
-  `egui/tests/snapshots` and are refreshed with
+  `native-gui/tests/snapshots` and are refreshed with
   `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`. Harness
   runs are serialized to avoid concurrent llvmpipe context crashes.
 - Android battery-optimization education and notification channel validation:

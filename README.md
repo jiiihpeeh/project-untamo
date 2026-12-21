@@ -10,7 +10,7 @@ stack.
 | --- | --- |
 | `backend/` | Rust backend (Axum via Laravel for Rust, SQLite, Argon2id, REST + WebSocket, CBOR/JSON negotiation, embedded web assets, push/FCM bridge). |
 | `core/` | Shared `untamo-core` crate: headless API client, models, alarm-time/domain logic, persistence and WebSocket sync, used by both native and web clients. |
-| `egui/` | Native desktop crate `untamo-egui` (eframe/egui 0.38 + wgpu app), built on `core/`. |
+| `native-gui/` | Native desktop crate `untamo-egui` (eframe/egui 0.38 + wgpu app), built on `core/`. |
 | `android/` | Gradle/Kotlin GameActivity host for the shared `untamo-egui`/`untamo-core` crates (wgpu Vulkan, IME/insets/Back bridges, notifications, FCM/WorkManager). |
 | `web/` | Leptos 0.8 CSR web frontend compiled to Rust/WASM with CBOR-first transport and JSON fallback. |
 | `tools/untamo-dev/` | Root `cargo run` launcher that builds/starts an isolated backend + egui session. |
@@ -75,15 +75,15 @@ password hashes remain valid.
 
 ## Native desktop (egui)
 
-The native desktop frontend is the `egui/` crate:
+The native desktop frontend is the `native-gui/` crate:
 
 - `core/` — shared headless API client, models, alarm-time/domain logic,
   persistence and WebSocket sync.
-- `egui/` — `untamo-egui` `eframe`/`egui` 0.38 app rendered with **wgpu**.
+- `native-gui/` — `untamo-egui` `eframe`/`egui` 0.38 app rendered with **wgpu**.
 
 ```sh
 # start the Rust backend first (see above), then:
-cd egui
+cd native-gui
 cargo run --release
 ```
 
@@ -147,7 +147,7 @@ another running server. Options after `--` (or after `cargo demo`): `--release`,
 `--debug`, `--reset` (recreate `.untamo-dev`), `--test-session` (print
 server/user/password/device/alarm info, then open the logged-in app and keep the
 backend alive until the app closes), and `--port PORT`. Running the egui binary
-itself with `--test-session` (for example `egui/target/debug/untamo
+itself with `--test-session` (for example `native-gui/target/debug/untamo
 --test-session`) delegates to the same root launcher.
 
 ## Documentation

@@ -4,7 +4,7 @@ Status: **In progress — Leptos CSR frontend implemented with CBOR/JSON fallbac
 Scope: replace the TypeScript/Preact web frontend in `old_experiments/front/` with a Rust
 **Leptos CSR** SPA in `web/`, using **CBOR by default** for `backend` HTTP and
 WebSocket traffic with automatic JSON fallback. The native egui desktop/Android
-frontend in `egui/` stays as-is; `backend` stays the backend.
+frontend in `native-gui/` stays as-is; `backend` stays the backend.
 
 
 ## Progress update (initial implementation pass)
@@ -103,7 +103,7 @@ Remaining work / follow-up:
   larger tune sets are added.
 - Camera QR scanning relies on `BarcodeDetector` (Chrome/Android); browsers
   without it use the manual payload fallback.
-- Full reference screenshot comparison, update `egui/tests/reference/capture.mjs`
+- Full reference screenshot comparison, update `native-gui/tests/reference/capture.mjs`
   to the Leptos build, and retire `old_experiments/front/` after signoff.
 
 ## Goals
@@ -322,7 +322,7 @@ DaisyUI, zustand-style stores, react-router-like custom router).
 - [ ] Port Edit Profile, User Menu, About, Server Location, Admin login/
       confirm/pop/users/edit-state/delete, Owner settings form aligned to
       `OwnerSettings`, and admin expiry timer behavior.
-- [ ] Verify parity with `egui/tests/reference/` captures and existing TS flows.
+- [ ] Verify parity with `native-gui/tests/reference/` captures and existing TS flows.
 
 ### Phase 6 — Browser integrations and polish
 - [ ] Port emoji picker data/search/categories/append behaviour (share compiled
@@ -348,7 +348,7 @@ DaisyUI, zustand-style stores, react-router-like custom router).
       assets to Leptos only after parity signoff, then archive the TypeScript
       frontend under `old_experiments/front/` and remove node_modules build
       dependencies from the active build.
-- [ ] Update reference capture pipeline (`egui/tests/reference/capture.mjs`) to
+- [ ] Update reference capture pipeline (`native-gui/tests/reference/capture.mjs`) to
       serve the Leptos build (or `backend` public output) instead of Vite
       preview; refresh manifest/README as needed.
 
@@ -391,7 +391,7 @@ DaisyUI, zustand-style stores, react-router-like custom router).
 | Risk | Mitigation |
 | --- | --- |
 | Third-party React/Preact widgets have no direct Leptos equivalents (circular slider, color picker, emoji-mart, QR scanner, KaTeX, audio) | Port custom widgets using `web-sys`/canvas/CSS or keep focused JS interop; reuse egui/untamo-core Rust logic where possible (rqrr, alarm-time, wire) |
-| Visual drift from Tailwind/DaisyUI DOM/class changes | Keep existing class names/styles and compare against `egui/tests/reference` captures per screen before removing TS |
+| Visual drift from Tailwind/DaisyUI DOM/class changes | Keep existing class names/styles and compare against `native-gui/tests/reference` captures per screen before removing TS |
 | `untamo-core` native deps (`reqwest`, `tokio-tungstenite`, filesystem) break wasm build | Feature-gate native/web modules and extract pure shared domain/wire crates; add wasm CI check early |
 | Browser APIs differ from TS assumptions (audio autoplay, camera permission, Notification/Push, IndexedDB/localforage keys) | Explicit browser integration spike and E2E tests; preserve existing storage keys and fallbacks |
 | WASM bundle/startup/build tooling complexity; offline dependency availability | Phase 0 spike verifies wasm-pack/wasm-bindgen/Leptos offline build; pin versions and lockfile; keep build script deterministic |

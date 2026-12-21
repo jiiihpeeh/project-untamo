@@ -327,7 +327,7 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
 - [x] Update `README.md`, `docs/PARITY.md`, and
       `EGUI_AND_ANDROID_TODO.md` with the negotiated CBOR transport notes,
       compatibility behavior, and test results; mark this todo complete.
-- [x] Refresh lockfiles (`backend/Cargo.lock`, `egui/Cargo.lock`) and ensure
+- [x] Refresh lockfiles (`backend/Cargo.lock`, `native-gui/Cargo.lock`) and ensure
       no generated binaries/build artifacts are staged.
 
 ## Verification results
