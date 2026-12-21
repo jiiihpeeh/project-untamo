@@ -1083,6 +1083,31 @@ pub fn modal<T>(
     modal_impl(ctx, p, id, title, true, width, max_height, |_| {}, add)
 }
 
+/// A modal with slimmer outer margin/padding on narrow screens, useful for
+/// camera-heavy content such as the QR scanner.
+pub fn modal_roomy<T>(
+    ctx: &egui::Context,
+    p: &Palette,
+    id: &str,
+    title: &str,
+    width: f32,
+    max_height: f32,
+    add: impl FnOnce(&mut Ui) -> T,
+) -> ModalOutcome<T> {
+    modal_impl_with_chrome(
+        ctx,
+        p,
+        id,
+        title,
+        true,
+        width,
+        max_height,
+        |_| {},
+        add,
+        Some((8.0, 10)),
+    )
+}
+
 /// Like [`modal`], with extra controls placed next to the title in the fixed
 /// header row (e.g. the Settings density +/- buttons). The close button stays
 /// anchored at the far right.
@@ -1136,6 +1161,33 @@ fn modal_impl<T>(
     header_actions: impl FnOnce(&mut Ui),
     add: impl FnOnce(&mut Ui) -> T,
 ) -> ModalOutcome<T> {
+    modal_impl_with_chrome(
+        ctx,
+        p,
+        id,
+        title,
+        show_close,
+        width,
+        max_height,
+        header_actions,
+        add,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn modal_impl_with_chrome<T>(
+    ctx: &egui::Context,
+    p: &Palette,
+    id: &str,
+    title: &str,
+    show_close: bool,
+    width: f32,
+    max_height: f32,
+    header_actions: impl FnOnce(&mut Ui),
+    add: impl FnOnce(&mut Ui) -> T,
+    narrow_chrome: Option<(f32, i8)>,
+) -> ModalOutcome<T> {
     let screen = ctx.viewport_rect();
     let insets = crate::platform::system_insets();
     let safe = egui::Rect::from_min_max(
@@ -1151,8 +1203,9 @@ fn modal_impl<T>(
     let narrow = safe.width() < 600.0 || crate::platform::push_supported();
     // Keep a consistent, safe margin between the card and the screen/system
     // bars on phones while retaining the roomier desktop modal proportions.
-    let outer_margin = if narrow { 16.0 } else { 24.0 };
-    let padding = if narrow { 16 } else { 24 };
+    let (narrow_margin, narrow_padding) = narrow_chrome.unwrap_or((16.0, 16));
+    let outer_margin = if narrow { narrow_margin } else { 24.0 };
+    let padding = if narrow { narrow_padding } else { 24 };
     let padding_f = padding as f32;
     let max_inner_width = (safe.width() - 2.0 * outer_margin - 2.0 * padding_f).max(180.0);
     let content_width = width.min(max_inner_width);

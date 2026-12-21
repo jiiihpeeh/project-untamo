@@ -315,172 +315,191 @@ impl UntamoApp {
         if !self.qr.login_open {
             return;
         }
-        let outcome = widgets::modal(ctx, p, "qr-login", "Scan QR code", 384.0, 560.0, |ui| {
-            let mut close = false;
-            let mut preview_rect = None;
-            ui.vertical_centered(|ui| {
-                let preview_width = ui.available_width().clamp(220.0, 360.0);
-                if let Some(texture) = self.qr.camera_texture.clone() {
-                    let [texture_width, texture_height] = texture.resolution();
-                    let max_height = 270.0_f32;
-                    let size = if texture_width > 0 && texture_height > 0 {
-                        let width = texture_width as f32;
-                        let height = texture_height as f32;
-                        let scale = (preview_width / width).min(max_height / height);
-                        egui::vec2(width * scale, height * scale)
+        let screen = ctx.content_rect();
+        let narrow = screen.width() < 600.0 || crate::platform::push_supported();
+        let modal_width = if narrow { 520.0 } else { 460.0 };
+        let modal_height = if narrow {
+            (screen.height() - 96.0).max(520.0)
+        } else {
+            620.0
+        };
+        let preview_max_height = (screen.height() * 0.52).clamp(220.0, 480.0);
+        let outcome = widgets::modal_roomy(
+            ctx,
+            p,
+            "qr-login",
+            "Scan QR code",
+            modal_width,
+            modal_height,
+            |ui| {
+                let mut close = false;
+                let mut preview_rect = None;
+                ui.vertical_centered(|ui| {
+                    let preview_width = ui.available_width().clamp(220.0, 420.0);
+                    if let Some(texture) = self.qr.camera_texture.clone() {
+                        let [texture_width, texture_height] = texture.resolution();
+                        let max_height = preview_max_height;
+                        let size = if texture_width > 0 && texture_height > 0 {
+                            let width = texture_width as f32;
+                            let height = texture_height as f32;
+                            let scale = (preview_width / width).min(max_height / height);
+                            egui::vec2(width * scale, height * scale)
+                        } else {
+                            egui::vec2(preview_width, preview_width * 0.75)
+                        };
+                        let response = ui.add(
+                            egui::Image::from_texture(egui::load::SizedTexture::new(
+                                texture.id(),
+                                size,
+                            ))
+                            .fit_to_exact_size(size),
+                        );
+                        preview_rect = Some(response.rect);
                     } else {
-                        egui::vec2(preview_width, preview_width * 0.75)
-                    };
-                    let response = ui.add(
-                        egui::Image::from_texture(egui::load::SizedTexture::new(
-                            texture.id(),
-                            size,
-                        ))
-                        .fit_to_exact_size(size),
-                    );
-                    preview_rect = Some(response.rect);
-                } else {
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(preview_width, preview_width * 0.75),
-                        egui::Sense::hover(),
-                    );
-                    let painter = ui.painter();
-                    painter.rect_filled(rect, egui::CornerRadius::same(8), p.base_200);
-                    let icon_rect = egui::Rect::from_center_size(
-                        rect.center() - egui::vec2(0.0, 18.0),
-                        Vec2::splat(38.0),
-                    );
-                    icons::paint(painter, ui.ctx(), icon_rect, Icon::QrCode, p.muted_text());
-                    let message = if self.qr.camera_waiting_permission {
-                        "Waiting for camera permission…"
-                    } else if self.qr.camera_starting {
-                        "Starting camera…"
-                    } else if self.qr.camera_error.is_some() {
-                        "Camera unavailable"
-                    } else {
-                        "Camera off"
-                    };
-                    painter.text(
-                        rect.center() + egui::vec2(0.0, 28.0),
-                        Align2::CENTER_CENTER,
-                        message,
-                        theme::regular_font(14.0),
-                        p.muted_text(),
-                    );
-                }
-            });
-            if let Some(rect) = preview_rect {
-                let zoom_delta = ui.input(|input| {
-                    if let Some(multi) = input.multi_touch() {
-                        if multi.num_touches >= 2 && rect.expand(24.0).contains(multi.center_pos) {
-                            multi.zoom_delta
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(preview_width, preview_width * 0.75),
+                            egui::Sense::hover(),
+                        );
+                        let painter = ui.painter();
+                        painter.rect_filled(rect, egui::CornerRadius::same(8), p.base_200);
+                        let icon_rect = egui::Rect::from_center_size(
+                            rect.center() - egui::vec2(0.0, 18.0),
+                            Vec2::splat(38.0),
+                        );
+                        icons::paint(painter, ui.ctx(), icon_rect, Icon::QrCode, p.muted_text());
+                        let message = if self.qr.camera_waiting_permission {
+                            "Waiting for camera permission…"
+                        } else if self.qr.camera_starting {
+                            "Starting camera…"
+                        } else if self.qr.camera_error.is_some() {
+                            "Camera unavailable"
+                        } else {
+                            "Camera off"
+                        };
+                        painter.text(
+                            rect.center() + egui::vec2(0.0, 28.0),
+                            Align2::CENTER_CENTER,
+                            message,
+                            theme::regular_font(14.0),
+                            p.muted_text(),
+                        );
+                    }
+                });
+                if let Some(rect) = preview_rect {
+                    let zoom_delta = ui.input(|input| {
+                        if let Some(multi) = input.multi_touch() {
+                            if multi.num_touches >= 2
+                                && rect.expand(24.0).contains(multi.center_pos)
+                            {
+                                multi.zoom_delta
+                            } else {
+                                1.0
+                            }
+                        } else if input.modifiers.ctrl
+                            && input
+                                .pointer
+                                .hover_pos()
+                                .is_some_and(|pos| rect.contains(pos))
+                        {
+                            input.zoom_delta()
                         } else {
                             1.0
                         }
-                    } else if input.modifiers.ctrl
-                        && input
-                            .pointer
-                            .hover_pos()
-                            .is_some_and(|pos| rect.contains(pos))
-                    {
-                        input.zoom_delta()
-                    } else {
-                        1.0
-                    }
-                });
-                if (zoom_delta - 1.0).abs() > 0.001 {
-                    let next =
-                        (self.qr.camera_zoom * zoom_delta).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
-                    if (next - self.qr.camera_zoom).abs() > 0.001 {
-                        self.qr.camera_zoom = next;
-                        if let Some(tx) = &self.qr.camera_zoom_tx {
-                            let _ = tx.send(next);
+                    });
+                    if (zoom_delta - 1.0).abs() > 0.001 {
+                        let next = (self.qr.camera_zoom * zoom_delta)
+                            .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+                        if (next - self.qr.camera_zoom).abs() > 0.001 {
+                            self.qr.camera_zoom = next;
+                            if let Some(tx) = &self.qr.camera_zoom_tx {
+                                let _ = tx.send(next);
+                            }
                         }
                     }
                 }
-            }
-            if self.qr.camera_active {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!(
-                        "Point the camera at the QR code. Pinch to zoom ({:.1}×).",
-                        self.qr.camera_zoom
-                    ))
-                    .font(theme::regular_font(13.0))
-                    .color(p.muted_text()),
-                );
-            }
-            if let Some(error) = &self.qr.camera_error {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(error)
+                if self.qr.camera_active {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "Point the camera at the QR code. Pinch to zoom ({:.1}×).",
+                            self.qr.camera_zoom
+                        ))
                         .font(theme::regular_font(13.0))
-                        .color(p.error),
-                );
-            }
-            ui.add_space(8.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 40.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    if self.qr.camera_active || self.qr.camera_starting {
-                        if widgets::button(
+                        .color(p.muted_text()),
+                    );
+                }
+                if let Some(error) = &self.qr.camera_error {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(error)
+                            .font(theme::regular_font(13.0))
+                            .color(p.error),
+                    );
+                }
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 40.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        if self.qr.camera_active || self.qr.camera_starting {
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Stop Camera",
+                                ButtonVariant::Outline,
+                                ButtonSize::Md,
+                            )
+                            .clicked()
+                            {
+                                self.stop_qr_camera();
+                            }
+                        } else if widgets::button(
                             ui,
                             p,
-                            "Stop Camera",
-                            ButtonVariant::Outline,
+                            "Activate Camera",
+                            ButtonVariant::Primary,
                             ButtonSize::Md,
                         )
                         .clicked()
                         {
-                            self.stop_qr_camera();
+                            self.activate_qr_camera();
                         }
-                    } else if widgets::button(
-                        ui,
-                        p,
-                        "Activate Camera",
-                        ButtonVariant::Primary,
-                        ButtonSize::Md,
-                    )
-                    .clicked()
-                    {
-                        self.activate_qr_camera();
-                    }
-                },
-            );
-            ui.add_space(10.0);
-            widgets::divider(ui, p);
-            ui.add_space(4.0);
-            widgets::field_label(ui, p, "Or enter QR token / JSON payload");
-            widgets::text_input(ui, p, &mut self.qr.login_input, "", false, 380.0);
-            if let Some(error) = &self.qr.login_error {
-                ui.label(
-                    RichText::new(error)
-                        .font(theme::regular_font(13.0))
-                        .color(p.error),
+                    },
                 );
-            }
-            ui.add_space(6.0);
-            let can_submit = !self.qr.login_input.trim().is_empty();
-            widgets::modal_actions(ui, |ui| {
-                let submit = ui.add_enabled_ui(can_submit, |ui| {
-                    widgets::button(ui, p, "Log In", ButtonVariant::Primary, ButtonSize::Md)
-                });
-                if submit.inner.clicked() {
-                    let input = self.qr.login_input.trim().to_owned();
-                    match self.submit_qr_login(&input) {
-                        Ok(()) => close = true,
-                        Err(err) => self.qr.login_error = Some(err),
+                ui.add_space(10.0);
+                widgets::divider(ui, p);
+                ui.add_space(4.0);
+                widgets::field_label(ui, p, "Or enter QR token / JSON payload");
+                widgets::text_input(ui, p, &mut self.qr.login_input, "", false, 380.0);
+                if let Some(error) = &self.qr.login_error {
+                    ui.label(
+                        RichText::new(error)
+                            .font(theme::regular_font(13.0))
+                            .color(p.error),
+                    );
+                }
+                ui.add_space(6.0);
+                let can_submit = !self.qr.login_input.trim().is_empty();
+                widgets::modal_actions(ui, |ui| {
+                    let submit = ui.add_enabled_ui(can_submit, |ui| {
+                        widgets::button(ui, p, "Log In", ButtonVariant::Primary, ButtonSize::Md)
+                    });
+                    if submit.inner.clicked() {
+                        let input = self.qr.login_input.trim().to_owned();
+                        match self.submit_qr_login(&input) {
+                            Ok(()) => close = true,
+                            Err(err) => self.qr.login_error = Some(err),
+                        }
                     }
-                }
-                if widgets::button(ui, p, "Cancel", ButtonVariant::Outline, ButtonSize::Md)
-                    .clicked()
-                {
-                    close = true;
-                }
-            });
-            close
-        });
+                    if widgets::button(ui, p, "Cancel", ButtonVariant::Outline, ButtonSize::Md)
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+                close
+            },
+        );
         if outcome.close || outcome.inner {
             self.stop_qr_camera();
             self.qr.login_open = false;

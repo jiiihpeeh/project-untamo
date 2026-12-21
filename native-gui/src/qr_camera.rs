@@ -288,7 +288,7 @@ async fn scan_frames(
                     height: preview.height,
                     rgba: preview.rgba,
                 });
-                let luma = match luma_from_frame(&frame, zoom) {
+                let luma = match luma_from_frame(&frame) {
                     Ok(luma) => luma,
                     Err(error) => {
                         conversion_errors += 1;
@@ -707,7 +707,7 @@ pub(crate) struct LumaFrame {
 
 /// Extract grayscale pixels directly from the camera frame planes. This avoids
 /// converting a high-resolution frame to RGBA just to run QR detection.
-pub(crate) fn luma_from_frame(frame: &Frame, zoom: f32) -> Result<LumaFrame, String> {
+pub(crate) fn luma_from_frame(frame: &Frame) -> Result<LumaFrame, String> {
     let layout = frame.layout();
     let width = layout.width as usize;
     let height = layout.height as usize;
@@ -833,14 +833,11 @@ pub(crate) fn luma_from_frame(frame: &Frame, zoom: f32) -> Result<LumaFrame, Str
                     );
                 }
             }
-            return Ok(crop_luma(
-                LumaFrame {
-                    width: decoded_width,
-                    height: decoded_height,
-                    data: out,
-                },
-                zoom,
-            ));
+            return Ok(LumaFrame {
+                width: decoded_width,
+                height: decoded_height,
+                data: out,
+            });
         }
         _ => {
             return Err(format!(
@@ -849,35 +846,11 @@ pub(crate) fn luma_from_frame(frame: &Frame, zoom: f32) -> Result<LumaFrame, Str
             ));
         }
     };
-    Ok(crop_luma(
-        LumaFrame {
-            width,
-            height,
-            data,
-        },
-        zoom,
-    ))
-}
-
-fn crop_luma(frame: LumaFrame, zoom: f32) -> LumaFrame {
-    let zoom = zoom.clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
-    if zoom <= 1.001 || frame.width < 2 || frame.height < 2 {
-        return frame;
-    }
-    let width = ((frame.width as f32) / zoom).round().max(1.0) as usize;
-    let height = ((frame.height as f32) / zoom).round().max(1.0) as usize;
-    let left = (frame.width - width) / 2;
-    let top = (frame.height - height) / 2;
-    let mut data = Vec::with_capacity(width * height);
-    for y in 0..height {
-        let start = (top + y) * frame.width + left;
-        data.extend_from_slice(&frame.data[start..start + width]);
-    }
-    LumaFrame {
+    Ok(LumaFrame {
         width,
         height,
         data,
-    }
+    })
 }
 
 struct PlaneSlice<'a> {
@@ -1439,18 +1412,6 @@ mod tests {
         assert_eq!(&rotated.rgba[4..8], &[2, 0, 0, 255]);
     }
 
-    #[test]
-    fn zoom_crops_center_of_luma_frame() {
-        let frame = LumaFrame {
-            width: 4,
-            height: 4,
-            data: (0..16).collect(),
-        };
-        let zoomed = crop_luma(frame, 2.0);
-        assert_eq!((zoomed.width, zoomed.height), (2, 2));
-        assert_eq!(zoomed.data, vec![5, 6, 9, 10]);
-    }
-
     #[tokio::test]
     async fn synthetic_camera_frame_previews_and_luma_are_smaller() {
         let system = CameraSystem::synthetic();
@@ -1465,7 +1426,7 @@ mod tests {
             .await
             .unwrap();
         let frame = capture.next_frame().await.unwrap();
-        let luma = luma_from_frame(&frame, 1.0).unwrap();
+        let luma = luma_from_frame(&frame).unwrap();
         assert_eq!((luma.width, luma.height), (32, 24));
         assert_eq!(luma.data.len(), 32 * 24);
         let preview = preview_rgba_from_frame(&frame, 16, 1.0).unwrap();
