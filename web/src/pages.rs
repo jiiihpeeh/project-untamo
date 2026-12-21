@@ -9,8 +9,8 @@ use wasm_bindgen_futures::spawn_local;
 
 use crate::icons::{DeviceIcon, Icon, LucideIcon};
 use crate::state::{
-    Modal, Route, Store, ToastKind, alarm_time_label, alarm_weekday_label, format_countdown,
-    map_devices, sorted_visible_alarms,
+    Modal, Route, Store, ToastKind, alarm_time_label, alarm_weekday_label, map_devices,
+    sorted_visible_alarms,
 };
 use crate::ui::{input_checked, input_value};
 
@@ -570,7 +570,6 @@ pub fn AlarmsPage() -> impl IntoView {
                 let alarms = sorted_visible_alarms(&data.state);
                 let card_colors = data.state.card_colors.clone();
                 let clock24 = data.state.clock24;
-                let now = data.now;
                 let devices = data.state.devices.clone();
                 let items = alarms.into_iter().enumerate().map(|(index, alarm)| {
                     let id_toggle = alarm.id.clone();
@@ -583,9 +582,15 @@ pub fn AlarmsPage() -> impl IntoView {
                     } else {
                         card_colors.even.clone()
                     };
-                    let countdown = untamo_core::domain::alarm_time::time_for_next_alarm(&alarm)
-                        .map(|time| format_countdown(time.timestamp_millis(), now))
-                        .unwrap_or_default();
+                    let countdown = {
+                        let milliseconds = untamo_core::domain::alarm_time::time_to_next_alarm(&alarm);
+                        let seconds = ((milliseconds.max(0) as f64) / 1000.0).round() as i64;
+                        let units = untamo_core::domain::alarm_time::time_to_units(seconds);
+                        format!(
+                            " ({} days {:02}:{:02}:{:02})",
+                            units.days, units.hours, units.minutes, units.seconds
+                        )
+                    };
                     let occurrence = format!(
                         "{}: ",
                         untamo_core::domain::formatting::capitalize(alarm.occurrence.as_str())
@@ -603,12 +608,12 @@ pub fn AlarmsPage() -> impl IntoView {
                     };
                     let active = alarm.active;
                     view! {
-                        <div class="card shadow-sm mb-1 alarm-card" id=format!("alarmCardContainer-{index}")
+                        <div class="card shadow-sm mb-1 cursor-pointer alarm-card" id=format!("alarmCardContainer-{index}")
                             style=format!("background-color: {bg}; margin-bottom: 8px;")>
                             <div class="card-body p-2">
                                 <div class="text-sm">
                                     {occurrence} <strong>{label}</strong>
-                                    <span class="text-xs ml-1 opacity-70">{format!(" ({countdown})")}</span>
+                                    <span class="text-xs ml-1 opacity-70 alarm-countdown">{countdown}</span>
                                 </div>
                                 <div class="flex items-center justify-around gap-2 flex-wrap">
                                     <div class="text-2xl font-bold uppercase">{time_label}</div>
@@ -621,7 +626,7 @@ pub fn AlarmsPage() -> impl IntoView {
                                         <div class="text-sm pt-1">{weekday}</div>
                                     </div>
                                 </div>
-                                <div class="flex items-center justify-around mt-2 pt-2 border-t border-black/10">
+                                <div class="alarm-actions flex items-center justify-around mt-2 pt-2 border-t border-black/10">
                                     <div class="flex flex-col items-center gap-1">
                                         <span class="text-xs font-semibold uppercase">"Edit"</span>
                                         <button class="btn btn-xs btn-warning" aria-label="Edit alarm" title="Edit alarm"
@@ -652,8 +657,13 @@ pub fn AlarmsPage() -> impl IntoView {
                         {items}
                     </div>
                     <button
-                        class=move || format!("btn btn-circle btn-lg shadow-lg fixed z-40 {}", if store.data.with(|d| d.state.is_light) { "btn-success" } else { "btn-primary" })
-                        style="right: 24px; bottom: 80px; width: 50px; height: 50px; min-height: 50px;"
+                        class=move || format!("btn btn-circle btn-lg shadow-lg alarm-fab {}", if store.data.with(|d| d.state.is_light) { "btn-success" } else { "btn-primary" })
+                        style=move || {
+                            let extra = store.data.with(|d| {
+                                if d.state.nav_bar_top { 0 } else { d.state.height }
+                            });
+                            format!("bottom: calc(5vh + {extra}px);")
+                        }
                         aria-label="Add alarm" title="Add alarm"
                         on:click=move |_| store.open_add_alarm()
                     >

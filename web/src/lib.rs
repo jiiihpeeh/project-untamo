@@ -154,6 +154,11 @@ fn NavBar() -> impl IntoView {
                                     store.navigate(if has_current { Route::Alarms } else { Route::Welcome });
                                 }>
                                 "Alarms"
+                                {move || if nav_top() {
+                                    view! { <LucideIcon icon=Icon::ChevronDown size=13 /> }.into_any()
+                                } else {
+                                    view! { <LucideIcon icon=Icon::ChevronUp size=13 /> }.into_any()
+                                }}
                             </a>
                             <a href="#" class="btn btn-ghost btn-sm font-bold"
                                 on:click=move |ev| { ev.prevent_default(); store.open_modal(Modal::DeviceMenu); }>

@@ -58,9 +58,6 @@
   background-color: var(--untamo-input-bg, var(--color-base-100));
   color: var(--untamo-input-text, var(--color-base-content));
 }
-a.btn {
-  text-decoration: none;
-}
 
 /* DaisyUI v5-compatible form classes still used by the app markup. */
 .form-control {
@@ -224,15 +221,77 @@ body.dark {
 }
 
 .alarm-card {
-  transition: transform 0.18s ease, box-shadow 0.18s ease;
-  will-change: transform;
+  cursor: pointer;
 }
-.alarm-card:hover {
-  transform: translateY(-3px) scale(1.01);
-  box-shadow: 0 10px 24px rgb(0 0 0 / 0.18);
+.alarm-card .alarm-countdown {
+  display: none;
+}
+.alarm-card:hover .alarm-countdown {
+  display: inline;
+}
+.alarm-card .alarm-actions {
+  display: none;
+}
+.alarm-card:hover .alarm-actions {
+  display: flex;
+  animation: alarm-actions-in 0.16s ease-out;
+}
+@keyframes alarm-actions-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.alarm-fab {
+  position: fixed;
+  left: 90vw;
+  width: 50px;
+  height: 50px;
+  min-height: 50px;
+  border-radius: 50%;
+  z-index: 40;
+}
+@media (max-width: 650px) {
+  .alarm-fab {
+    left: calc(90vw - 21px);
+  }
+}
+
+.color-sv {
   position: relative;
-  z-index: 1;
+  width: 100%;
+  height: 180px;
+  border-radius: 8px;
+  cursor: crosshair;
+  overflow: hidden;
+  touch-action: none;
 }
-.alarm-card:active {
-  transform: translateY(-1px) scale(0.995);
+.color-sv-thumb {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4), 0 2px 5px rgb(0 0 0 / 0.35);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.avatar {
+  border-radius: 50%;
+  background-color: var(--color-primary);
+  color: var(--color-primary-content);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+.avatar-md {
+  width: 40px;
+  height: 40px;
+  font-size: 1rem;
 }

@@ -749,18 +749,59 @@ fn SettingsModal() -> impl IntoView {
     let clock24 = move || store.data.with(|data| data.state.clock24);
     let close_task = move || store.data.with(|data| data.state.close_task);
     let notification_type = move || store.data.with(|data| data.state.notification_type);
+    let dialog_size = RwSignal::new(1i64);
+    let max_size = move || {
+        let height = window()
+            .and_then(|win| win.inner_height().ok())
+            .and_then(|value| value.as_f64())
+            .unwrap_or(900.0);
+        if height < 745.0 {
+            0
+        } else if height < 920.0 {
+            1
+        } else {
+            2
+        }
+    };
+    let cell_class = move || {
+        if dialog_size.get() == 0 {
+            "py-1 px-2 text-sm"
+        } else {
+            "py-2 px-3"
+        }
+    };
+    let can_increase = move || dialog_size.get() < max_size();
+    let can_decrease = move || dialog_size.get() > 0;
     view! {
         <div class="modal modal-open" style="z-index: 1000;">
             <div class="modal-box max-w-lg overflow-y-auto">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
                 </button>
-                <h3 class="font-bold text-lg mb-4">"Settings"</h3>
+                <div class="flex items-center gap-2 mb-4">
+                    <h3 class="font-bold text-lg">"Settings"</h3>
+                    <button type="button" class="btn btn-xs btn-primary"
+                        aria-label="Increase dialog size"
+                        disabled=move || !can_increase()
+                        on:click=move |_| {
+                            dialog_size.update(|size| *size = (*size + 1).min(max_size()));
+                        }>
+                        <LucideIcon icon=Icon::Plus size=12 />
+                    </button>
+                    <button type="button" class="btn btn-xs btn-primary"
+                        aria-label="Decrease dialog size"
+                        disabled=move || !can_decrease()
+                        on:click=move |_| {
+                            dialog_size.update(|size| *size = (*size - 1).max(0));
+                        }>
+                        <LucideIcon icon=Icon::Minus size=12 />
+                    </button>
+                </div>
                 <table class="table table-zebra w-full">
                     <tbody>
                         <tr>
-                            <td>"Color Mode"</td>
-                            <td>
+                            <td class=cell_class>"Color Mode"</td>
+                            <td class=cell_class>
                                 <div class="flex justify-center gap-3 flex-wrap">
                                     {ColorMode::ALL.iter().map(|mode| {
                                         let mode = *mode;
@@ -769,7 +810,7 @@ fn SettingsModal() -> impl IntoView {
                                                 <input type="radio" class="radio radio-sm" name="theme"
                                                     prop:checked=move || theme() == mode
                                                     on:change=move |_| store.set_color_mode(mode) />
-                                                <span>{mode.as_str()}</span>
+                                                <span>{untamo_core::domain::formatting::capitalize(mode.as_str())}</span>
                                             </label>
                                         }
                                     }).collect_view()}
@@ -777,8 +818,8 @@ fn SettingsModal() -> impl IntoView {
                             </td>
                         </tr>
                         <tr>
-                            <td>"Toolbar Position"</td>
-                            <td>
+                            <td class=cell_class>"Toolbar Position"</td>
+                            <td class=cell_class>
                                 <div class="flex justify-center gap-3">
                                     <label class="flex items-center gap-1 cursor-pointer">
                                         <input type="radio" class="radio radio-sm" name="toolbar"
@@ -796,8 +837,8 @@ fn SettingsModal() -> impl IntoView {
                             </td>
                         </tr>
                         <tr>
-                            <td>"Panel Size"</td>
-                            <td>
+                            <td class=cell_class>"Panel Size"</td>
+                            <td class=cell_class>
                                 <input type="range" class="range range-primary w-full" min="25" max="80" step="1"
                                     prop:value=move || store.data.with(|data| data.state.height.to_string())
                                     on:input=move |ev| {
@@ -808,16 +849,16 @@ fn SettingsModal() -> impl IntoView {
                             </td>
                         </tr>
                         <tr>
-                            <td>"Alarm Colors"</td>
-                            <td>
+                            <td class=cell_class>"Alarm Colors"</td>
+                            <td class=cell_class>
                                 <button class="btn btn-sm w-full" on:click=move |_| store.open_modal(Modal::AlarmColors)>
                                     "Set Alarm Colors"
                                 </button>
                             </td>
                         </tr>
                         <tr>
-                            <td>"Time Format"</td>
-                            <td>
+                            <td class=cell_class>"Time Format"</td>
+                            <td class=cell_class>
                                 <div class="flex justify-center gap-3">
                                     <label class="flex items-center gap-1 cursor-pointer">
                                         <input type="radio" class="radio radio-sm" name="clock"
@@ -835,12 +876,12 @@ fn SettingsModal() -> impl IntoView {
                             </td>
                         </tr>
                         <tr>
-                            <td>"Press time for snooze (ms)"</td>
-                            <td><PressSnoozeSlider /></td>
+                            <td class=cell_class>"Press time for snooze (ms)"</td>
+                            <td class=cell_class><PressSnoozeSlider /></td>
                         </tr>
                         <tr>
-                            <td>"Alarm volume"</td>
-                            <td>
+                            <td class=cell_class>"Alarm volume"</td>
+                            <td class=cell_class>
                                 <input type="range" class="range range-primary w-full" min="0" max="1" step="0.01"
                                     prop:value=move || store.data.with(|data| data.state.volume.to_string())
                                     on:input=move |ev| {
@@ -851,8 +892,8 @@ fn SettingsModal() -> impl IntoView {
                             </td>
                         </tr>
                         <tr>
-                            <td>"Close Task"</td>
-                            <td>
+                            <td class=cell_class>"Close Task"</td>
+                            <td class=cell_class>
                                 <select class="select select-bordered w-full"
                                     on:change=move |ev| {
                                         if let Ok(task) = select_value(&ev).parse::<CloseTask>() {
@@ -860,22 +901,24 @@ fn SettingsModal() -> impl IntoView {
                                         }
                                     }>
                                     {CloseTask::ALL.iter().map(|task| view! {
-                                        <option value=task.as_str() selected=move || close_task() == *task>{task.as_str()}</option>
+                                        <option value=task.as_str() selected=move || close_task() == *task>
+                                            {untamo_core::domain::formatting::capitalize(task.as_str())}
+                                        </option>
                                     }).collect_view()}
                                 </select>
                             </td>
                         </tr>
                         <tr>
-                            <td>"Clear Settings (Log Out)"</td>
-                            <td>
+                            <td class=cell_class>"Clear Settings (Log Out)"</td>
+                            <td class=cell_class>
                                 <button class="btn btn-sm w-full" on:click=move |_| store.open_modal(Modal::ClearSettings)>
                                     "Clear Settings"
                                 </button>
                             </td>
                         </tr>
                         <tr>
-                            <td>"Notification"</td>
-                            <td>
+                            <td class=cell_class>"Notification"</td>
+                            <td class=cell_class>
                                 <select class="select select-bordered w-full"
                                     on:change=move |ev| {
                                         if let Ok(kind) = select_value(&ev).parse::<NotificationType>() {
@@ -883,7 +926,9 @@ fn SettingsModal() -> impl IntoView {
                                         }
                                     }>
                                     {NotificationType::ALL.iter().map(|kind| view! {
-                                        <option value=kind.as_str() selected=move || notification_type() == *kind>{kind.as_str()}</option>
+                                        <option value=kind.as_str() selected=move || notification_type() == *kind>
+                                            {untamo_core::domain::formatting::capitalize(kind.as_str())}
+                                        </option>
                                     }).collect_view()}
                                 </select>
                             </td>
@@ -952,19 +997,16 @@ fn hex_to_rgb(value: &str) -> Option<(u8, u8, u8)> {
     Some((red, green, blue))
 }
 
-fn rgb_to_hsl(red: u8, green: u8, blue: u8) -> (f64, f64, f64) {
+fn rgb_to_hsv(red: u8, green: u8, blue: u8) -> (f64, f64, f64) {
     let r = red as f64 / 255.0;
     let g = green as f64 / 255.0;
     let b = blue as f64 / 255.0;
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
-    let lightness = (max + min) / 2.0;
     let delta = max - min;
-    if delta.abs() < f64::EPSILON {
-        return (0.0, 0.0, lightness * 100.0);
-    }
-    let saturation = delta / (1.0 - (2.0 * lightness - 1.0).abs());
-    let hue = if max == r {
+    let hue = if delta.abs() < f64::EPSILON {
+        0.0
+    } else if max == r {
         60.0 * (((g - b) / delta) % 6.0)
     } else if max == g {
         60.0 * (((b - r) / delta) + 2.0)
@@ -972,16 +1014,21 @@ fn rgb_to_hsl(red: u8, green: u8, blue: u8) -> (f64, f64, f64) {
         60.0 * (((r - g) / delta) + 4.0)
     };
     let hue = if hue < 0.0 { hue + 360.0 } else { hue };
-    (hue, saturation.clamp(0.0, 1.0) * 100.0, lightness * 100.0)
+    let saturation = if max.abs() < f64::EPSILON {
+        0.0
+    } else {
+        delta / max
+    };
+    (hue, saturation * 100.0, max * 100.0)
 }
 
-fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> (u8, u8, u8) {
+fn hsv_to_rgb(hue: f64, saturation: f64, value: f64) -> (u8, u8, u8) {
     let h = ((hue % 360.0) + 360.0) % 360.0;
     let s = (saturation / 100.0).clamp(0.0, 1.0);
-    let l = (lightness / 100.0).clamp(0.0, 1.0);
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let v = (value / 100.0).clamp(0.0, 1.0);
+    let c = v * s;
     let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let m = l - c / 2.0;
+    let m = v - c;
     let (r, g, b) = match h as u32 / 60 {
         0 => (c, x, 0.0),
         1 => (x, c, 0.0),
@@ -997,14 +1044,14 @@ fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> (u8, u8, u8) {
     )
 }
 
-fn hsl_to_hex(hue: f64, saturation: f64, lightness: f64) -> String {
-    let (r, g, b) = hsl_to_rgb(hue, saturation, lightness);
+fn hsv_to_hex(hue: f64, saturation: f64, value: f64) -> String {
+    let (r, g, b) = hsv_to_rgb(hue, saturation, value);
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-fn hex_to_hsl(value: &str) -> (f64, f64, f64) {
+fn hex_to_hsv(value: &str) -> (f64, f64, f64) {
     match hex_to_rgb(value) {
-        Some((r, g, b)) => rgb_to_hsl(r, g, b),
+        Some((r, g, b)) => rgb_to_hsv(r, g, b),
         None => (0.0, 0.0, 0.0),
     }
 }
@@ -1037,18 +1084,20 @@ fn AlarmColorsModal() -> impl IntoView {
     let scheme_name = RwSignal::new(String::new());
     let hue = RwSignal::new(0.0f64);
     let saturation = RwSignal::new(0.0f64);
-    let lightness = RwSignal::new(0.0f64);
+    let value = RwSignal::new(0.0f64);
     let hex_value = RwSignal::new(String::new());
+    let dragging = RwSignal::new(false);
+    let sv_ref = NodeRef::<leptos::html::Div>::new();
     let close = move || store.close_modal();
 
     let sync_from_store = Callback::new(move |_: ()| {
         let field = selected.get_untracked();
         let color = card_color(store, &field);
         let normalized = normalize_hex(&color).unwrap_or_else(|| "#000000".to_owned());
-        let (h, s, l) = hex_to_hsl(&normalized);
+        let (h, s, v) = hex_to_hsv(&normalized);
         hue.set(h);
         saturation.set(s);
-        lightness.set(l);
+        value.set(v);
         hex_value.set(normalized);
     });
 
@@ -1057,16 +1106,29 @@ fn AlarmColorsModal() -> impl IntoView {
         sync_from_store.run(());
     });
 
-    let apply_hsl = Callback::new(move |_: ()| {
-        let hex = hsl_to_hex(
+    let apply_hsv = Callback::new(move |_: ()| {
+        let hex = hsv_to_hex(
             hue.get_untracked(),
             saturation.get_untracked(),
-            lightness.get_untracked(),
+            value.get_untracked(),
         );
         let field = selected.get_untracked();
         store.set_card_color_field(&field, hex.clone());
         hex_value.set(hex);
     });
+
+    let update_sv = move |client_x: f64, client_y: f64| {
+        if let Some(element) = sv_ref.get_untracked() {
+            let rect = element.get_bounding_client_rect();
+            let width = rect.width().max(1.0);
+            let height = rect.height().max(1.0);
+            let x = ((client_x - rect.left()) / width).clamp(0.0, 1.0);
+            let y = ((client_y - rect.top()) / height).clamp(0.0, 1.0);
+            saturation.set(x * 100.0);
+            value.set((1.0 - y) * 100.0);
+            apply_hsv.run(());
+        }
+    };
 
     let swatch = move |field: &'static str, label: &'static str| {
         let field_value = field.to_owned();
@@ -1119,79 +1181,61 @@ fn AlarmColorsModal() -> impl IntoView {
 
     view! {
         <div class="modal modal-open" style="z-index: 1010;">
-            <div class="modal-box" style="max-width: min(760px, 92vw);">
+            <div class="modal-box" style="max-width: min(640px, 92vw);">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
                 </button>
                 <h3 class="font-bold text-lg mb-4">"Set Alarm Colors"</h3>
                 <div class="flex gap-4 flex-wrap">
-                    <div class="flex flex-col gap-2" style="flex: 1 1 280px; min-width: 240px;">
-                        <div class="rounded-box border"
-                            style=move || {
-                                let field = selected.get();
-                                let background = store.data.with(|data| match field.as_str() {
-                                    "even" => data.state.card_colors.even.clone(),
-                                    "odd" => data.state.card_colors.odd.clone(),
-                                    "inactive" => data.state.card_colors.inactive.clone(),
-                                    _ => data.state.card_colors.background.clone(),
-                                });
-                                format!("background-color: {background}; height: 112px; width: 100%; border-color: var(--untamo-input-border, #cbd5e1);")
-                            }>
-                        </div>
-                        <div class="form-control">
-                            <label class="label"><span class="label-text">"Hue"</span></label>
-                            <input type="range" class="color-slider" min="0" max="360" step="1"
-                                style="background: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);"
-                                prop:value=move || format!("{:.0}", hue.get())
-                                on:input=move |ev| {
-                                    if let Ok(value) = input_value(&ev).parse::<f64>() {
-                                        hue.set(value);
-                                        apply_hsl.run(());
-                                    }
-                                } />
-                        </div>
-                        <div class="form-control">
-                            <label class="label"><span class="label-text">"Saturation"</span></label>
-                            <input type="range" class="color-slider" min="0" max="100" step="1"
+                    <div class="flex flex-col gap-2" style="flex: 0 0 240px; max-width: 100%;">
+                        <div class="color-sv"
+                            node_ref=sv_ref
+                            style=move || format!(
+                                "background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, hsl({} 100% 50%));",
+                                hue.get()
+                            )
+                            on:mousedown=move |ev: web_sys::MouseEvent| {
+                                ev.prevent_default();
+                                dragging.set(true);
+                                update_sv(ev.client_x() as f64, ev.client_y() as f64);
+                            }
+                            on:mousemove=move |ev: web_sys::MouseEvent| {
+                                if dragging.get_untracked() {
+                                    update_sv(ev.client_x() as f64, ev.client_y() as f64);
+                                }
+                            }
+                            on:mouseup=move |_| dragging.set(false)
+                            on:mouseleave=move |_| dragging.set(false)>
+                            <div class="color-sv-thumb"
                                 style=move || format!(
-                                    "background: linear-gradient(to right, hsl({} 0% {}%), hsl({} 100% {}%));",
-                                    hue.get(), lightness.get(), hue.get(), lightness.get()
-                                )
-                                prop:value=move || format!("{:.0}", saturation.get())
-                                on:input=move |ev| {
-                                    if let Ok(value) = input_value(&ev).parse::<f64>() {
-                                        saturation.set(value);
-                                        apply_hsl.run(());
-                                    }
-                                } />
+                                    "left: {:.2}%; top: {:.2}%;",
+                                    saturation.get(),
+                                    100.0 - value.get()
+                                )>
+                            </div>
                         </div>
-                        <div class="form-control">
-                            <label class="label"><span class="label-text">"Lightness"</span></label>
-                            <input type="range" class="color-slider" min="0" max="100" step="1"
-                                style=move || format!(
-                                    "background: linear-gradient(to right, hsl({} {}% 0%), hsl({} {}% 50%), hsl({} {}% 100%));",
-                                    hue.get(), saturation.get(), hue.get(), saturation.get(), hue.get(), saturation.get()
-                                )
-                                prop:value=move || format!("{:.0}", lightness.get())
-                                on:input=move |ev| {
-                                    if let Ok(value) = input_value(&ev).parse::<f64>() {
-                                        lightness.set(value);
-                                        apply_hsl.run(());
-                                    }
-                                } />
-                        </div>
+                        <input type="range" class="color-slider" min="0" max="360" step="1"
+                            aria-label="Hue"
+                            style="background: linear-gradient(to right, #ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000);"
+                            prop:value=move || format!("{:.0}", hue.get())
+                            on:input=move |ev| {
+                                if let Ok(next) = input_value(&ev).parse::<f64>() {
+                                    hue.set(next);
+                                    apply_hsv.run(());
+                                }
+                            } />
                         <div class="form-control">
                             <label class="label"><span class="label-text">"Hex"</span></label>
                             <input class="input input-bordered w-full" type="text" placeholder="#ffff9d"
                                 prop:value=move || hex_value.get()
                                 on:input=move |ev| {
-                                    let value = input_value(&ev);
-                                    hex_value.set(value.clone());
-                                    if let Some(normalized) = normalize_hex(&value) {
-                                        let (h, s, l) = hex_to_hsl(&normalized);
+                                    let raw = input_value(&ev);
+                                    hex_value.set(raw.clone());
+                                    if let Some(normalized) = normalize_hex(&raw) {
+                                        let (h, s, v) = hex_to_hsv(&normalized);
                                         hue.set(h);
                                         saturation.set(s);
-                                        lightness.set(l);
+                                        value.set(v);
                                         let field = selected.get_untracked();
                                         store.set_card_color_field(&field, normalized);
                                     }
