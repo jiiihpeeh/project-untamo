@@ -647,34 +647,38 @@ impl UntamoApp {
                     let colon_width = text_width(ui, ":", theme::bold_font(22.0));
                     let spacing = 6.0;
                     let total = spin_width * 3.0 + colon_width * 2.0 + spacing * 4.0;
-                    let mut open_picker = false;
+                    let mut open_picker = None;
                     centered_row(ui, total, |ui| {
                         ui.spacing_mut().item_spacing.x = spacing;
-                        open_picker |= spinbox(
+                        if spinbox(
                             ui,
                             p,
                             "Hours",
                             &mut self.timer_editor.hours,
                             u64::MAX,
                             false,
-                        );
+                        ) {
+                            open_picker = Some(0);
+                        }
                         ui.label(
                             RichText::new(":")
                                 .font(theme::bold_font(22.0))
                                 .color(p.muted_text()),
                         );
-                        open_picker |=
-                            spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59, true);
+                        if spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59, true) {
+                            open_picker = Some(1);
+                        }
                         ui.label(
                             RichText::new(":")
                                 .font(theme::bold_font(22.0))
                                 .color(p.muted_text()),
                         );
-                        open_picker |=
-                            spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59, true);
+                        if spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59, true) {
+                            open_picker = Some(2);
+                        }
                     });
-                    if open_picker {
-                        self.open_timer_picker();
+                    if let Some(focus) = open_picker {
+                        self.open_timer_picker(focus);
                     }
                     ui.add_space(8.0);
                     widgets::label_bold(ui, p, "Devices");

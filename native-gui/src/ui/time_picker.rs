@@ -295,23 +295,88 @@ fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32, suffix: Option<&str
     });
 }
 
-const HOUR_RULER_STEP: f32 = 28.0;
-const HOUR_RULER_HEIGHT: f32 = 68.0;
+const HOUR_RULER_STEP: f32 = 26.0;
+const HOUR_RULER_WIDTH: f32 = 96.0;
+const HOUR_RULER_HEIGHT: f32 = 132.0;
 
-fn timer_unit_control(ui: &mut Ui, p: &Palette, value: &mut f32, max: Option<u64>) {
+fn apply_picker_digit(
+    digits: &mut String,
+    focus: u8,
+    ch: char,
+    hours: &mut f32,
+    minutes: &mut f32,
+    seconds: &mut f32,
+) {
+    if !ch.is_ascii_digit() {
+        return;
+    }
+    let candidate = format!("{digits}{ch}");
+    let limit = if focus == 0 { u64::MAX } else { 59 };
+    let (next_digits, value) = match candidate.parse::<u64>() {
+        Ok(value) if value <= limit && candidate.len() <= 6 => (candidate, value),
+        _ => (ch.to_string(), ch.to_digit(10).unwrap_or(0) as u64),
+    };
+    *digits = next_digits;
+    match focus {
+        0 => *hours = value as f32,
+        1 => *minutes = value as f32,
+        2 => *seconds = value as f32,
+        _ => {}
+    }
+}
+
+fn apply_picker_backspace(
+    digits: &mut String,
+    focus: u8,
+    hours: &mut f32,
+    minutes: &mut f32,
+    seconds: &mut f32,
+) {
+    digits.pop();
+    let value = digits.parse::<u64>().unwrap_or(0);
+    match focus {
+        0 => *hours = value as f32,
+        1 => *minutes = value as f32,
+        2 => *seconds = value as f32,
+        _ => {}
+    }
+}
+
+fn timer_unit_control(
+    ui: &mut Ui,
+    p: &Palette,
+    value: &mut f32,
+    max: Option<u64>,
+    focused: bool,
+) -> bool {
     let display = match max {
         Some(max) => (*value).floor().clamp(0.0, max as f32) as u64,
         None => (*value).round().max(0.0) as u64,
     };
     let label = format!("{display:02}");
     let button_height = spin_button_height(ui, &label);
+    let mut clicked = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        ui.label(
-            RichText::new(label)
-                .font(theme::bold_font(32.0))
-                .color(p.base_content),
+        let number = ui.add(
+            egui::Label::new(
+                RichText::new(label)
+                    .font(theme::bold_font(32.0))
+                    .color(p.base_content),
+            )
+            .sense(Sense::click()),
         );
+        if focused && ui.is_rect_visible(number.rect) {
+            ui.painter().rect_stroke(
+                number.rect.expand(3.0),
+                egui::CornerRadius::same(5),
+                Stroke::new(1.5, p.primary),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if number.on_hover_cursor(egui::CursorIcon::Text).clicked() {
+            clicked = true;
+        }
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             if widgets::icon_button_natural_sized(
@@ -325,6 +390,7 @@ fn timer_unit_control(ui: &mut Ui, p: &Palette, value: &mut f32, max: Option<u64
             )
             .clicked()
             {
+                clicked = true;
                 *value = match max {
                     Some(max) => (display.saturating_add(1) % (max + 1)) as f32,
                     None => display.saturating_add(1) as f32,
@@ -341,6 +407,7 @@ fn timer_unit_control(ui: &mut Ui, p: &Palette, value: &mut f32, max: Option<u64
             )
             .clicked()
             {
+                clicked = true;
                 *value = match max {
                     Some(max) => {
                         if display == 0 {
@@ -354,19 +421,19 @@ fn timer_unit_control(ui: &mut Ui, p: &Palette, value: &mut f32, max: Option<u64
             }
         });
     });
+    clicked
 }
 
-/// Infinite, non-circular horizontal ruler for hours. Dragging left or
-/// scrolling increases the value without wrapping or clamping to 24/99.
+/// Infinite, non-circular vertical hour ruler aligned under the hour spinbox.
+/// Dragging up or scrolling increases the value without wrapping or clamping.
 fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
-    let width = ui.available_width().clamp(220.0, 320.0);
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(width, HOUR_RULER_HEIGHT),
+        egui::vec2(HOUR_RULER_WIDTH, HOUR_RULER_HEIGHT),
         Sense::click_and_drag(),
     );
-    let center_x = rect.center().x;
+    let center_y = rect.center().y;
     if response.dragged() {
-        let delta = response.drag_delta().x;
+        let delta = response.drag_delta().y;
         if delta != 0.0 {
             *value = (*value - delta / HOUR_RULER_STEP).max(0.0);
         }
@@ -377,7 +444,7 @@ fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
     if response.clicked()
         && let Some(pos) = response.interact_pointer_pos()
     {
-        *value = (*value + (pos.x - center_x) / HOUR_RULER_STEP)
+        *value = (*value + (pos.y - center_y) / HOUR_RULER_STEP)
             .round()
             .max(0.0);
     }
@@ -397,30 +464,35 @@ fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
         }
     }
     if response.hovered() || response.dragged() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect_filled(rect, egui::CornerRadius::same(8), p.base_200);
+        let band = egui::Rect::from_center_size(
+            rect.center(),
+            egui::vec2((rect.width() - 20.0).max(0.0), 28.0),
+        );
+        painter.rect_filled(band, egui::CornerRadius::same(6), p.base_300);
         let clipped = painter.with_clip_rect(rect);
         let center_value = value.round().max(0.0) as i64;
         let base = value.floor() as i64;
-        for tick in (base - 12).max(0)..=(base + 12) {
-            let x = center_x + (tick as f32 - *value) * HOUR_RULER_STEP;
-            if x < rect.left() - HOUR_RULER_STEP || x > rect.right() + HOUR_RULER_STEP {
+        for tick in (base - 6).max(0)..=(base + 6) {
+            let y = center_y + (tick as f32 - *value) * HOUR_RULER_STEP;
+            if y < rect.top() - HOUR_RULER_STEP || y > rect.bottom() + HOUR_RULER_STEP {
                 continue;
             }
             let selected = tick == center_value;
             let color = if selected { p.primary } else { p.muted_text() };
             clipped.line_segment(
                 [
-                    egui::pos2(x, rect.center().y + 2.0),
-                    egui::pos2(x, rect.bottom() - 10.0),
+                    egui::pos2(rect.right() - 16.0, y),
+                    egui::pos2(rect.right() - 8.0, y),
                 ],
                 Stroke::new(if selected { 2.0 } else { 1.5 }, color),
             );
             clipped.text(
-                egui::pos2(x, rect.top() + 20.0),
+                egui::pos2(rect.center().x - 4.0, y),
                 Align2::CENTER_CENTER,
                 format!("{tick:02}"),
                 theme::semibold_font(if selected { 15.0 } else { 12.0 }),
@@ -429,21 +501,30 @@ fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
         }
         clipped.line_segment(
             [
-                egui::pos2(center_x, rect.center().y - 2.0),
-                egui::pos2(center_x, rect.bottom() - 6.0),
+                egui::pos2(rect.left() + 4.0, center_y),
+                egui::pos2(rect.left() + 14.0, center_y),
             ],
             Stroke::new(2.0, p.primary),
         );
-        clipped.circle_filled(egui::pos2(center_x, rect.bottom() - 6.0), 3.0, p.primary);
+        clipped.line_segment(
+            [
+                egui::pos2(rect.right() - 14.0, center_y),
+                egui::pos2(rect.right() - 4.0, center_y),
+            ],
+            Stroke::new(2.0, p.primary),
+        );
     }
 }
 
 impl UntamoApp {
-    pub(crate) fn open_timer_picker(&mut self) {
+    pub(crate) fn open_timer_picker(&mut self, focus: u8) {
         self.timer_editor.picker_open = true;
         self.timer_editor.picker_hours = self.timer_editor.hours as f32;
         self.timer_editor.picker_minutes = self.timer_editor.minutes as f32;
         self.timer_editor.picker_seconds = self.timer_editor.seconds as f32;
+        self.timer_editor.picker_focus = focus.min(2);
+        self.timer_editor.picker_digits.clear();
+        self.timer_editor.picker_digits_at = 0.0;
     }
 
     pub(crate) fn show_timer_picker_modal(&mut self, ctx: &Context, p: &Palette) {
@@ -457,9 +538,86 @@ impl UntamoApp {
         let mut hours = self.timer_editor.picker_hours.max(0.0);
         let mut minutes = self.timer_editor.picker_minutes;
         let mut seconds = self.timer_editor.picker_seconds;
+        let mut focus = self.timer_editor.picker_focus.min(2);
+        let mut digits = self.timer_editor.picker_digits.clone();
+        let mut digits_at = self.timer_editor.picker_digits_at;
         let mut accepted = false;
-        let outcome = widgets::modal(ctx, p, "timer-picker", "Set Timer", 400.0, 480.0, |ui| {
+        let outcome = widgets::modal(ctx, p, "timer-picker", "Set Timer", 400.0, 560.0, |ui| {
             let mut close = false;
+            let mut text_digits = Vec::new();
+            let mut key_digits = Vec::new();
+            let mut backspace = false;
+            let mut confirm = false;
+            let mut cycle_focus = false;
+            let now = ui.input(|input| {
+                if input.pointer.any_click() || input.pointer.any_down() {
+                    digits.clear();
+                }
+                for event in &input.events {
+                    match event {
+                        egui::Event::Text(text) => {
+                            for ch in text.chars() {
+                                if ch.is_ascii_digit() {
+                                    text_digits.push(ch);
+                                }
+                            }
+                        }
+                        egui::Event::Key {
+                            key, pressed: true, ..
+                        } => match key {
+                            egui::Key::Num0 => key_digits.push('0'),
+                            egui::Key::Num1 => key_digits.push('1'),
+                            egui::Key::Num2 => key_digits.push('2'),
+                            egui::Key::Num3 => key_digits.push('3'),
+                            egui::Key::Num4 => key_digits.push('4'),
+                            egui::Key::Num5 => key_digits.push('5'),
+                            egui::Key::Num6 => key_digits.push('6'),
+                            egui::Key::Num7 => key_digits.push('7'),
+                            egui::Key::Num8 => key_digits.push('8'),
+                            egui::Key::Num9 => key_digits.push('9'),
+                            egui::Key::Backspace => backspace = true,
+                            egui::Key::Enter => confirm = true,
+                            egui::Key::Tab => cycle_focus = true,
+                            _ => {}
+                        },
+                        egui::Event::MouseWheel { .. } => digits.clear(),
+                        _ => {}
+                    }
+                }
+                input.time
+            });
+            if now - digits_at > 1.2 {
+                digits.clear();
+            }
+            let typed = if text_digits.is_empty() {
+                key_digits
+            } else {
+                text_digits
+            };
+            for ch in typed {
+                apply_picker_digit(
+                    &mut digits,
+                    focus,
+                    ch,
+                    &mut hours,
+                    &mut minutes,
+                    &mut seconds,
+                );
+                digits_at = now;
+            }
+            if backspace {
+                apply_picker_backspace(&mut digits, focus, &mut hours, &mut minutes, &mut seconds);
+                digits_at = now;
+            }
+            if cycle_focus {
+                focus = (focus + 1) % 3;
+                digits.clear();
+            }
+            if confirm {
+                accepted = true;
+                close = true;
+            }
+
             let group_w = number_group_width(ui, "00");
             let col_w = SLIDER_SIZE.max(group_w);
             let colon_col_w = 32.0;
@@ -478,8 +636,11 @@ impl UntamoApp {
                             .color(p.muted_text()),
                     );
                     ui.add_space(4.0);
-                    timer_unit_control(ui, p, &mut hours, None);
-                    ui.add_space(4.0);
+                    if timer_unit_control(ui, p, &mut hours, None, focus == 0) {
+                        focus = 0;
+                        digits.clear();
+                    }
+                    ui.add_space(6.0);
                     hour_ruler(ui, p, &mut hours);
                     ui.add_space(14.0);
 
@@ -539,7 +700,11 @@ impl UntamoApp {
                                 |ui| {
                                     ui.set_width(col_w);
                                     ui.add_space(((col_w - group_w) / 2.0).max(0.0));
-                                    timer_unit_control(ui, p, &mut minutes, Some(59));
+                                    if timer_unit_control(ui, p, &mut minutes, Some(59), focus == 1)
+                                    {
+                                        focus = 1;
+                                        digits.clear();
+                                    }
                                 },
                             );
                             ui.allocate_ui_with_layout(
@@ -570,14 +735,26 @@ impl UntamoApp {
                                 |ui| {
                                     ui.set_width(col_w);
                                     ui.add_space(((col_w - group_w) / 2.0).max(0.0));
-                                    timer_unit_control(ui, p, &mut seconds, Some(59));
+                                    if timer_unit_control(ui, p, &mut seconds, Some(59), focus == 2)
+                                    {
+                                        focus = 2;
+                                        digits.clear();
+                                    }
                                 },
                             );
                         },
                     );
                 },
             );
-            ui.add_space(12.0);
+            ui.add_space(8.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    RichText::new("Type digits or numpad · Tab switches field · Enter confirms")
+                        .font(theme::regular_font(11.0))
+                        .color(p.muted_text()),
+                );
+            });
+            ui.add_space(6.0);
             widgets::modal_actions(ui, |ui| {
                 if widgets::button(ui, p, "OK", ButtonVariant::Primary, ButtonSize::Md).clicked() {
                     accepted = true;
@@ -598,10 +775,15 @@ impl UntamoApp {
                 self.timer_editor.seconds = (seconds.floor() as i64).clamp(0, 59) as u64;
             }
             self.timer_editor.picker_open = false;
+            self.timer_editor.picker_digits.clear();
+            self.timer_editor.picker_digits_at = 0.0;
         } else {
             self.timer_editor.picker_hours = hours;
             self.timer_editor.picker_minutes = minutes;
             self.timer_editor.picker_seconds = seconds;
+            self.timer_editor.picker_focus = focus;
+            self.timer_editor.picker_digits = digits;
+            self.timer_editor.picker_digits_at = digits_at;
         }
     }
 
@@ -784,6 +966,28 @@ impl UntamoApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timer_picker_digits_enter_and_clamp() {
+        let mut digits = String::new();
+        let (mut hours, mut minutes, mut seconds) = (0.0, 0.0, 0.0);
+        for ch in "123".chars() {
+            apply_picker_digit(&mut digits, 0, ch, &mut hours, &mut minutes, &mut seconds);
+        }
+        assert_eq!(hours, 123.0);
+        assert_eq!(digits, "123");
+
+        digits.clear();
+        for ch in "45".chars() {
+            apply_picker_digit(&mut digits, 1, ch, &mut hours, &mut minutes, &mut seconds);
+        }
+        assert_eq!(minutes, 45.0);
+        apply_picker_digit(&mut digits, 1, '7', &mut hours, &mut minutes, &mut seconds);
+        assert_eq!(minutes, 7.0);
+
+        apply_picker_backspace(&mut digits, 1, &mut hours, &mut minutes, &mut seconds);
+        assert_eq!(minutes, 0.0);
+    }
 
     #[test]
     fn slider_angle_is_zero_at_bottom_and_increases_clockwise() {

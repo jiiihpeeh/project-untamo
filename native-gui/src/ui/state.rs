@@ -352,6 +352,9 @@ pub struct TimerEditorUi {
     pub picker_hours: f32,
     pub picker_minutes: f32,
     pub picker_seconds: f32,
+    pub picker_focus: u8,
+    pub picker_digits: String,
+    pub picker_digits_at: f64,
 }
 
 impl Default for TimerEditorUi {
@@ -367,6 +370,9 @@ impl Default for TimerEditorUi {
             picker_hours: 0.0,
             picker_minutes: 0.0,
             picker_seconds: 0.0,
+            picker_focus: 0,
+            picker_digits: String::new(),
+            picker_digits_at: 0.0,
         }
     }
 }

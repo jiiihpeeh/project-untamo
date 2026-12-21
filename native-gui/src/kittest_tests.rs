@@ -736,7 +736,7 @@ fn snapshot_timer_picker_dark_mobile() {
             app.timer_editor.hours = 5;
             app.timer_editor.minutes = 30;
             app.timer_editor.seconds = 15;
-            app.open_timer_picker();
+            app.open_timer_picker(0);
         },
         egui::vec2(390.0, 844.0),
         "timer_picker_dark_mobile",

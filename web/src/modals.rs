@@ -1041,26 +1041,52 @@ fn TimePickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     }
 }
 
-const HOUR_RULER_WIDTH: f64 = 260.0;
+const HOUR_RULER_HEIGHT: f64 = 132.0;
 const HOUR_RULER_STEP: f64 = 26.0;
 
 fn hour_ruler_offset(ev: &web_sys::MouseEvent) -> Option<f64> {
     let target = ev.current_target()?;
     let element = target.dyn_into::<web_sys::Element>().ok()?;
     let rect = element.get_bounding_client_rect();
-    let width = rect.width().max(1.0);
-    let x = (ev.client_x() as f64 - rect.left()) * (HOUR_RULER_WIDTH / width);
-    Some(x - HOUR_RULER_WIDTH / 2.0)
+    let height = rect.height().max(1.0);
+    let y = (ev.client_y() as f64 - rect.top()) * (HOUR_RULER_HEIGHT / height);
+    Some(y - HOUR_RULER_HEIGHT / 2.0)
+}
+
+fn apply_timer_digit(
+    digits: &mut String,
+    focus: u8,
+    ch: char,
+    hours: &mut f64,
+    minutes: &mut f64,
+    seconds: &mut f64,
+) {
+    if !ch.is_ascii_digit() {
+        return;
+    }
+    let candidate = format!("{digits}{ch}");
+    let limit = if focus == 0 { u64::MAX } else { 59 };
+    let (next_digits, value) = match candidate.parse::<u64>() {
+        Ok(value) if value <= limit && candidate.len() <= 6 => (candidate, value),
+        _ => (ch.to_string(), ch.to_digit(10).unwrap_or(0) as u64),
+    };
+    *digits = next_digits;
+    match focus {
+        0 => *hours = value as f64,
+        1 => *minutes = value as f64,
+        2 => *seconds = value as f64,
+        _ => {}
+    }
 }
 
 #[component]
 fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
     let dragging = RwSignal::new(false);
-    let last_x = RwSignal::new(0.0f64);
+    let last_y = RwSignal::new(0.0f64);
     let on_mousedown = move |ev: web_sys::MouseEvent| {
         ev.prevent_default();
         dragging.set(true);
-        last_x.set(ev.client_x() as f64);
+        last_y.set(ev.client_y() as f64);
         if let Some(offset) = hour_ruler_offset(&ev) {
             value.update(|v| *v = (*v + offset / HOUR_RULER_STEP).max(0.0).round());
         }
@@ -1069,9 +1095,9 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
         if !dragging.get_untracked() {
             return;
         }
-        let x = ev.client_x() as f64;
-        let delta = x - last_x.get_untracked();
-        last_x.set(x);
+        let y = ev.client_y() as f64;
+        let delta = y - last_y.get_untracked();
+        last_y.set(y);
         if delta != 0.0 {
             value.update(|v| *v = (*v - delta / HOUR_RULER_STEP).max(0.0));
         }
@@ -1104,26 +1130,34 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
     let ticks = move || {
         let current = value.get();
         let base = current.round() as i64;
-        let first = (base - 8).max(0);
-        let last = base + 8;
+        let first = (base - 6).max(0);
+        let last = base + 6;
         (first..=last)
             .map(|tick| {
-                let x = HOUR_RULER_WIDTH / 2.0 + (tick as f64 - current) * HOUR_RULER_STEP;
-                let x_attr = format!("{x:.2}");
+                let y = HOUR_RULER_HEIGHT / 2.0 + (tick as f64 - current) * HOUR_RULER_STEP;
+                let y_attr = format!("{y:.2}");
+                let y_text = format!("{:.2}", y + 4.0);
                 let label = format!("{tick:02}");
+                let selected = tick == base;
+                let fill = if selected {
+                    "var(--color-primary)"
+                } else {
+                    "currentColor"
+                };
+                let weight = if selected { "700" } else { "400" };
                 view! {
                     <g>
-                        <line x1=x_attr.clone() x2=x_attr.clone() y1="34" y2="54"
-                            stroke="currentColor" stroke-width="1.5" />
-                        <text x=x_attr y="21" text-anchor="middle" font-size="12"
-                            fill="currentColor">{label}</text>
+                        <text x="44" y=y_text text-anchor="middle" font-size="12"
+                            font-weight=weight fill=fill>{label}</text>
+                        <line x1="80" x2="88" y1=y_attr.clone() y2=y_attr
+                            stroke=fill stroke-width="1.5" />
                     </g>
                 }
             })
             .collect_view()
     };
     view! {
-        <svg class="infinite-hour-ruler" width="260" height="64" viewBox="0 0 260 64"
+        <svg class="infinite-hour-ruler" width="96" height="132" viewBox="0 0 96 132"
             role="slider" aria-label="Hours" aria-valuemin="0"
             aria-valuenow=move || format!("{:.0}", value.get().round().max(0.0))
             on:mousedown=on_mousedown
@@ -1131,16 +1165,17 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
             on:mouseup=on_mouseup
             on:mouseleave=on_mouseleave
             on:wheel=on_wheel>
-            <rect x="0" y="0" width="260" height="64" rx="8" fill="var(--color-base-200)" />
+            <rect x="0" y="0" width="96" height="132" rx="8" fill="var(--color-base-200)" />
+            <rect class="ruler-band" x="10" y="52" width="76" height="28" rx="6" />
             {ticks}
-            <line class="ruler-center" x1="130" x2="130" y1="30" y2="58" />
-            <circle class="ruler-center-dot" cx="130" cy="58" r="3" />
+            <line class="ruler-center" x1="4" x2="14" y1="66" y2="66" />
+            <line class="ruler-center" x1="82" x2="92" y1="66" y2="66" />
         </svg>
     }
 }
 
 #[component]
-pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
+pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8) -> impl IntoView {
     let store = expect_context::<Store>();
     let initial = store.data.with_untracked(|data| {
         (
@@ -1152,6 +1187,9 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let hours = RwSignal::new(initial.0 as f64);
     let minutes = RwSignal::new(initial.1 as f64);
     let seconds = RwSignal::new(initial.2 as f64);
+    let focus = RwSignal::new(initial_focus.min(2));
+    let digits = RwSignal::new(String::new());
+    let digits_at = RwSignal::new(0.0f64);
     let minutes_slider = Signal::derive(move || minutes.get() * 5.0 / 3.0);
     let seconds_slider = Signal::derive(move || seconds.get() * 5.0 / 3.0);
     let on_minutes_change = Callback::new(move |value: f64| minutes.set(2.99 * value / 5.0));
@@ -1159,8 +1197,8 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let display_hours = move || format!("{:02}", hours.get().round().max(0.0) as u64);
     let display_minutes = move || format!("{:02}", minutes.get().floor() as i32);
     let display_seconds = move || format!("{:02}", seconds.get().floor() as i32);
-    let close = move |_| on_close.run(());
-    let accept = move |_| {
+    let close = Callback::new(move |_| on_close.run(()));
+    let accept = Callback::new(move |_| {
         let hours_value = hours.get().round().max(0.0);
         let hours_u64 = if hours_value >= u64::MAX as f64 {
             u64::MAX
@@ -1175,28 +1213,129 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
             data.timer_editor.seconds = second_value;
         });
         on_close.run(());
-    };
+    });
+    let key_handle = leptos::leptos_dom::helpers::window_event_listener(
+        leptos::ev::keydown,
+        move |ev: web_sys::KeyboardEvent| {
+            let key = ev.key();
+            if key == "Backspace" {
+                ev.prevent_default();
+                let now = js_sys::Date::now();
+                let mut buffer = if now - digits_at.get_untracked() > 1200.0 {
+                    String::new()
+                } else {
+                    digits.get_untracked()
+                };
+                buffer.pop();
+                let value = buffer.parse::<u64>().unwrap_or(0);
+                match focus.get_untracked() {
+                    0 => hours.set(value as f64),
+                    1 => minutes.set(value as f64),
+                    _ => seconds.set(value as f64),
+                }
+                digits.set(buffer);
+                digits_at.set(now);
+                return;
+            }
+            if key == "Enter" {
+                ev.prevent_default();
+                accept.run(());
+                return;
+            }
+            if key == "Tab" {
+                ev.prevent_default();
+                focus.update(|f| *f = (*f + 1) % 3);
+                digits.set(String::new());
+                return;
+            }
+            if key == "Escape" {
+                ev.prevent_default();
+                on_close.run(());
+                return;
+            }
+            let digit = key
+                .chars()
+                .next()
+                .filter(|c| c.is_ascii_digit())
+                .or_else(|| match ev.code().as_str() {
+                    "Numpad0" | "Digit0" => Some('0'),
+                    "Numpad1" | "Digit1" => Some('1'),
+                    "Numpad2" | "Digit2" => Some('2'),
+                    "Numpad3" | "Digit3" => Some('3'),
+                    "Numpad4" | "Digit4" => Some('4'),
+                    "Numpad5" | "Digit5" => Some('5'),
+                    "Numpad6" | "Digit6" => Some('6'),
+                    "Numpad7" | "Digit7" => Some('7'),
+                    "Numpad8" | "Digit8" => Some('8'),
+                    "Numpad9" | "Digit9" => Some('9'),
+                    _ => None,
+                });
+            if let Some(ch) = digit {
+                ev.prevent_default();
+                let now = js_sys::Date::now();
+                let mut buffer = if now - digits_at.get_untracked() > 1200.0 {
+                    String::new()
+                } else {
+                    digits.get_untracked()
+                };
+                let current_focus = focus.get_untracked();
+                let (mut h, mut m, mut s) = (
+                    hours.get_untracked(),
+                    minutes.get_untracked(),
+                    seconds.get_untracked(),
+                );
+                apply_timer_digit(&mut buffer, current_focus, ch, &mut h, &mut m, &mut s);
+                hours.set(h);
+                minutes.set(m);
+                seconds.set(s);
+                digits.set(buffer);
+                digits_at.set(now);
+            }
+        },
+    );
+    on_cleanup(move || key_handle.remove());
     view! {
         <div class="modal modal-open" style="z-index: 1020;">
             <div class="modal-box clock-modal">
                 <div class="clock-modal-header">
                     "Set Timer"
-                    <button type="button" class="clock-modal-close" aria-label="Close" title="Close" on:click=close>"×"</button>
+                    <button type="button" class="clock-modal-close" aria-label="Close" title="Close"
+                        on:click=move |_| close.run(())>"×"</button>
                 </div>
-                <div class="clock-modal-body" on:mousedown=|ev| ev.prevent_default()>
+                <div class="clock-modal-body" on:mousedown=move |ev| {
+                    ev.prevent_default();
+                    digits.set(String::new());
+                }>
                     <div class="flex flex-col items-center gap-1 mb-3">
                         <span class="text-xs opacity-60">"Hours"</span>
                         <div class="clock-center">
-                            <span class="clock-value">{display_hours}</span>
+                            <button type="button"
+                                class=move || if focus.get() == 0 {
+                                    "clock-value clock-value-button active"
+                                } else {
+                                    "clock-value clock-value-button"
+                                }
+                                on:click=move |_| {
+                                    focus.set(0);
+                                    digits.set(String::new());
+                                }>{display_hours}</button>
                             <div class="clock-stepper">
                                 <button type="button" class="clock-arrow-btn" aria-label="Increase hours"
-                                    on:click=move |_| hours.update(|hour| *hour = hour.round().max(0.0) + 1.0)>
+                                    on:click=move |_| {
+                                        focus.set(0);
+                                        digits.set(String::new());
+                                        hours.update(|hour| *hour = hour.round().max(0.0) + 1.0);
+                                    }>
                                     <LucideIcon icon=Icon::ChevronUp size=16 />
                                 </button>
                                 <button type="button" class="clock-arrow-btn" aria-label="Decrease hours"
-                                    on:click=move |_| hours.update(|hour| {
-                                        *hour = (hour.round().max(0.0) - 1.0).max(0.0);
-                                    })>
+                                    on:click=move |_| {
+                                        focus.set(0);
+                                        digits.set(String::new());
+                                        hours.update(|hour| {
+                                            *hour = (hour.round().max(0.0) - 1.0).max(0.0);
+                                        });
+                                    }>
                                     <LucideIcon icon=Icon::ChevronDown size=16 />
                                 </button>
                             </div>
@@ -1223,19 +1362,36 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
                             <tr>
                                 <td>
                                     <div class="clock-center">
-                                        <span class="clock-value">{display_minutes}</span>
+                                        <button type="button"
+                                            class=move || if focus.get() == 1 {
+                                                "clock-value clock-value-button active"
+                                            } else {
+                                                "clock-value clock-value-button"
+                                            }
+                                            on:click=move |_| {
+                                                focus.set(1);
+                                                digits.set(String::new());
+                                            }>{display_minutes}</button>
                                         <div class="clock-stepper">
                                             <button type="button" class="clock-arrow-btn" aria-label="Increase minutes"
-                                                on:click=move |_| minutes.update(|minute| {
-                                                    *minute = (minute.floor() + 1.0) % 60.0;
-                                                })>
+                                                on:click=move |_| {
+                                                    focus.set(1);
+                                                    digits.set(String::new());
+                                                    minutes.update(|minute| {
+                                                        *minute = (minute.floor() + 1.0) % 60.0;
+                                                    });
+                                                }>
                                                 <LucideIcon icon=Icon::ChevronUp size=16 />
                                             </button>
                                             <button type="button" class="clock-arrow-btn" aria-label="Decrease minutes"
-                                                on:click=move |_| minutes.update(|minute| {
-                                                    let current = minute.floor();
-                                                    *minute = if current == 0.0 { 59.0 } else { current - 1.0 };
-                                                })>
+                                                on:click=move |_| {
+                                                    focus.set(1);
+                                                    digits.set(String::new());
+                                                    minutes.update(|minute| {
+                                                        let current = minute.floor();
+                                                        *minute = if current == 0.0 { 59.0 } else { current - 1.0 };
+                                                    });
+                                                }>
                                                 <LucideIcon icon=Icon::ChevronDown size=16 />
                                             </button>
                                         </div>
@@ -1248,19 +1404,36 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
                                 </td>
                                 <td>
                                     <div class="clock-center">
-                                        <span class="clock-value">{display_seconds}</span>
+                                        <button type="button"
+                                            class=move || if focus.get() == 2 {
+                                                "clock-value clock-value-button active"
+                                            } else {
+                                                "clock-value clock-value-button"
+                                            }
+                                            on:click=move |_| {
+                                                focus.set(2);
+                                                digits.set(String::new());
+                                            }>{display_seconds}</button>
                                         <div class="clock-stepper">
                                             <button type="button" class="clock-arrow-btn" aria-label="Increase seconds"
-                                                on:click=move |_| seconds.update(|second| {
-                                                    *second = (second.floor() + 1.0) % 60.0;
-                                                })>
+                                                on:click=move |_| {
+                                                    focus.set(2);
+                                                    digits.set(String::new());
+                                                    seconds.update(|second| {
+                                                        *second = (second.floor() + 1.0) % 60.0;
+                                                    });
+                                                }>
                                                 <LucideIcon icon=Icon::ChevronUp size=16 />
                                             </button>
                                             <button type="button" class="clock-arrow-btn" aria-label="Decrease seconds"
-                                                on:click=move |_| seconds.update(|second| {
-                                                    let current = second.floor();
-                                                    *second = if current == 0.0 { 59.0 } else { current - 1.0 };
-                                                })>
+                                                on:click=move |_| {
+                                                    focus.set(2);
+                                                    digits.set(String::new());
+                                                    seconds.update(|second| {
+                                                        let current = second.floor();
+                                                        *second = if current == 0.0 { 59.0 } else { current - 1.0 };
+                                                    });
+                                                }>
                                                 <LucideIcon icon=Icon::ChevronDown size=16 />
                                             </button>
                                         </div>
@@ -1269,13 +1442,17 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
                             </tr>
                         </tbody>
                     </table>
+                    <div class="text-xs opacity-60 text-center mt-2">
+                        "Type digits or numpad · Tab switches field · Enter confirms"
+                    </div>
                 </div>
                 <div class="clock-modal-footer">
-                    <button type="button" class="btn btn-primary" style="margin-right: 12px;" on:click=accept>"OK"</button>
-                    <button type="button" class="btn btn-ghost" on:click=close>"Cancel"</button>
+                    <button type="button" class="btn btn-primary" style="margin-right: 12px;"
+                        on:click=move |_| accept.run(())>"OK"</button>
+                    <button type="button" class="btn btn-ghost" on:click=move |_| close.run(())>"Cancel"</button>
                 </div>
             </div>
-            <div class="modal-backdrop" on:click=close></div>
+            <div class="modal-backdrop" on:click=move |_| close.run(())></div>
         </div>
     }
 }

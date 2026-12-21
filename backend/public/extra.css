@@ -482,8 +482,24 @@ body.dark {
   stroke: var(--color-primary);
   stroke-width: 2;
 }
-.infinite-hour-ruler .ruler-center-dot {
-  fill: var(--color-primary);
+.infinite-hour-ruler .ruler-band {
+  fill: var(--color-base-300);
+}
+.clock-value-button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  font: inherit;
+}
+.clock-value-button:hover {
+  background-color: var(--color-base-200);
+}
+.clock-value-button.active {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 /* Dropdown menus should not render menu items as default blue underlined links. */

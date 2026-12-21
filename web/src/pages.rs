@@ -921,6 +921,7 @@ pub fn StopwatchPage() -> impl IntoView {
 pub fn TimersPage() -> impl IntoView {
     let store = expect_context::<Store>();
     let timer_picker_open = RwSignal::new(false);
+    let timer_picker_focus = RwSignal::new(0u8);
 
     view! {
         <div class="mx-auto w-full max-w-2xl px-4 py-4">
@@ -933,13 +934,22 @@ pub fn TimersPage() -> impl IntoView {
                         on:input=move |ev| store.data.update(|data| data.timer_editor.title = input_value(&ev)) />
                     <div class="flex items-center justify-center gap-2 my-2">
                         <TimerSpinbox label="Hours" field="hours" max=u64::MAX circular=false
-                            on_open=Callback::new(move |_| timer_picker_open.set(true)) />
+                            on_open=Callback::new(move |_| {
+                                timer_picker_focus.set(0);
+                                timer_picker_open.set(true);
+                            }) />
                         <span class="text-2xl font-bold opacity-60">":"</span>
                         <TimerSpinbox label="Minutes" field="minutes" max=59 circular=true
-                            on_open=Callback::new(move |_| timer_picker_open.set(true)) />
+                            on_open=Callback::new(move |_| {
+                                timer_picker_focus.set(1);
+                                timer_picker_open.set(true);
+                            }) />
                         <span class="text-2xl font-bold opacity-60">":"</span>
                         <TimerSpinbox label="Seconds" field="seconds" max=59 circular=true
-                            on_open=Callback::new(move |_| timer_picker_open.set(true)) />
+                            on_open=Callback::new(move |_| {
+                                timer_picker_focus.set(2);
+                                timer_picker_open.set(true);
+                            }) />
                     </div>
                     <div>
                         <div class="label"><span class="label-text">"Devices"</span></div>
@@ -1113,7 +1123,9 @@ pub fn TimersPage() -> impl IntoView {
             }}
             {move || if timer_picker_open.get() {
                 Some(view! {
-                    <TimerPickerModal on_close=Callback::new(move |_| timer_picker_open.set(false)) />
+                    <TimerPickerModal
+                        initial_focus=timer_picker_focus.get()
+                        on_close=Callback::new(move |_| timer_picker_open.set(false)) />
                 })
             } else { None }}
         </div>
