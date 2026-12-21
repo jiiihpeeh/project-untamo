@@ -46,11 +46,20 @@ impl CapturedHttp {
     }
 
     fn body_json(&self) -> Value {
+        let body = if self
+            .header("content-encoding")
+            .is_some_and(|value| value.eq_ignore_ascii_case("br"))
+        {
+            untamo_core::api::wire::decompress_brotli(&self.body)
+                .expect("valid Brotli request body")
+        } else {
+            self.body.clone()
+        };
         match self.content_type().as_deref() {
             Some(CBOR_MEDIA_TYPE) => {
-                ciborium::from_reader::<Value, _>(self.body.as_slice()).expect("valid CBOR body")
+                ciborium::from_reader::<Value, _>(body.as_slice()).expect("valid CBOR body")
             }
-            _ => serde_json::from_slice(&self.body).expect("valid JSON body"),
+            _ => serde_json::from_slice(&body).expect("valid JSON body"),
         }
     }
 }
@@ -188,6 +197,10 @@ async fn api_client_roundtrips_cbor_and_decodes_cbor_errors() {
         Some("session-token")
     );
     assert_eq!(requests[1].content_type().as_deref(), Some(CBOR_MEDIA_TYPE));
+    assert_eq!(
+        requests[1].header("content-encoding").as_deref(),
+        Some("br")
+    );
     assert_eq!(
         requests[1].header("accept").as_deref(),
         Some(CBOR_MEDIA_TYPE)

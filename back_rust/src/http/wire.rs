@@ -18,10 +18,14 @@ pub const CBOR_WS_SUBPROTOCOL: &str = "untamo.cbor";
 pub const MAX_CBOR_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 /// Upper bound for buffering a response body to compress it with Brotli.
 const MAX_COMPRESS_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
-/// Fast Brotli quality suitable for on-the-fly HTTP response compression.
+/// Fast Brotli quality suitable for on-the-fly HTTP compression.
 const BROTLI_QUALITY: u32 = 4;
-/// Brotli sliding window (2^22 = 4 MiB) for response compression.
+/// Brotli sliding window (2^22 = 4 MiB) for on-the-fly compression.
 const BROTLI_LGWIN: u32 = 22;
+/// Upper bound for buffering a compressed request body before decompression.
+const MAX_COMPRESSED_REQUEST_BYTES: usize = 32 * 1024 * 1024;
+/// Upper bound for a decompressed request body (guards against decompression bombs).
+const MAX_DECOMPRESSED_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WireFormat {
@@ -427,6 +431,128 @@ fn brotli_compress(input: &[u8]) -> std::io::Result<Vec<u8>> {
     Ok(writer.into_inner())
 }
 
+fn request_content_encoding(headers: &HeaderMap) -> Option<String> {
+    let mut encodings: Vec<String> = Vec::new();
+    for value in headers.get_all(header::CONTENT_ENCODING).iter() {
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
+        for token in value.split(',') {
+            let token = token.trim().to_ascii_lowercase();
+            if !token.is_empty() && token != "identity" && !encodings.contains(&token) {
+                encodings.push(token);
+            }
+        }
+    }
+    if encodings.is_empty() {
+        None
+    } else {
+        Some(encodings.join(","))
+    }
+}
+
+enum BrotliDecodeError {
+    Invalid,
+    TooLarge,
+}
+
+fn brotli_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliDecodeError> {
+    use std::io::Read as _;
+    let decoder = brotli::Decompressor::new(input, 4096);
+    let mut limited = decoder.take(limit as u64 + 1);
+    let mut out = Vec::new();
+    limited.read_to_end(&mut out).map_err(|_| BrotliDecodeError::Invalid)?;
+    if out.len() > limit {
+        return Err(BrotliDecodeError::TooLarge);
+    }
+    Ok(out)
+}
+
+fn wire_error_response(status: StatusCode, message: &str, wants_cbor: bool) -> Response {
+    let value = serde_json::json!({ "message": message });
+    let (content_type, bytes) = if wants_cbor {
+        match encode_cbor(&value) {
+            Ok(bytes) => (CBOR_MEDIA_TYPE, bytes),
+            Err(_) => (JSON_MEDIA_TYPE, serde_json::to_vec(&value).unwrap_or_default()),
+        }
+    } else {
+        (JSON_MEDIA_TYPE, serde_json::to_vec(&value).unwrap_or_default())
+    };
+    let mut headers = HeaderMap::new();
+    if let Ok(value) = HeaderValue::from_str(content_type) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&bytes.len().to_string()) {
+        headers.insert(header::CONTENT_LENGTH, value);
+    }
+    add_vary_accept_content_type(&mut headers);
+    Response::from_http(
+        axum::http::Response::builder()
+            .status(status)
+            .body(Body::from(bytes))
+            .map(|mut response| {
+                *response.headers_mut() = headers;
+                response
+            })
+            .unwrap_or_else(|_| axum::http::Response::new(Body::empty())),
+    )
+}
+
+/// Decode a Brotli-compressed request body (`Content-Encoding: br`) before the
+/// handler reads it. Requests without a non-identity `Content-Encoding` pass through
+/// untouched, and unsupported or malformed encodings fail with a clean 4xx response.
+async fn decompress_request(request: Request, wants_cbor: bool) -> Result<Request, Response> {
+    let Some(encoding) = request_content_encoding(request.headers()) else {
+        return Ok(request);
+    };
+    if !encoding.eq_ignore_ascii_case("br") {
+        return Err(wire_error_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Unsupported Content-Encoding",
+            wants_cbor,
+        ));
+    }
+    let (mut parts, body) = request.into_http().into_parts();
+    let bytes = match to_bytes(body, MAX_COMPRESSED_REQUEST_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(%error, "failed to read brotli-compressed request body");
+            return Err(wire_error_response(
+                StatusCode::BAD_REQUEST,
+                "Invalid request body",
+                wants_cbor,
+            ));
+        }
+    };
+    let decompressed = match brotli_decompress(&bytes, MAX_DECOMPRESSED_REQUEST_BYTES) {
+        Ok(decompressed) => decompressed,
+        Err(BrotliDecodeError::TooLarge) => {
+            return Err(wire_error_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Request body too large",
+                wants_cbor,
+            ));
+        }
+        Err(BrotliDecodeError::Invalid) => {
+            return Err(wire_error_response(
+                StatusCode::BAD_REQUEST,
+                "Invalid Brotli request body",
+                wants_cbor,
+            ));
+        }
+    };
+    parts.headers.remove(header::CONTENT_ENCODING);
+    if let Ok(value) = HeaderValue::from_str(&decompressed.len().to_string()) {
+        parts.headers.insert(header::CONTENT_LENGTH, value);
+    } else {
+        parts.headers.remove(header::CONTENT_LENGTH);
+    }
+    Ok(Request::from_http(axum::http::Request::from_parts(
+        parts,
+        Body::from(decompressed),
+    )))
+}
+
 /// Compress a response body with Brotli when the client accepts `br` and the
 /// response is not already encoded. Precompressed embedded assets (`.br` / `.zst`
 /// sidecars) carry a `Content-Encoding` header and are returned untouched, and
@@ -592,21 +718,27 @@ impl Middleware for Negotiate {
             path
         };
         let request_content_type = request.header(header::CONTENT_TYPE).unwrap_or("-").to_owned();
+        let request_encoding = request_content_encoding(request.headers()).unwrap_or_else(|| "identity".to_owned());
         let accept = request.header(header::ACCEPT).unwrap_or("-").to_owned();
         let accepts_brotli = request_encoding_qualities(&request).0.is_some();
-        let embedded = if method == "GET" || method == "HEAD" {
-            embedded_asset_response(&request, &method)
-        } else {
-            None
-        };
-        let response = if let Some(response) = embedded {
-            response
-        } else {
-            let response = next.run(request).await;
-            if wants_cbor {
-                transcode_json_response(response).await
-            } else {
-                response
+        let response = match decompress_request(request, wants_cbor).await {
+            Err(response) => response,
+            Ok(request) => {
+                let embedded = if method == "GET" || method == "HEAD" {
+                    embedded_asset_response(&request, &method)
+                } else {
+                    None
+                };
+                if let Some(response) = embedded {
+                    response
+                } else {
+                    let response = next.run(request).await;
+                    if wants_cbor {
+                        transcode_json_response(response).await
+                    } else {
+                        response
+                    }
+                }
             }
         };
         let response = compress_brotli_response(&method, accepts_brotli, response).await;
@@ -647,10 +779,11 @@ impl Middleware for Negotiate {
                 .unwrap_or_else(|| "-".to_owned());
             tracing::info!(
                 target: "untamo_wire",
-                "wire HTTP {} {} req_ct={} accept={} want={} -> status={} resp={} resp_ct={} bytes={}",
+                "wire HTTP {} {} req_ct={} req_ce={} accept={} want={} -> status={} resp={} resp_ct={} bytes={}",
                 method,
                 log_path,
                 request_content_type,
+                request_encoding,
                 accept,
                 if wants_cbor { "cbor" } else { "json" },
                 response.status().as_u16(),

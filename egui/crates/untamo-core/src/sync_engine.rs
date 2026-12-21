@@ -850,6 +850,19 @@ mod tests {
     }
 
     fn decode_request_body<T: serde::de::DeserializeOwned>(headers: &str, body: &[u8]) -> T {
+        let brotli = headers.lines().any(|line| {
+            line.split_once(':').is_some_and(|(name, value)| {
+                name.trim().eq_ignore_ascii_case("content-encoding")
+                    && value.trim().eq_ignore_ascii_case("br")
+            })
+        });
+        let decoded;
+        let body = if brotli {
+            decoded = crate::api::wire::decompress_brotli(body).expect("valid Brotli request body");
+            decoded.as_slice()
+        } else {
+            body
+        };
         let cbor = headers.lines().any(|line| {
             line.split_once(':').is_some_and(|(name, value)| {
                 name.trim().eq_ignore_ascii_case("content-type")

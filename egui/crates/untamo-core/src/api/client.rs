@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use reqwest::Method;
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{ACCEPT, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -104,6 +104,7 @@ impl ApiClient {
     ) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
         let mut format = self.wire_mode.resolve(&self.base);
+        let mut compress_request = true;
 
         loop {
             let mut req = self
@@ -119,27 +120,36 @@ impl ApiClient {
                 );
 
             let mut request_bytes = 0usize;
+            let mut compressed = false;
             if let Some(body) = body {
                 let encoded = wire::encode_body(body, format)
                     .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
                 request_bytes = encoded.len();
-                req = req
-                    .header(
-                        CONTENT_TYPE,
-                        match format {
-                            WireFormat::Cbor => wire::CBOR_MEDIA_TYPE,
-                            WireFormat::Json => wire::JSON_MEDIA_TYPE,
-                        },
-                    )
-                    .body(encoded);
+                req = req.header(
+                    CONTENT_TYPE,
+                    match format {
+                        WireFormat::Cbor => wire::CBOR_MEDIA_TYPE,
+                        WireFormat::Json => wire::JSON_MEDIA_TYPE,
+                    },
+                );
+                if compress_request && !encoded.is_empty() {
+                    let compressed_body = wire::compress_brotli(&encoded)
+                        .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
+                    request_bytes = compressed_body.len();
+                    compressed = true;
+                    req = req.header(CONTENT_ENCODING, "br").body(compressed_body);
+                } else {
+                    req = req.body(encoded);
+                }
             }
             if cfg!(debug_assertions) {
                 tracing::info!(
                     target: "untamo_wire",
-                    "wire HTTP {} {} wire={} body_bytes={}",
+                    "wire HTTP {} {} wire={} enc={} body_bytes={}",
                     method.as_str(),
                     path,
                     wire::format_name(format),
+                    if compressed { "br" } else { "identity" },
                     request_bytes,
                 );
             }
@@ -173,6 +183,32 @@ impl ApiClient {
             }
 
             if !status.is_success() {
+                // Older servers do not understand Brotli-compressed request bodies.
+                // Retry once uncompressed (and combine with the CBOR -> JSON legacy
+                // fallback when the server rejected CBOR as JSON).
+                if compressed && matches!(status.as_u16(), 400 | 415) {
+                    let legacy_cbor = format == WireFormat::Cbor
+                        && self.wire_mode == WireMode::Auto
+                        && body.is_some()
+                        && wire::response_is_json(&headers)
+                        && !wire::response_is_cbor(&headers);
+                    if legacy_cbor {
+                        wire::mark_json_fallback(&self.base);
+                        format = WireFormat::Json;
+                    }
+                    if cfg!(debug_assertions) {
+                        tracing::info!(
+                            target: "untamo_wire",
+                            "wire HTTP {} {} request encoding=br rejected (status={}); retrying uncompressed{}",
+                            method.as_str(),
+                            path,
+                            status.as_u16(),
+                            if legacy_cbor { " as json" } else { "" },
+                        );
+                    }
+                    compress_request = false;
+                    continue;
+                }
                 // A legacy/JSON-only server rejects a CBOR request body with a JSON
                 // error before mutating anything. Retry once as JSON and remember
                 // the fallback for this server base.

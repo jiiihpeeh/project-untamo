@@ -100,6 +100,13 @@ fn decode_cbor<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     ciborium::from_reader(bytes).map_err(|err| err.to_string())
 }
 
+fn compress_brotli(input: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write as _;
+    let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, 4, 22);
+    writer.write_all(input).map_err(|err| err.to_string())?;
+    Ok(writer.into_inner())
+}
+
 fn media_type(value: &str) -> String {
     value
         .split(';')
@@ -269,6 +276,7 @@ impl WebClient {
         } else {
             WireFormat::Cbor
         };
+        let mut compress_request = true;
         loop {
             let encoded = match body {
                 Some(body) => Some(match format {
@@ -279,15 +287,27 @@ impl WebClient {
                 }),
                 None => None,
             };
+            let (encoded, compressed) = match encoded {
+                Some(bytes) if compress_request && !bytes.is_empty() => {
+                    let compressed = compress_brotli(&bytes)
+                        .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
+                    (Some(compressed), true)
+                }
+                other => (other, false),
+            };
             let body_len = encoded.as_ref().map_or(0, Vec::len);
             dev_log(format!(
-                "HTTP {} {} wire={} body_bytes={}",
+                "HTTP {} {} wire={} enc={} body_bytes={}",
                 method,
                 path,
                 format.label(),
+                if compressed { "br" } else { "identity" },
                 body_len
             ));
-            let headers = self.auth_headers(format, encoded.is_some());
+            let mut headers = self.auth_headers(format, encoded.is_some());
+            if compressed {
+                headers.push(("content-encoding", "br".to_owned()));
+            }
             let reply = fetch_raw(&url, method, &headers, encoded).await?;
             dev_log(format!(
                 "HTTP {} {} wire={} -> status={} resp={} resp_ct={} resp_bytes={}",
@@ -300,6 +320,25 @@ impl WebClient {
                 reply.bytes.len()
             ));
             if !(200..300).contains(&reply.status) {
+                if compressed && matches!(reply.status, 400 | 415) {
+                    let legacy_cbor = format == WireFormat::Cbor
+                        && body.is_some()
+                        && is_json_content_type(reply.content_type.as_deref())
+                        && !is_cbor_content_type(reply.content_type.as_deref());
+                    if legacy_cbor {
+                        mark_json_fallback(&self.base);
+                        format = WireFormat::Json;
+                    }
+                    dev_log(format!(
+                        "HTTP {} {} request encoding=br rejected (status={}); retrying uncompressed{}",
+                        method,
+                        path,
+                        reply.status,
+                        if legacy_cbor { " as json" } else { "" }
+                    ));
+                    compress_request = false;
+                    continue;
+                }
                 if format == WireFormat::Cbor
                     && body.is_some()
                     && matches!(reply.status, 400 | 415)

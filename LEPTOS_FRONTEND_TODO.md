@@ -85,9 +85,10 @@ Additional parity added in the follow-up pass:
 - Release WASM size optimization: `opt-level = "z"`, fat LTO,
   `codegen-units = 1`, `panic = "abort"`, `wasm-bindgen` name/producer stripping
   and `wasm-opt -Oz --strip-debug --strip-producers --strip-target-features
-  --converge` reduced `untamo_web_bg.wasm` from ~7.6 MB to ~1.37 MB. Release
+  --converge` reduced `untamo_web_bg.wasm` from ~7.6 MB to ~2.42 MB (including
+  the in-WASM Brotli encoder used for compressed request bodies). Release
   builds also emit precompressed Brotli sidecars (`brotli -q 11 -w 24`) for
-  WASM (~369 KB), JS (~7.7 KB), CSS (~12 KB), CBOR emoji data (~62 KB), HTML
+  WASM (~768 KB), JS (~7.7 KB), CSS (~12 KB), CBOR emoji data (~62 KB), HTML
   and SVGs; the backend serves them with `Content-Encoding: br` when
   `Accept-Encoding` permits and falls back to raw files otherwise. The emoji
   CBOR asset also gets an extreme zstd sidecar (`zstd --ultra -22 --no-check`,

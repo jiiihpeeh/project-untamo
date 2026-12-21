@@ -11,6 +11,13 @@ fn decompress_brotli(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+fn compress_brotli(input: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, 4, 22);
+    writer.write_all(input).expect("write brotli request body");
+    writer.into_inner()
+}
+
 fn vary_contains(response: &TestResponse, token: &str) -> bool {
     response
         .headers()
@@ -157,6 +164,94 @@ async fn brotli_skips_precompressed_assets_and_binary_media(app: Application) ->
     assert_eq!(audio.header("content-type"), Some("audio/opus"));
     assert_eq!(audio.header("content-encoding"), None);
     assert!(!audio.bytes().is_empty());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn brotli_decompresses_request_bodies_and_rejects_invalid_encodings(app: Application) -> laravel::Result<()> {
+    let email = "brotli-request@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+
+    // JSON request body compressed with Brotli; response also accepts br.
+    let register_body = serde_json::to_vec(&json!({
+        "email": email,
+        "password": password,
+        "firstName": "Request",
+        "lastName": "Brotli",
+        "question": ""
+    }))
+    .expect("encode register JSON");
+    let register = app
+        .post("/register")
+        .header("content-type", "application/json")
+        .header("content-encoding", "br")
+        .header("accept-encoding", "br")
+        .body(compress_brotli(&register_body))
+        .await;
+    register.assert_ok();
+    assert_eq!(register.header("content-encoding"), Some("br"));
+    let decoded: Value = serde_json::from_slice(&decompress_brotli(register.bytes())).expect("register JSON response");
+    assert_eq!(decoded, json!({ "message": "User registered" }));
+
+    // CBOR request body compressed with Brotli.
+    let mut login_body = Vec::new();
+    ciborium::into_writer(&json!({ "email": email, "password": password }), &mut login_body)
+        .expect("encode login CBOR");
+    let login = app
+        .post("/login")
+        .header("content-type", "application/cbor")
+        .header("content-encoding", "br")
+        .header("accept", "application/cbor")
+        .header("accept-encoding", "identity")
+        .body(compress_brotli(&login_body))
+        .await;
+    login.assert_ok();
+    assert_eq!(login.header("content-encoding"), None);
+    assert_eq!(login.header("content-type"), Some("application/cbor"));
+    let login_value: ciborium::Value =
+        ciborium::from_reader(login.bytes().as_ref()).expect("plain CBOR login response");
+    let login_value: Value = login_value.deserialized().expect("deserialize login CBOR");
+    let token = login_value["token"].as_str().unwrap().to_owned();
+
+    // Compressed authenticated CBOR body (device creation) also works end to end.
+    let mut device_body = Vec::new();
+    ciborium::into_writer(
+        &json!({ "id": "", "deviceName": "Phone", "type": "Phone" }),
+        &mut device_body,
+    )
+    .expect("encode device CBOR");
+    let device = app
+        .post("/api/device")
+        .header("token", &token)
+        .header("content-type", "application/cbor")
+        .header("content-encoding", "br")
+        .header("accept", "application/cbor")
+        .header("accept-encoding", "identity")
+        .body(compress_brotli(&device_body))
+        .await;
+    device.assert_ok();
+    let device_value: ciborium::Value = ciborium::from_reader(device.bytes().as_ref()).expect("device CBOR response");
+    let device_value: Value = device_value.deserialized().expect("deserialize device CBOR");
+    assert_eq!(device_value["deviceName"], "Phone");
+
+    // Unsupported Content-Encoding is rejected cleanly.
+    let unsupported = app
+        .post("/login")
+        .header("content-type", "application/json")
+        .header("content-encoding", "gzip")
+        .body(b"not-really-gzip".to_vec())
+        .await;
+    unsupported.assert_status(415);
+
+    // Malformed Brotli data is rejected with 400 instead of reaching the handler.
+    let malformed = app
+        .post("/login")
+        .header("content-type", "application/json")
+        .header("content-encoding", "br")
+        .body(b"not-really-brotli".to_vec())
+        .await;
+    malformed.assert_status(400);
 
     Ok(())
 }

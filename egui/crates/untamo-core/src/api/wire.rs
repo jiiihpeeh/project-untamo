@@ -130,6 +130,26 @@ pub fn encode_body<T: Serialize>(body: &T, format: WireFormat) -> Result<Vec<u8>
     }
 }
 
+/// Compress an already-encoded request body with Brotli (`Content-Encoding: br`).
+pub fn compress_brotli(input: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write as _;
+    let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, 4, 22);
+    writer.write_all(input).map_err(|err| err.to_string())?;
+    Ok(writer.into_inner())
+}
+
+/// Decompress a Brotli-compressed body (used by transport tests and callers
+/// that inspect compressed request/response payloads).
+pub fn decompress_brotli(input: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let mut reader = brotli::Decompressor::new(input, 4096);
+    let mut out = Vec::new();
+    reader
+        .read_to_end(&mut out)
+        .map_err(|err| err.to_string())?;
+    Ok(out)
+}
+
 pub fn response_is_cbor(headers: &HeaderMap) -> bool {
     media_type(headers).is_some_and(|value| value == CBOR_MEDIA_TYPE)
 }
