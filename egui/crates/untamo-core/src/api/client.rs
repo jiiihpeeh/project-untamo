@@ -118,9 +118,11 @@ impl ApiClient {
                     },
                 );
 
+            let mut request_bytes = 0usize;
             if let Some(body) = body {
                 let encoded = wire::encode_body(body, format)
                     .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
+                request_bytes = encoded.len();
                 req = req
                     .header(
                         CONTENT_TYPE,
@@ -130,6 +132,16 @@ impl ApiClient {
                         },
                     )
                     .body(encoded);
+            }
+            if cfg!(debug_assertions) {
+                tracing::info!(
+                    target: "untamo_wire",
+                    "wire HTTP {} {} wire={} body_bytes={}",
+                    method.as_str(),
+                    path,
+                    wire::format_name(format),
+                    request_bytes,
+                );
             }
 
             let response = req
@@ -142,6 +154,23 @@ impl ApiClient {
                 .bytes()
                 .await
                 .map_err(|err| ApiError::network(format!("Failed to read response: {err}")))?;
+            if cfg!(debug_assertions) {
+                let response_content_type = headers
+                    .get(CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("-");
+                tracing::info!(
+                    target: "untamo_wire",
+                    "wire HTTP {} {} wire={} -> status={} resp={} resp_ct={} resp_bytes={}",
+                    method.as_str(),
+                    path,
+                    wire::format_name(format),
+                    status.as_u16(),
+                    wire::response_format_name(&headers),
+                    response_content_type,
+                    bytes.len(),
+                );
+            }
 
             if !status.is_success() {
                 // A legacy/JSON-only server rejects a CBOR request body with a JSON
@@ -154,6 +183,15 @@ impl ApiClient {
                     && wire::response_is_json(&headers)
                     && !wire::response_is_cbor(&headers)
                 {
+                    if cfg!(debug_assertions) {
+                        tracing::info!(
+                            target: "untamo_wire",
+                            "wire HTTP {} {} wire=cbor rejected by legacy server (status={}); falling back to json",
+                            method.as_str(),
+                            path,
+                            status.as_u16(),
+                        );
+                    }
                     wire::mark_json_fallback(&self.base);
                     format = WireFormat::Json;
                     continue;
@@ -193,6 +231,21 @@ impl ApiClient {
             .bytes()
             .await
             .map_err(|err| ApiError::network(format!("Failed to read response: {err}")))?;
+        if cfg!(debug_assertions) {
+            let response_content_type = headers
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("-");
+            tracing::info!(
+                target: "untamo_wire",
+                "wire HTTP GET {} wire=cbor -> status={} resp={} resp_ct={} resp_bytes={}",
+                path,
+                status.as_u16(),
+                wire::response_format_name(&headers),
+                response_content_type,
+                bytes.len(),
+            );
+        }
         if !status.is_success() {
             return Err(ApiError::status(
                 status.as_u16(),
@@ -221,6 +274,13 @@ impl ApiClient {
             .send()
             .await
             .map_err(|err| ApiError::network(format!("Server is not responding: {err}")))?;
+        if cfg!(debug_assertions) {
+            tracing::info!(
+                target: "untamo_wire",
+                "wire HTTP GET /ping -> status={} resp=raw",
+                response.status().as_u16(),
+            );
+        }
         if response.status().is_success() {
             Ok(())
         } else {

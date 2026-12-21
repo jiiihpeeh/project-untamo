@@ -19,7 +19,7 @@ type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// Connect preferring the CBOR binary subprotocol and fall back to a plain JSON
 /// handshake when the server doesn't select any subprotocol (old back_rust /
 /// external autopush bridge). Returns `(socket, use_cbor)`.
-async fn connect_websocket(url: &str) -> Result<(WsStream, bool), WsError> {
+async fn connect_websocket(url: &str, route: &str) -> Result<(WsStream, bool), WsError> {
     let mut request = url.into_client_request()?;
     if let Ok(value) = CBOR_WS_SUBPROTOCOL.parse() {
         request
@@ -37,13 +37,39 @@ async fn connect_websocket(url: &str) -> Result<(WsStream, bool), WsError> {
                         .split(',')
                         .any(|protocol| protocol.trim() == CBOR_WS_SUBPROTOCOL)
                 });
+            if cfg!(debug_assertions) {
+                tracing::info!(
+                    target: "untamo_wire",
+                    "wire WS connect route={} format={} subprotocol={}",
+                    route,
+                    if negotiated { "cbor" } else { "json" },
+                    if negotiated { CBOR_WS_SUBPROTOCOL } else { "none" },
+                );
+            }
             Ok((socket, negotiated))
         }
         Err(WsError::Protocol(ProtocolError::SecWebSocketSubProtocolError(_))) => {
+            if cfg!(debug_assertions) {
+                tracing::info!(
+                    target: "untamo_wire",
+                    "wire WS connect route={} subprotocol={} not selected; falling back to json",
+                    route,
+                    CBOR_WS_SUBPROTOCOL,
+                );
+            }
             let (socket, _) = tokio_tungstenite::connect_async(url).await?;
             Ok((socket, false))
         }
-        Err(error) => Err(error),
+        Err(error) => {
+            if cfg!(debug_assertions) {
+                tracing::info!(
+                    target: "untamo_wire",
+                    "wire WS connect route={} failed error={error}",
+                    route,
+                );
+            }
+            Err(error)
+        }
     }
 }
 
@@ -84,12 +110,19 @@ pub async fn check_password_strength(
     request: &RegisterRequest,
 ) -> Result<RegisterCheckResponse, ApiError> {
     let url = ws_from_http(base, "/register-check");
-    let (mut socket, use_cbor) = connect_websocket(&url)
+    let (mut socket, use_cbor) = connect_websocket(&url, "/register-check")
         .await
         .map_err(|err| ApiError::network(format!("Password check connection failed: {err}")))?;
     if use_cbor {
         let bytes = wire::encode_cbor(request)
             .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
+        if cfg!(debug_assertions) {
+            tracing::info!(
+                target: "untamo_wire",
+                "wire WS /register-check send=cbor bytes={}",
+                bytes.len(),
+            );
+        }
         socket
             .send(Message::Binary(bytes.into()))
             .await
@@ -97,6 +130,13 @@ pub async fn check_password_strength(
     } else {
         let payload = serde_json::to_string(request)
             .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
+        if cfg!(debug_assertions) {
+            tracing::info!(
+                target: "untamo_wire",
+                "wire WS /register-check send=json bytes={}",
+                payload.len(),
+            );
+        }
         socket
             .send(Message::Text(payload.into()))
             .await
@@ -107,10 +147,25 @@ pub async fn check_password_strength(
             let message = message.map_err(|err| ApiError::network(err.to_string()))?;
             match message {
                 Message::Text(text) => {
+                    if cfg!(debug_assertions) {
+                        tracing::info!(
+                            target: "untamo_wire",
+                            "wire WS /register-check recv=json bytes={}",
+                            text.len(),
+                        );
+                    }
                     return serde_json::from_str::<RegisterCheckResponse>(&text)
                         .map_err(|err| ApiError::network(format!("Invalid response: {err}")));
                 }
                 Message::Binary(bytes) => {
+                    if cfg!(debug_assertions) {
+                        tracing::info!(
+                            target: "untamo_wire",
+                            "wire WS /register-check recv={} bytes={}",
+                            if use_cbor { "cbor" } else { "json-binary" },
+                            bytes.len(),
+                        );
+                    }
                     return decode_binary_payload::<RegisterCheckResponse>(&bytes, use_cbor)
                         .map_err(|err| ApiError::network(format!("Invalid response: {err}")));
                 }
@@ -158,7 +213,7 @@ pub async fn action_socket_loop(
             }
             continue;
         }
-        match connect_websocket(&url).await {
+        match connect_websocket(&url, "/action").await {
             Ok((mut socket, use_cbor)) => {
                 let _ = tx.send(ActionEvent::Connected);
                 if sleep_or_stop(Duration::from_secs(1), &mut stop).await {
@@ -194,14 +249,35 @@ pub async fn action_socket_loop(
                                 Some(Ok(Message::Text(text))) => {
                                     let _ = socket.send(Message::Text(".".to_owned().into())).await;
                                     match serde_json::from_str::<ActionEnvelope>(&text) {
-                                        Ok(envelope) => { let _ = tx.send(ActionEvent::Envelope(envelope)); }
+                                        Ok(envelope) => {
+                                            if cfg!(debug_assertions) {
+                                                tracing::info!(
+                                                    target: "untamo_wire",
+                                                    "wire WS /action recv=json type={} bytes={}",
+                                                    envelope.kind,
+                                                    text.len(),
+                                                );
+                                            }
+                                            let _ = tx.send(ActionEvent::Envelope(envelope));
+                                        }
                                         Err(error) => tracing::debug!("failed to decode JSON action envelope: {error}"),
                                     }
                                 }
                                 Some(Ok(Message::Binary(bytes))) => {
                                     let _ = socket.send(Message::Text(".".to_owned().into())).await;
                                     match decode_binary_payload::<ActionEnvelope>(&bytes, use_cbor) {
-                                        Ok(envelope) => { let _ = tx.send(ActionEvent::Envelope(envelope)); }
+                                        Ok(envelope) => {
+                                            if cfg!(debug_assertions) {
+                                                tracing::info!(
+                                                    target: "untamo_wire",
+                                                    "wire WS /action recv={} type={} bytes={}",
+                                                    if use_cbor { "cbor" } else { "json-binary" },
+                                                    envelope.kind,
+                                                    bytes.len(),
+                                                );
+                                            }
+                                            let _ = tx.send(ActionEvent::Envelope(envelope));
+                                        }
                                         Err(error) => tracing::debug!("failed to decode binary action envelope: {error}"),
                                     }
                                 }

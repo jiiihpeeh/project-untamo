@@ -85,13 +85,33 @@ impl WsHub {
         state.user_tokens.retain(|_, tokens| !tokens.is_empty());
     }
 
-    fn send_encoded(&self, user_id: &str, exclude_token: &str, json: Option<String>, cbor: Option<Vec<u8>>) {
+    fn send_encoded(
+        &self,
+        user_id: &str,
+        exclude_token: &str,
+        msg_type: &str,
+        json: Option<String>,
+        cbor: Option<Vec<u8>>,
+    ) {
         let state = self.inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let json_bytes = json.as_ref().map(String::len);
+        let cbor_bytes = cbor.as_ref().map(Vec::len);
         let Some(tokens) = state.user_tokens.get(user_id) else {
+            if cfg!(debug_assertions) {
+                tracing::info!(
+                    target: "untamo_wire",
+                    "wire WS broadcast type={} json_conns=0 cbor_conns=0 json_bytes={:?} cbor_bytes={:?}",
+                    msg_type,
+                    json_bytes,
+                    cbor_bytes,
+                );
+            }
             return;
         };
         let json_message = json.map(|payload| Message::Text(payload.into()));
         let cbor_message = cbor.map(|payload| Message::Binary(payload.into()));
+        let mut json_conns = 0usize;
+        let mut cbor_conns = 0usize;
 
         for token in tokens {
             if token == exclude_token {
@@ -109,7 +129,22 @@ impl WsHub {
             };
             if let Some(message) = message {
                 let _ = connection.tx.send(message.clone());
+                match connection.format {
+                    WireFormat::Json => json_conns += 1,
+                    WireFormat::Cbor => cbor_conns += 1,
+                }
             }
+        }
+        if cfg!(debug_assertions) {
+            tracing::info!(
+                target: "untamo_wire",
+                "wire WS broadcast type={} json_conns={} cbor_conns={} json_bytes={:?} cbor_bytes={:?}",
+                msg_type,
+                json_conns,
+                cbor_conns,
+                json_bytes,
+                cbor_bytes,
+            );
         }
     }
 
@@ -139,7 +174,7 @@ impl WsHub {
         if json.is_none() && cbor.is_none() {
             return;
         }
-        self.send_encoded(user_id, exclude_token, json, cbor);
+        self.send_encoded(user_id, exclude_token, msg_type, json, cbor);
     }
 
     pub fn broadcast_all<T: Serialize>(&self, user_id: &str, msg_type: &str, data: T) {

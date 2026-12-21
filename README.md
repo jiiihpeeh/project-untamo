@@ -28,7 +28,7 @@ cp .env.example .env   # fill APP_KEY and, optionally, Untamo/email settings
 cargo run
 ```
 
-The server listens on `SERVER_HOST:SERVER_PORT` (default `0.0.0.0:3001`), applies pending database migrations on startup, and serves the web frontend from `back_rust/public/`. Run `cargo test` from `back_rust/` for the backend test suite.
+The server listens on `SERVER_HOST:SERVER_PORT` (default `0.0.0.0:3001`), applies pending database migrations on startup, and serves the web frontend from `back_rust/public/`. Run `cargo test` from `back_rust/` for the backend test suite. Debug builds of `back_rust` and the native egui client emit `wire HTTP ...` / `wire WS ...` info logs (tracing target `untamo_wire`) with the route, selected encoding (`cbor` or `json`), status, response content type, and byte sizes; release builds omit them.
 
 Existing SQLite databases from the Go backend can be reused by pointing `DATABASE_URL` in `back_rust/.env` at the file (for example `sqlite://../back_go/untamo.db?mode=rwc`). Existing Argon2id password hashes remain valid.
 

@@ -106,7 +106,10 @@ supports it. JSON remains the server default for web/legacy clients, and the
 native client automatically falls back to JSON for older servers and external
 JSON-only autopush/FCM bridge deployments (Google FCM HTTP v1/OAuth remain JSON).
 Binary captcha/audio endpoints are returned as CBOR byte strings when
-negotiated; `/ping` returns CBOR `null`.
+negotiated; `/ping` returns CBOR `null`. Debug builds log `wire HTTP ...` /
+`wire WS ...` lines (tracing target `untamo_wire`) to logcat with the route,
+encoding (`cbor`/`json`), status, content type, and byte sizes; release builds
+omit them.
 
 ## Background sync / FCM setup
 

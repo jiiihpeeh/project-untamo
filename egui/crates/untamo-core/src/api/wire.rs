@@ -96,6 +96,23 @@ pub fn clear_json_fallback_cache() {
         .clear();
 }
 
+pub const fn format_name(format: WireFormat) -> &'static str {
+    match format {
+        WireFormat::Json => "json",
+        WireFormat::Cbor => "cbor",
+    }
+}
+
+pub fn response_format_name(headers: &HeaderMap) -> &'static str {
+    if response_is_cbor(headers) {
+        "cbor"
+    } else if response_is_json(headers) {
+        "json"
+    } else {
+        "raw"
+    }
+}
+
 pub fn encode_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     ciborium::into_writer(value, &mut out).map_err(|err| err.to_string())?;

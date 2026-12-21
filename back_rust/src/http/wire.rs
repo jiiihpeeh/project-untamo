@@ -24,6 +24,15 @@ pub enum WireFormat {
     Cbor,
 }
 
+impl WireFormat {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Cbor => "cbor",
+        }
+    }
+}
+
 /// Encode a value as CBOR bytes.
 pub fn encode_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -300,10 +309,61 @@ pub struct Negotiate;
 impl Middleware for Negotiate {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
         let wants_cbor = request_wants_cbor(&request);
+        let method = request.method().as_str().to_owned();
+        let path = request.path().to_owned();
+        let log_path = if path.starts_with("/action/") {
+            "/action/{token}".to_owned()
+        } else {
+            path
+        };
+        let request_content_type = request.header(header::CONTENT_TYPE).unwrap_or("-").to_owned();
+        let accept = request.header(header::ACCEPT).unwrap_or("-").to_owned();
         let response = next.run(request).await;
-        if !wants_cbor {
-            return Ok(response);
+        let response = if wants_cbor {
+            transcode_json_response(response).await
+        } else {
+            response
+        };
+        if cfg!(debug_assertions) {
+            let response_content_type = response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("-");
+            let response_format = if has_cbor_content_type(response.headers()) {
+                "cbor"
+            } else if has_json_content_type(response.headers()) {
+                "json"
+            } else {
+                "raw"
+            };
+            let response_bytes = response
+                .body()
+                .size_hint()
+                .exact()
+                .or_else(|| {
+                    response
+                        .headers()
+                        .get(header::CONTENT_LENGTH)
+                        .and_then(|value| value.to_str().ok())
+                        .and_then(|value| value.parse::<u64>().ok())
+                })
+                .map(|bytes| bytes.to_string())
+                .unwrap_or_else(|| "-".to_owned());
+            tracing::info!(
+                target: "untamo_wire",
+                "wire HTTP {} {} req_ct={} accept={} want={} -> status={} resp={} resp_ct={} bytes={}",
+                method,
+                log_path,
+                request_content_type,
+                accept,
+                if wants_cbor { "cbor" } else { "json" },
+                response.status().as_u16(),
+                response_format,
+                response_content_type,
+                response_bytes,
+            );
         }
-        Ok(transcode_json_response(response).await)
+        Ok(response)
     }
 }

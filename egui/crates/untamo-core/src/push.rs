@@ -109,6 +109,14 @@ fn registration_url(
     Ok(url)
 }
 
+fn path_from_url(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    match rest.find('/') {
+        Some(index) => &rest[index..],
+        None => "/",
+    }
+}
+
 struct BridgeHttpResponse {
     status: StatusCode,
     headers: reqwest::header::HeaderMap,
@@ -124,6 +132,7 @@ async fn send_bridge_request<B: Serialize>(
 ) -> Result<BridgeHttpResponse, PushBridgeError> {
     let client = http_client();
     let mut format = wire::WireMode::Auto.resolve(endpoint_base);
+    let path = path_from_url(&url);
 
     loop {
         let media_type = match format {
@@ -136,11 +145,23 @@ async fn send_bridge_request<B: Serialize>(
         if let Some(auth) = auth {
             request = request.header(AUTHORIZATION, format!("Bearer {auth}"));
         }
+        let mut body_bytes = 0usize;
         if let Some(body) = body {
             let encoded = wire::encode_body(body, format).map_err(|error| {
                 PushBridgeError::InvalidResponse(format!("Invalid request: {error}"))
             })?;
+            body_bytes = encoded.len();
             request = request.header(CONTENT_TYPE, media_type).body(encoded);
+        }
+        if cfg!(debug_assertions) {
+            tracing::info!(
+                target: "untamo_wire",
+                "wire HTTP {} {} wire={} body_bytes={}",
+                method.as_str(),
+                path,
+                wire::format_name(format),
+                body_bytes,
+            );
         }
         let response = request
             .send()
@@ -161,11 +182,37 @@ async fn send_bridge_request<B: Serialize>(
             && wire::response_is_json(&headers)
             && !wire::response_is_cbor(&headers)
         {
+            if cfg!(debug_assertions) {
+                tracing::info!(
+                    target: "untamo_wire",
+                    "wire HTTP {} {} wire=cbor rejected by legacy bridge (status={}); falling back to json",
+                    method.as_str(),
+                    path,
+                    status.as_u16(),
+                );
+            }
             wire::mark_json_fallback(endpoint_base);
             format = WireFormat::Json;
             continue;
         }
 
+        if cfg!(debug_assertions) {
+            let response_content_type = headers
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("-");
+            tracing::info!(
+                target: "untamo_wire",
+                "wire HTTP {} {} wire={} -> status={} resp={} resp_ct={} resp_bytes={}",
+                method.as_str(),
+                path,
+                wire::format_name(format),
+                status.as_u16(),
+                wire::response_format_name(&headers),
+                response_content_type,
+                bytes.len(),
+            );
+        }
         return Ok(BridgeHttpResponse {
             status,
             headers,

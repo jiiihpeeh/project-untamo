@@ -57,6 +57,14 @@ pub async fn action(hub: Inject<WsHub>, Params(param): Params<ActionParams>, ws:
         WireFormat::Json
     };
 
+    if cfg!(debug_assertions) {
+        tracing::info!(
+            target: "untamo_wire",
+            "wire WS upgrade /action format={} subprotocol={}",
+            format.as_str(),
+            if format == WireFormat::Cbor { CBOR_WS_SUBPROTOCOL } else { "none" },
+        );
+    }
     let response = ws.on_upgrade(move |socket| async move {
         hub.serve_action(socket, token, user_id, ws_pair, format).await;
     });
@@ -73,11 +81,18 @@ pub async fn register_check(ws: WebSocketUpgrade) -> Response {
         }
     });
 
-    let response = ws
-        .protocols([CBOR_WS_SUBPROTOCOL])
-        .on_upgrade(move |socket| async move {
-            let _ = tx.send(socket);
-        });
+    let ws = ws.protocols([CBOR_WS_SUBPROTOCOL]);
+    if cfg!(debug_assertions) {
+        tracing::info!(
+            target: "untamo_wire",
+            "wire WS upgrade /register-check format={} subprotocol={}",
+            if ws.selected_protocol().is_some() { "cbor" } else { "json" },
+            if ws.selected_protocol().is_some() { CBOR_WS_SUBPROTOCOL } else { "none" },
+        );
+    }
+    let response = ws.on_upgrade(move |socket| async move {
+        let _ = tx.send(socket);
+    });
     Response::from_http(response)
 }
 
@@ -90,20 +105,34 @@ async fn serve_register(socket: WebSocket) {
                 let request: RegisterRequest = serde_json::from_str(text.as_str()).unwrap_or_default();
                 let response = handle_register_request(&request).await;
 
-                if let Ok(json) = serde_json::to_string(&response)
-                    && sink.send(Message::Text(json.into())).await.is_err()
-                {
-                    break;
+                if let Ok(json) = serde_json::to_string(&response) {
+                    if cfg!(debug_assertions) {
+                        tracing::info!(
+                            target: "untamo_wire",
+                            "wire WS /register-check request=json response=json bytes={}",
+                            json.len(),
+                        );
+                    }
+                    if sink.send(Message::Text(json.into())).await.is_err() {
+                        break;
+                    }
                 }
             }
             Ok(Message::Binary(bytes)) => {
                 let request: RegisterRequest = decode_cbor(bytes.as_ref()).unwrap_or_default();
                 let response = handle_register_request(&request).await;
 
-                if let Ok(cbor) = encode_cbor(&response)
-                    && sink.send(Message::Binary(cbor.into())).await.is_err()
-                {
-                    break;
+                if let Ok(cbor) = encode_cbor(&response) {
+                    if cfg!(debug_assertions) {
+                        tracing::info!(
+                            target: "untamo_wire",
+                            "wire WS /register-check request=cbor response=cbor bytes={}",
+                            cbor.len(),
+                        );
+                    }
+                    if sink.send(Message::Binary(cbor.into())).await.is_err() {
+                        break;
+                    }
                 }
             }
             Ok(Message::Ping(data)) => {
