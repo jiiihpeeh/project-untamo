@@ -202,6 +202,7 @@ pub struct UntamoApp {
     pub(crate) admin: AdminUi,
     pub(crate) owner: OwnerUi,
     pub(crate) alarm_pop: bool,
+    pub(crate) alarm_link_rect: Option<egui::Rect>,
     pub(crate) logo_anim_until: Option<f32>,
     pub(crate) logo_anim_start: Option<f32>,
     pub(crate) desktop_hidden: bool,
@@ -327,6 +328,7 @@ impl UntamoApp {
             admin: AdminUi::default(),
             owner: OwnerUi::default(),
             alarm_pop: false,
+            alarm_link_rect: None,
             logo_anim_until: None,
             logo_anim_start: None,
             desktop_hidden: false,
@@ -462,6 +464,10 @@ impl UntamoApp {
         }
         if self.show_device_menu {
             self.show_device_menu = false;
+            return true;
+        }
+        if self.alarm_pop {
+            self.alarm_pop = false;
             return true;
         }
         if self.show_server {
@@ -1947,6 +1953,7 @@ impl UntamoApp {
         let height = self.state.height.max(32) as f32;
         let rect = ui.max_rect();
         paint_navbar_gradient(ui.painter(), rect);
+        self.alarm_link_rect = None;
 
         let insets = crate::platform::system_insets();
         let nav_top_pad = if self.state.nav_bar_top {
@@ -2145,9 +2152,10 @@ impl UntamoApp {
                             if self.route == Route::Alarms {
                                 trailing.push((pointing_icon, 2.0));
                             }
-                            if widgets::nav_link(ui, p, "Alarms", p.base_content, &trailing)
-                                .clicked()
-                            {
+                            let alarm_link =
+                                widgets::nav_link(ui, p, "Alarms", p.base_content, &trailing);
+                            self.alarm_link_rect = Some(alarm_link.rect);
+                            if alarm_link.clicked() {
                                 if self.route == Route::Alarms {
                                     self.alarm_pop = !self.alarm_pop;
                                 } else {
@@ -2521,6 +2529,7 @@ impl UntamoApp {
             admin: AdminUi::default(),
             owner: OwnerUi::default(),
             alarm_pop: false,
+            alarm_link_rect: None,
             logo_anim_until: None,
             logo_anim_start: None,
             desktop_hidden: false,

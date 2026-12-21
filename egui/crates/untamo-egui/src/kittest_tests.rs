@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard};
 
 use chrono::Local;
@@ -627,4 +628,60 @@ fn owner_page_renders_on_narrow_screen() {
     let _ = harness.get_by_label("Session Length");
     let _ = harness.get_by_label("Apply");
     let _ = harness.get_by_label("Cancel");
+}
+
+#[test]
+fn alarm_pop_toggles_and_closes_on_outside_click() {
+    let _guard = test_guard();
+    let state = with_alarms(base_state(ColorMode::Dark));
+    let state_slot = RefCell::new(Some(state));
+    let app_slot: Rc<RefCell<Option<UntamoApp>>> = Rc::new(RefCell::new(None));
+    let app_handle = app_slot.clone();
+    let mut setup = Some(|app: &mut UntamoApp| {
+        app.session = SessionStatus::Valid;
+        app.route = Route::Alarms;
+    });
+    let mut harness = Harness::builder()
+        .with_size(egui::vec2(900.0, 700.0))
+        .with_pixels_per_point(1.0)
+        .with_theme(egui::Theme::Dark)
+        .with_accessibility_check(false)
+        .with_context_setup(|ctx| {
+            crate::ui::theme::install_fonts(ctx);
+            egui_extras::install_image_loaders(ctx);
+        })
+        .build_ui(move |ui| {
+            let mut slot = app_handle.borrow_mut();
+            if slot.is_none() {
+                let state = state_slot.borrow_mut().take().expect("state");
+                let mut created = UntamoApp::new_for_test(ui.ctx(), state);
+                if let Some(setup) = setup.take() {
+                    setup(&mut created);
+                }
+                *slot = Some(created);
+            }
+            slot.as_mut().expect("app").draw(ui);
+        });
+    harness.run();
+    assert!(!app_slot.borrow().as_ref().unwrap().alarm_pop);
+
+    harness.get_by_label("Alarms").click();
+    harness.run();
+    assert!(app_slot.borrow().as_ref().unwrap().alarm_pop);
+    let _ = harness.get_by_label("Add an Alarm");
+
+    let outside = egui::pos2(20.0, 400.0);
+    harness.hover_at(outside);
+    harness.drag_at(outside);
+    harness.run();
+    assert!(!app_slot.borrow().as_ref().unwrap().alarm_pop);
+    harness.drop_at(outside);
+    harness.run();
+
+    harness.get_by_label("Alarms").click();
+    harness.run();
+    assert!(app_slot.borrow().as_ref().unwrap().alarm_pop);
+    harness.get_by_label("Alarms").click();
+    harness.run();
+    assert!(!app_slot.borrow().as_ref().unwrap().alarm_pop);
 }

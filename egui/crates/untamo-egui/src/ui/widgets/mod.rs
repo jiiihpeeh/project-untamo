@@ -124,16 +124,6 @@ pub fn nav_link(
             galley,
             color,
         );
-        // Frontend nav links are anchors without preflight, so they render
-        // with the browser's default underline.
-        painter.rect_filled(
-            egui::Rect::from_min_size(
-                pos2(text_left, rect.center().y + 5.0),
-                vec2(text_size.x, 1.0),
-            ),
-            0.0,
-            color,
-        );
         let mut x = text_left + text_size.x;
         for (icon, gap) in trailing {
             x += *gap;
