@@ -24,6 +24,23 @@ if [ "$PROFILE" = "release" ]; then
   elif command -v wasm-strip >/dev/null 2>&1; then
     wasm-strip dist/pkg/untamo_web_bg.wasm
   fi
+  # Minify the wasm-bindgen JS glue before Brotli sidecars are generated.
+  JS_GLUE="dist/pkg/untamo_web.js"
+  if command -v esbuild >/dev/null 2>&1; then
+    esbuild "$JS_GLUE" --minify --legal-comments=none --target=es2020 --outfile="$JS_GLUE.min" >/dev/null
+    mv "$JS_GLUE.min" "$JS_GLUE"
+  elif [ -x "../front/node_modules/.bin/esbuild" ]; then
+    ../front/node_modules/.bin/esbuild "$JS_GLUE" --minify --legal-comments=none --target=es2020 --outfile="$JS_GLUE.min" >/dev/null
+    mv "$JS_GLUE.min" "$JS_GLUE"
+  elif command -v terser >/dev/null 2>&1; then
+    terser "$JS_GLUE" --compress --mangle --module -o "$JS_GLUE.min"
+    mv "$JS_GLUE.min" "$JS_GLUE"
+  elif command -v uglifyjs >/dev/null 2>&1; then
+    uglifyjs "$JS_GLUE" --compress --mangle --module -o "$JS_GLUE.min"
+    mv "$JS_GLUE.min" "$JS_GLUE"
+  else
+    echo "warning: no JS minifier found (esbuild/terser/uglifyjs); leaving untamo_web.js unminified" >&2
+  fi
 else
   wasm-bindgen --target web --no-typescript --out-dir dist/pkg "$WASM"
 fi
