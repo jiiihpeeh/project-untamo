@@ -470,8 +470,12 @@ pub fn WelcomePage() -> impl IntoView {
                         let devices_for_label = devices.clone();
                         let devices_for_list = devices.clone();
                         view! {
-                            <div class="dropdown" style="width: min(500px, 80vw);">
-                                <button class="btn btn-outline w-full flex justify-between items-center"
+                            <div
+                                class=move || if device_menu_open.get() { "dropdown dropdown-open" } else { "dropdown" }
+                                style="width: min(500px, 80vw);"
+                            >
+                                <button type="button" class="btn btn-outline w-full flex justify-between items-center"
+                                    aria-expanded=move || device_menu_open.get().to_string()
                                     on:click=move |_| device_menu_open.update(|open| *open = !*open)>
                                     <span>
                                         {move || {
@@ -492,7 +496,7 @@ pub fn WelcomePage() -> impl IntoView {
                                                 let device_type = device.device_type;
                                                 view! {
                                                     <li>
-                                                        <a on:click=move |ev| {
+                                                        <a href="#" role="menuitem" on:click=move |ev| {
                                                             ev.prevent_default();
                                                             store.set_current_device(id.clone());
                                                             device_menu_open.set(false);
