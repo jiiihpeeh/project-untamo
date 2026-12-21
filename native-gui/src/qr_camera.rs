@@ -13,9 +13,10 @@ use crate::app::{AppEvent, EventSender};
 
 const PREVIEW_MAX_WIDTH: usize = 480;
 const SCAN_FPS: u32 = 15;
-/// Cap the image size handed to `rqrr`; 1440p frames are still captured, but
-/// decoding a 1280px box average is much faster while keeping QR modules sharp.
-const QR_DECODE_MAX_DIMENSION: usize = 1280;
+/// `rqrr` grid detection is sensitive to module pixel size, so try a few
+/// resolutions around 720p. 1440p frames are still captured, and the preview
+/// zoom uses hardware zoom to make the QR larger in the captured frame.
+const QR_DECODE_DIMENSIONS: [usize; 4] = [1280, 1024, 896, 1600];
 pub(crate) const MIN_CAMERA_ZOOM: f32 = 1.0;
 pub(crate) const MAX_CAMERA_ZOOM: f32 = 4.0;
 /// Prefer the highest supported resolution up to a sensible 1440p cap so QR
@@ -245,13 +246,10 @@ async fn scan_session(
             let Some(frame) = frame else {
                 continue;
             };
-            let decoded = tokio::task::spawn_blocking(move || {
-                let frame = downscaled_luma(&frame, QR_DECODE_MAX_DIMENSION);
-                decode_qr_luma(&frame)
-            })
-            .await
-            .ok()
-            .flatten();
+            let decoded = tokio::task::spawn_blocking(move || decode_qr_luma_multiscale(&frame))
+                .await
+                .ok()
+                .flatten();
             if let Some(code) = decoded {
                 decode_events.send(AppEvent::CameraCode { generation, code });
                 break;
@@ -1268,35 +1266,46 @@ pub(crate) fn preview_rgba_from_frame(
     Ok(apply_frame_orientation(preview, layout.orientation))
 }
 
-fn downscaled_luma(frame: &LumaFrame, max_dimension: usize) -> LumaFrame {
+fn resized_luma(frame: &LumaFrame, max_dimension: usize) -> LumaFrame {
     let longest = frame.width.max(frame.height);
-    if longest <= max_dimension || frame.width == 0 || frame.height == 0 {
+    if frame.width == 0 || frame.height == 0 || longest == max_dimension {
         return frame.clone();
     }
     let scale = max_dimension as f32 / longest as f32;
     let width = ((frame.width as f32 * scale).round() as usize).max(1);
     let height = ((frame.height as f32 * scale).round() as usize).max(1);
     let mut data = vec![0u8; width * height];
-    for y in 0..height {
-        let y0 = y * frame.height / height;
-        let y1 = (((y + 1) * frame.height) / height)
-            .max(y0 + 1)
-            .min(frame.height);
-        for x in 0..width {
-            let x0 = x * frame.width / width;
-            let x1 = (((x + 1) * frame.width) / width)
-                .max(x0 + 1)
-                .min(frame.width);
-            let mut sum = 0u32;
-            let mut count = 0u32;
-            for source_y in y0..y1 {
-                let row = &frame.data[source_y * frame.width..];
-                for &value in &row[x0..x1] {
-                    sum += u32::from(value);
-                    count += 1;
+    if width <= frame.width && height <= frame.height {
+        for y in 0..height {
+            let y0 = y * frame.height / height;
+            let y1 = (((y + 1) * frame.height) / height)
+                .max(y0 + 1)
+                .min(frame.height);
+            for x in 0..width {
+                let x0 = x * frame.width / width;
+                let x1 = (((x + 1) * frame.width) / width)
+                    .max(x0 + 1)
+                    .min(frame.width);
+                let mut sum = 0u32;
+                let mut count = 0u32;
+                for source_y in y0..y1 {
+                    let row = &frame.data[source_y * frame.width..];
+                    for &value in &row[x0..x1] {
+                        sum += u32::from(value);
+                        count += 1;
+                    }
                 }
+                data[y * width + x] = (sum / count.max(1)) as u8;
             }
-            data[y * width + x] = (sum / count.max(1)) as u8;
+        }
+    } else {
+        for y in 0..height {
+            let source_y = (y * frame.height / height).min(frame.height - 1);
+            let row = &frame.data[source_y * frame.width..];
+            for x in 0..width {
+                let source_x = (x * frame.width / width).min(frame.width - 1);
+                data[y * width + x] = row[source_x];
+            }
         }
     }
     LumaFrame {
@@ -1304,6 +1313,22 @@ fn downscaled_luma(frame: &LumaFrame, max_dimension: usize) -> LumaFrame {
         height,
         data,
     }
+}
+
+pub(crate) fn decode_qr_luma_multiscale(frame: &LumaFrame) -> Option<String> {
+    let mut previous = (0usize, 0usize);
+    for target in QR_DECODE_DIMENSIONS {
+        let scaled = resized_luma(frame, target);
+        let dimensions = (scaled.width, scaled.height);
+        if dimensions == previous {
+            continue;
+        }
+        previous = dimensions;
+        if let Some(code) = decode_qr_luma(&scaled) {
+            return Some(code);
+        }
+    }
+    None
 }
 
 pub(crate) fn decode_qr_luma(frame: &LumaFrame) -> Option<String> {
@@ -1514,9 +1539,36 @@ mod tests {
     fn decodes_downscaled_luma_qr_payload() {
         let payload = r#"{"token":"qr-token-123","server":"http://localhost:3001"}"#;
         let frame = luma_qr_image(payload);
-        let scaled = downscaled_luma(&frame, 160);
+        let scaled = resized_luma(&frame, 160);
         assert!(scaled.width.max(scaled.height) <= 160);
         assert_eq!(decode_qr_luma(&scaled).as_deref(), Some(payload));
+    }
+
+    #[test]
+    fn multiscale_decoder_finds_qr_at_scale_sensitive_size() {
+        let payload = r#"{"token":"qr-token-123","server":"http://localhost:3001"}"#;
+        let qr = qr_image(payload);
+        let qr_gray = image::GrayImage::from_fn(qr.width as u32, qr.height as u32, |x, y| {
+            let index = (y as usize * qr.width + x as usize) * 4;
+            image::Luma([qr.rgba[index]])
+        });
+        let small =
+            image::imageops::resize(&qr_gray, 150, 150, image::imageops::FilterType::Triangle);
+        let (width, height) = (1280usize, 960usize);
+        let mut data = vec![140u8; width * height];
+        let left = (width - 150) / 2;
+        let top = (height - 150) / 2;
+        for y in 0..150 {
+            for x in 0..150 {
+                data[(top + y) * width + left + x] = small.get_pixel(x as u32, y as u32)[0];
+            }
+        }
+        let frame = LumaFrame {
+            width,
+            height,
+            data,
+        };
+        assert_eq!(decode_qr_luma_multiscale(&frame).as_deref(), Some(payload));
     }
 
     #[tokio::test]

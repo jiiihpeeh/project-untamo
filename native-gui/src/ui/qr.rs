@@ -195,6 +195,23 @@ impl UntamoApp {
             .spawn(run_qr_camera(generation, stop_rx, zoom_rx, events));
     }
 
+    pub(crate) fn set_qr_camera_zoom(&mut self, zoom: f32) {
+        let max_zoom = if self.qr.camera_zoom_max >= MIN_CAMERA_ZOOM {
+            self.qr
+                .camera_zoom_max
+                .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
+        } else {
+            MAX_CAMERA_ZOOM
+        };
+        let next = zoom.clamp(MIN_CAMERA_ZOOM, max_zoom);
+        if (next - self.qr.camera_zoom).abs() > 0.001 {
+            self.qr.camera_zoom = next;
+            if let Some(tx) = &self.qr.camera_zoom_tx {
+                let _ = tx.send(next);
+            }
+        }
+    }
+
     fn activate_qr_camera(&mut self) {
         if crate::platform::camera_permission_required() {
             self.stop_qr_camera();
@@ -396,9 +413,7 @@ impl UntamoApp {
                 if let Some(rect) = preview_rect {
                     let zoom_delta = ui.input(|input| {
                         if let Some(multi) = input.multi_touch() {
-                            if multi.num_touches >= 2
-                                && rect.expand(24.0).contains(multi.center_pos)
-                            {
+                            if multi.num_touches >= 2 {
                                 multi.zoom_delta
                             } else {
                                 1.0
@@ -415,32 +430,87 @@ impl UntamoApp {
                         }
                     });
                     if (zoom_delta - 1.0).abs() > 0.001 {
-                        let max_zoom = if self.qr.camera_zoom_max >= MIN_CAMERA_ZOOM {
-                            self.qr
-                                .camera_zoom_max
-                                .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
-                        } else {
-                            MAX_CAMERA_ZOOM
-                        };
-                        let next =
-                            (self.qr.camera_zoom * zoom_delta).clamp(MIN_CAMERA_ZOOM, max_zoom);
-                        if (next - self.qr.camera_zoom).abs() > 0.001 {
-                            self.qr.camera_zoom = next;
-                            if let Some(tx) = &self.qr.camera_zoom_tx {
-                                let _ = tx.send(next);
-                            }
-                        }
+                        let next = self.qr.camera_zoom * zoom_delta;
+                        self.set_qr_camera_zoom(next);
                     }
                 }
                 if self.qr.camera_active {
                     ui.add_space(4.0);
+                    let max_zoom = if self.qr.camera_zoom_max >= MIN_CAMERA_ZOOM {
+                        self.qr
+                            .camera_zoom_max
+                            .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
+                    } else {
+                        MAX_CAMERA_ZOOM
+                    };
+                    let zoom = self.qr.camera_zoom;
+                    let mut requested_zoom = None;
+                    ui.vertical_centered(|ui| {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(220.0_f32.min(ui.available_width()), 38.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                let can_zoom_out = zoom > MIN_CAMERA_ZOOM + 0.001;
+                                if ui
+                                    .add_enabled_ui(can_zoom_out, |ui| {
+                                        widgets::button(
+                                            ui,
+                                            p,
+                                            "−",
+                                            ButtonVariant::Outline,
+                                            ButtonSize::Sm,
+                                        )
+                                    })
+                                    .inner
+                                    .clicked()
+                                {
+                                    requested_zoom = Some(zoom - 0.25);
+                                }
+                                ui.label(
+                                    RichText::new(format!("{zoom:.1}×"))
+                                        .font(theme::semibold_font(15.0))
+                                        .color(p.base_content),
+                                );
+                                let can_zoom_in = zoom < max_zoom - 0.001;
+                                if ui
+                                    .add_enabled_ui(can_zoom_in, |ui| {
+                                        widgets::button(
+                                            ui,
+                                            p,
+                                            "+",
+                                            ButtonVariant::Outline,
+                                            ButtonSize::Sm,
+                                        )
+                                    })
+                                    .inner
+                                    .clicked()
+                                {
+                                    requested_zoom = Some(zoom + 0.25);
+                                }
+                                if can_zoom_out
+                                    && widgets::button(
+                                        ui,
+                                        p,
+                                        "Reset",
+                                        ButtonVariant::Outline,
+                                        ButtonSize::Sm,
+                                    )
+                                    .clicked()
+                                {
+                                    requested_zoom = Some(MIN_CAMERA_ZOOM);
+                                }
+                            },
+                        );
+                    });
+                    if let Some(zoom) = requested_zoom {
+                        self.set_qr_camera_zoom(zoom);
+                    }
+                    ui.add_space(2.0);
                     ui.label(
-                        RichText::new(format!(
-                            "Point the camera at the QR code. Pinch to zoom ({:.1}×).",
-                            self.qr.camera_zoom
-                        ))
-                        .font(theme::regular_font(13.0))
-                        .color(p.muted_text()),
+                        RichText::new("Point the camera at the QR code. Pinch or use +/- to zoom.")
+                            .font(theme::regular_font(13.0))
+                            .color(p.muted_text()),
                     );
                 }
                 if let Some(error) = &self.qr.camera_error {
