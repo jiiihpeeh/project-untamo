@@ -451,21 +451,28 @@ fn request_content_encoding(headers: &HeaderMap) -> Option<String> {
     }
 }
 
-enum BrotliDecodeError {
+enum BodyDecodeError {
     Invalid,
     TooLarge,
 }
 
-fn brotli_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BrotliDecodeError> {
+fn read_limited<R: std::io::Read>(reader: R, limit: usize) -> Result<Vec<u8>, BodyDecodeError> {
     use std::io::Read as _;
-    let decoder = brotli::Decompressor::new(input, 4096);
-    let mut limited = decoder.take(limit as u64 + 1);
+    let mut limited = reader.take(limit as u64 + 1);
     let mut out = Vec::new();
-    limited.read_to_end(&mut out).map_err(|_| BrotliDecodeError::Invalid)?;
+    limited.read_to_end(&mut out).map_err(|_| BodyDecodeError::Invalid)?;
     if out.len() > limit {
-        return Err(BrotliDecodeError::TooLarge);
+        return Err(BodyDecodeError::TooLarge);
     }
     Ok(out)
+}
+
+fn brotli_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BodyDecodeError> {
+    read_limited(brotli::Decompressor::new(input, 4096), limit)
+}
+
+fn gzip_decompress(input: &[u8], limit: usize) -> Result<Vec<u8>, BodyDecodeError> {
+    read_limited(flate2::read::GzDecoder::new(input), limit)
 }
 
 fn wire_error_response(status: StatusCode, message: &str, wants_cbor: bool) -> Response {
@@ -498,25 +505,29 @@ fn wire_error_response(status: StatusCode, message: &str, wants_cbor: bool) -> R
     )
 }
 
-/// Decode a Brotli-compressed request body (`Content-Encoding: br`) before the
-/// handler reads it. Requests without a non-identity `Content-Encoding` pass through
-/// untouched, and unsupported or malformed encodings fail with a clean 4xx response.
+/// Decode a Brotli- or gzip-compressed request body (`Content-Encoding: br` / `gzip`)
+/// before the handler reads it. Requests without a non-identity `Content-Encoding` pass
+/// through untouched, and unsupported or malformed encodings fail with a clean 4xx response.
 async fn decompress_request(request: Request, wants_cbor: bool) -> Result<Request, Response> {
     let Some(encoding) = request_content_encoding(request.headers()) else {
         return Ok(request);
     };
-    if !encoding.eq_ignore_ascii_case("br") {
-        return Err(wire_error_response(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "Unsupported Content-Encoding",
-            wants_cbor,
-        ));
-    }
+    let encoding_kind = match encoding.as_str() {
+        "br" => "br",
+        "gzip" | "x-gzip" => "gzip",
+        _ => {
+            return Err(wire_error_response(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "Unsupported Content-Encoding",
+                wants_cbor,
+            ));
+        }
+    };
     let (mut parts, body) = request.into_http().into_parts();
     let bytes = match to_bytes(body, MAX_COMPRESSED_REQUEST_BYTES).await {
         Ok(bytes) => bytes,
         Err(error) => {
-            tracing::warn!(%error, "failed to read brotli-compressed request body");
+            tracing::warn!(%error, encoding = encoding_kind, "failed to read compressed request body");
             return Err(wire_error_response(
                 StatusCode::BAD_REQUEST,
                 "Invalid request body",
@@ -524,19 +535,24 @@ async fn decompress_request(request: Request, wants_cbor: bool) -> Result<Reques
             ));
         }
     };
-    let decompressed = match brotli_decompress(&bytes, MAX_DECOMPRESSED_REQUEST_BYTES) {
+    let decoded = if encoding_kind == "br" {
+        brotli_decompress(&bytes, MAX_DECOMPRESSED_REQUEST_BYTES)
+    } else {
+        gzip_decompress(&bytes, MAX_DECOMPRESSED_REQUEST_BYTES)
+    };
+    let decompressed = match decoded {
         Ok(decompressed) => decompressed,
-        Err(BrotliDecodeError::TooLarge) => {
+        Err(BodyDecodeError::TooLarge) => {
             return Err(wire_error_response(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "Request body too large",
                 wants_cbor,
             ));
         }
-        Err(BrotliDecodeError::Invalid) => {
+        Err(BodyDecodeError::Invalid) => {
             return Err(wire_error_response(
                 StatusCode::BAD_REQUEST,
-                "Invalid Brotli request body",
+                "Invalid compressed request body",
                 wants_cbor,
             ));
         }

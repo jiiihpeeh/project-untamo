@@ -18,6 +18,13 @@ fn compress_brotli(input: &[u8]) -> Vec<u8> {
     writer.into_inner()
 }
 
+fn compress_gzip(input: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(input).expect("write gzip request body");
+    encoder.finish().expect("finish gzip request body")
+}
+
 fn vary_contains(response: &TestResponse, token: &str) -> bool {
     response
         .headers()
@@ -235,12 +242,26 @@ async fn brotli_decompresses_request_bodies_and_rejects_invalid_encodings(app: A
     let device_value: Value = device_value.deserialized().expect("deserialize device CBOR");
     assert_eq!(device_value["deviceName"], "Phone");
 
+    // gzip-compressed request bodies (used by the web frontend) are accepted too.
+    let gzip_body =
+        serde_json::to_vec(&json!({ "email": email, "password": password })).expect("encode gzip login JSON");
+    let gzip_login = app
+        .post("/login")
+        .header("content-type", "application/json")
+        .header("content-encoding", "gzip")
+        .header("accept-encoding", "identity")
+        .body(compress_gzip(&gzip_body))
+        .await;
+    gzip_login.assert_ok();
+    let gzip_login_value: Value = serde_json::from_slice(gzip_login.bytes()).expect("gzip login JSON response");
+    assert_eq!(gzip_login_value["email"], email);
+
     // Unsupported Content-Encoding is rejected cleanly.
     let unsupported = app
         .post("/login")
         .header("content-type", "application/json")
-        .header("content-encoding", "gzip")
-        .body(b"not-really-gzip".to_vec())
+        .header("content-encoding", "deflate")
+        .body(b"not-really-deflate".to_vec())
         .await;
     unsupported.assert_status(415);
 
@@ -252,6 +273,14 @@ async fn brotli_decompresses_request_bodies_and_rejects_invalid_encodings(app: A
         .body(b"not-really-brotli".to_vec())
         .await;
     malformed.assert_status(400);
+
+    let malformed_gzip = app
+        .post("/login")
+        .header("content-type", "application/json")
+        .header("content-encoding", "gzip")
+        .body(b"not-really-gzip".to_vec())
+        .await;
+    malformed_gzip.assert_status(400);
 
     Ok(())
 }

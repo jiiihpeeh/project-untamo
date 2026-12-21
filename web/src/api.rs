@@ -100,11 +100,25 @@ fn decode_cbor<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     ciborium::from_reader(bytes).map_err(|err| err.to_string())
 }
 
-fn compress_brotli(input: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Write as _;
-    let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, 4, 22);
-    writer.write_all(input).map_err(|err| err.to_string())?;
-    Ok(writer.into_inner())
+async fn compress_gzip(input: &[u8]) -> Result<Vec<u8>, String> {
+    let bytes = Uint8Array::from(input);
+    let compress = js_sys::Function::new_with_args(
+        "bytes",
+        "return (async () => { const stream = new CompressionStream('gzip'); const writer = stream.writable.getWriter(); const written = writer.write(bytes).then(() => writer.close()); const buffer = new Response(stream.readable).arrayBuffer(); await written; return new Uint8Array(await buffer); })()",
+    );
+    let value = compress
+        .call1(&JsValue::UNDEFINED, &bytes.into())
+        .map_err(|err| js_error(&err))?;
+    let promise: js_sys::Promise = value
+        .dyn_into()
+        .map_err(|_| "Failed to compress request body".to_owned())?;
+    let compressed = JsFuture::from(promise)
+        .await
+        .map_err(|err| js_error(&err))?;
+    let compressed: Uint8Array = compressed
+        .dyn_into()
+        .map_err(|_| "Failed to compress request body".to_owned())?;
+    Ok(compressed.to_vec())
 }
 
 fn media_type(value: &str) -> String {
@@ -287,26 +301,28 @@ impl WebClient {
                 }),
                 None => None,
             };
-            let (encoded, compressed) = match encoded {
+            let (encoded, encoding) = match encoded {
                 Some(bytes) if compress_request && !bytes.is_empty() => {
-                    let compressed = compress_brotli(&bytes)
+                    let compressed = compress_gzip(&bytes)
+                        .await
                         .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?;
-                    (Some(compressed), true)
+                    (Some(compressed), "gzip")
                 }
-                other => (other, false),
+                other => (other, "identity"),
             };
+            let compressed = encoding != "identity";
             let body_len = encoded.as_ref().map_or(0, Vec::len);
             dev_log(format!(
                 "HTTP {} {} wire={} enc={} body_bytes={}",
                 method,
                 path,
                 format.label(),
-                if compressed { "br" } else { "identity" },
+                encoding,
                 body_len
             ));
             let mut headers = self.auth_headers(format, encoded.is_some());
             if compressed {
-                headers.push(("content-encoding", "br".to_owned()));
+                headers.push(("content-encoding", encoding.to_owned()));
             }
             let reply = fetch_raw(&url, method, &headers, encoded).await?;
             dev_log(format!(
@@ -330,7 +346,7 @@ impl WebClient {
                         format = WireFormat::Json;
                     }
                     dev_log(format!(
-                        "HTTP {} {} request encoding=br rejected (status={}); retrying uncompressed{}",
+                        "HTTP {} {} request encoding=gzip rejected (status={}); retrying uncompressed{}",
                         method,
                         path,
                         reply.status,

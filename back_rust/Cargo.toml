@@ -33,6 +33,7 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 ring = "0.17"
 brotli = "9"
+flate2 = "1"
 
 [profile.dev]
 debug = "line-tables-only"
