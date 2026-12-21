@@ -195,9 +195,17 @@ open.
 - Back: `OnBackPressedCallback` (with `enableOnBackInvokedCallback=true`) sends
   `nativeRequestBack`; Rust closes the top modal/popover/route-history entry or
   asks the host to move the task to the background when at the root.
-- Camera: `requestCameraPermission()` launches the runtime `CAMERA` prompt and
-  `nativeOnCameraPermission(granted)` resumes/fails the shared `camera-rs`
-  scanner (Camera2 backend).
+- Camera / QR: `requestCameraPermission()` launches the runtime `CAMERA`
+  prompt and `nativeOnCameraPermission(granted)` starts the native scanner. The
+  Android host overlays a CameraX `PreviewView` on the QR modal preview rect
+  (positioned via `setQrPreviewRect`), binds `Preview` + `ImageAnalysis`
+  (`KEEP_ONLY_LATEST`, 1280×720) to the Activity lifecycle, and feeds ML Kit
+  `BarcodeScanning` with `InputImage.fromMediaImage(media, rotationDegrees)`.
+  Pinch zoom uses a native `ScaleGestureDetector`: CameraX
+  `CameraControl.setZoomRatio` when hardware zoom is available, otherwise a
+  clipped preview-scale fallback. Results cross JNI via `nativeOnQrScanned`,
+  `nativeOnQrScanFailed`, `nativeOnQrScanStarted`, and
+  `nativeOnQrZoomChanged`; `setQrZoom` drives the `+`/`-`/Reset controls.
 - Storage: Rust receives the app's internal files directory via
   `AndroidApp::internal_data_path` and stores state/audio under
   `files/untamo-egui/`.
@@ -212,8 +220,9 @@ open.
 - Verified on an x86_64 API 35 emulator: install/launch with wgpu Vulkan
   (llvmpipe), login/register UI, soft keyboard text entry and password masking,
   device selection, alarm create/list, Back navigation/backgrounding, runtime
-  camera permission and Camera2 preview via `camera-rs`, state restore across
-  process restart, Media3 Opus preview/alarm-loop playback with foreground
+  camera permission, upright CameraX `PreviewView` overlay, native pinch zoom
+  and +/- controls, ML Kit QR decode end-to-end from a virtual-scene QR poster,
+  state restore across process restart, Media3 Opus preview/alarm-loop playback with foreground
   notification, exact AlarmManager scheduling, background alarm firing from a
   killed app process (foreground audio service + high-priority notification),
   and alarm deep-link launch into PlayAlarm from both cold start and

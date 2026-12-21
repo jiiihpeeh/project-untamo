@@ -55,7 +55,7 @@ mod android {
     use eframe::egui::{self, Context, Id, Response};
     use jni::JNIEnv;
     use jni::objects::{JClass, JObject, JString, JValue};
-    use jni::sys::{jboolean, jint, jobject, jstring};
+    use jni::sys::{jboolean, jfloat, jint, jobject, jstring};
 
     use super::SystemInsets;
 
@@ -87,8 +87,22 @@ mod android {
     static ALARM_ACTION: Mutex<Option<super::AndroidAlarmAction>> = Mutex::new(None);
     static PERMISSION_STATUS: Mutex<Option<String>> = Mutex::new(None);
     static EXPORT_SAVE_RESULTS: Mutex<Vec<super::SaveExportOutcome>> = Mutex::new(Vec::new());
-    static QR_SCAN_CODE: Mutex<Option<String>> = Mutex::new(None);
-    static QR_SCAN_FAILED: AtomicBool = AtomicBool::new(false);
+
+    #[derive(Default)]
+    struct QrScanState {
+        code: Option<String>,
+        error: Option<String>,
+        started: Option<f32>,
+        zoom: Option<(f32, f32)>,
+    }
+
+    static QR_SCAN_STATE: Mutex<QrScanState> = Mutex::new(QrScanState {
+        code: None,
+        error: None,
+        started: None,
+        zoom: None,
+    });
+    static QR_PREVIEW_RECT: Mutex<Option<(f32, f32, f32, f32)>> = Mutex::new(None);
 
     static TOP: AtomicU32 = AtomicU32::new(0);
     static BOTTOM: AtomicU32 = AtomicU32::new(0);
@@ -308,9 +322,34 @@ mod android {
         code: JString,
     ) {
         if let Ok(value) = env.get_string(&code)
-            && let Ok(mut slot) = QR_SCAN_CODE.lock()
+            && let Ok(mut state) = QR_SCAN_STATE.lock()
         {
-            *slot = Some(value.into());
+            state.code = Some(value.into());
+        }
+        request_repaint();
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_MainActivity_nativeOnQrScanStarted(
+        _env: JNIEnv,
+        _this: JObject,
+        max_zoom: jfloat,
+    ) {
+        if let Ok(mut state) = QR_SCAN_STATE.lock() {
+            state.started = Some(max_zoom);
+        }
+        request_repaint();
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_MainActivity_nativeOnQrZoomChanged(
+        _env: JNIEnv,
+        _this: JObject,
+        zoom: jfloat,
+        max_zoom: jfloat,
+    ) {
+        if let Ok(mut state) = QR_SCAN_STATE.lock() {
+            state.zoom = Some((zoom, max_zoom));
         }
         request_repaint();
     }
@@ -325,8 +364,14 @@ mod android {
             .get_string(&message)
             .map(|value| value.into())
             .unwrap_or_default();
-        tracing::warn!("Android ML Kit QR scan unavailable: {message}");
-        QR_SCAN_FAILED.store(true, Ordering::Relaxed);
+        tracing::warn!("Android QR scanner failed: {message}");
+        if let Ok(mut state) = QR_SCAN_STATE.lock() {
+            state.error = Some(if message.is_empty() {
+                "Could not start the camera.".to_owned()
+            } else {
+                message
+            });
+        }
         request_repaint();
     }
 
@@ -440,7 +485,7 @@ mod android {
     }
 
     pub(super) fn start_qr_scan() {
-        QR_SCAN_FAILED.store(false, Ordering::Relaxed);
+        reset_qr_scan_state();
         call_activity_no_args("startQrScan");
     }
 
@@ -448,52 +493,121 @@ mod android {
         call_activity_no_args("stopQrScan");
     }
 
-    pub(super) fn scan_qr_luma(luma: &[u8], width: usize, height: usize) -> bool {
-        if QR_SCAN_FAILED.load(Ordering::Relaxed) {
-            return false;
+    pub(super) fn reset_qr_scan_state() {
+        if let Ok(mut state) = QR_SCAN_STATE.lock() {
+            *state = QrScanState::default();
         }
+    }
+
+    pub(super) fn set_qr_scan_zoom(zoom: f32) {
         let app = ANDROID_APP
             .lock()
             .ok()
             .and_then(|slot| slot.as_ref().cloned());
         let Some(app) = app else {
-            return false;
+            return;
         };
-        let luma = luma.to_vec();
-        let (tx, rx) = std::sync::mpsc::channel();
         let callback_app = app.clone();
         app.run_on_java_main_thread(Box::new(move || {
-            let result = (|| -> jni::errors::Result<bool> {
+            let result = (|| -> jni::errors::Result<()> {
                 let vm = unsafe {
                     jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
                 }?;
                 let mut env = vm.attach_current_thread()?;
                 let activity_ptr = callback_app.activity_as_ptr() as jobject;
                 let activity = unsafe { JObject::from_raw(activity_ptr) };
-                let jluma = env.byte_array_from_slice(&luma)?;
-                let value = env.call_method(
+                env.call_method(&activity, "setQrZoom", "(F)V", &[JValue::Float(zoom)])?;
+                Ok(())
+            })();
+            if let Err(err) = result {
+                tracing::warn!("setQrZoom failed: {err:?}");
+            }
+        }));
+    }
+
+    pub(super) fn set_qr_preview_rect(x: f32, y: f32, width: f32, height: f32) {
+        let changed = match QR_PREVIEW_RECT.lock() {
+            Ok(mut last) => {
+                let changed = match *last {
+                    Some((lx, ly, lw, lh)) => {
+                        (lx - x).abs() > 0.5
+                            || (ly - y).abs() > 0.5
+                            || (lw - width).abs() > 0.5
+                            || (lh - height).abs() > 0.5
+                    }
+                    None => true,
+                };
+                if changed {
+                    *last = Some((x, y, width, height));
+                }
+                changed
+            }
+            Err(_) => false,
+        };
+        if !changed {
+            return;
+        }
+        let app = ANDROID_APP
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().cloned());
+        let Some(app) = app else {
+            return;
+        };
+        let callback_app = app.clone();
+        app.run_on_java_main_thread(Box::new(move || {
+            let result = (|| -> jni::errors::Result<()> {
+                let vm = unsafe {
+                    jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
+                }?;
+                let mut env = vm.attach_current_thread()?;
+                let activity_ptr = callback_app.activity_as_ptr() as jobject;
+                let activity = unsafe { JObject::from_raw(activity_ptr) };
+                env.call_method(
                     &activity,
-                    "scanQrLuma",
-                    "([BII)Z",
+                    "setQrPreviewRect",
+                    "(FFFF)V",
                     &[
-                        JValue::Object(&jluma),
-                        JValue::Int(width as jint),
-                        JValue::Int(height as jint),
+                        JValue::Float(x),
+                        JValue::Float(y),
+                        JValue::Float(width),
+                        JValue::Float(height),
                     ],
                 )?;
-                Ok(value.z().unwrap_or(false))
+                Ok(())
             })();
-            let _ = tx.send(result.unwrap_or(false));
+            if let Err(err) = result {
+                tracing::warn!("setQrPreviewRect failed: {err:?}");
+            }
         }));
-        if QR_SCAN_FAILED.load(Ordering::Relaxed) {
-            return false;
-        }
-        rx.recv_timeout(std::time::Duration::from_millis(500))
-            .unwrap_or(false)
     }
 
     pub(super) fn take_qr_code() -> Option<String> {
-        QR_SCAN_CODE.lock().ok().and_then(|mut slot| slot.take())
+        QR_SCAN_STATE
+            .lock()
+            .ok()
+            .and_then(|mut state| state.code.take())
+    }
+
+    pub(super) fn take_qr_started() -> Option<f32> {
+        QR_SCAN_STATE
+            .lock()
+            .ok()
+            .and_then(|mut state| state.started.take())
+    }
+
+    pub(super) fn take_qr_error() -> Option<String> {
+        QR_SCAN_STATE
+            .lock()
+            .ok()
+            .and_then(|mut state| state.error.take())
+    }
+
+    pub(super) fn take_qr_zoom() -> Option<(f32, f32)> {
+        QR_SCAN_STATE
+            .lock()
+            .ok()
+            .and_then(|mut state| state.zoom.take())
     }
 
     pub(super) fn request_camera_permission() {
@@ -1360,22 +1474,62 @@ pub fn android_qr_scan_stop() {
     android::stop_qr_scan();
 }
 
-pub fn android_qr_scan_luma(luma: &[u8], width: usize, height: usize) -> bool {
+pub fn reset_android_qr_state() {
     #[cfg(target_os = "android")]
-    {
-        android::scan_qr_luma(luma, width, height)
-    }
+    android::reset_qr_scan_state();
+}
+
+pub fn android_qr_set_zoom(zoom: f32) {
+    #[cfg(target_os = "android")]
+    android::set_qr_scan_zoom(zoom);
     #[cfg(not(target_os = "android"))]
-    {
-        let _ = (luma, width, height);
-        false
-    }
+    let _ = zoom;
+}
+
+pub fn android_qr_set_preview_rect(x: f32, y: f32, width: f32, height: f32) {
+    #[cfg(target_os = "android")]
+    android::set_qr_preview_rect(x, y, width, height);
+    #[cfg(not(target_os = "android"))]
+    let _ = (x, y, width, height);
 }
 
 pub fn take_android_qr_code() -> Option<String> {
     #[cfg(target_os = "android")]
     {
         android::take_qr_code()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+pub fn take_android_qr_started() -> Option<f32> {
+    #[cfg(target_os = "android")]
+    {
+        android::take_qr_started()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+pub fn take_android_qr_error() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        android::take_qr_error()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+pub fn take_android_qr_zoom() -> Option<(f32, f32)> {
+    #[cfg(target_os = "android")]
+    {
+        android::take_qr_zoom()
     }
     #[cfg(not(target_os = "android"))]
     {

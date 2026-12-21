@@ -3,7 +3,9 @@ use eframe::egui::{self, Align2, Context, RichText, TextureHandle, TextureOption
 use serde::Deserialize;
 
 use crate::app::{AppEvent, UntamoApp};
-use crate::qr_camera::{MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, run_qr_camera};
+#[cfg(not(target_os = "android"))]
+use crate::qr_camera::run_qr_camera;
+use crate::qr_camera::{MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM};
 use crate::ui::icons::{self, Icon};
 use crate::ui::state::ToastKind;
 use crate::ui::theme::{self, Palette};
@@ -171,35 +173,43 @@ impl UntamoApp {
         self.qr.camera_touches.clear();
         self.qr.camera_pinch_distance = None;
         crate::platform::android_qr_scan_stop();
-        let _ = crate::platform::take_android_qr_code();
+        crate::platform::reset_android_qr_state();
     }
 
     pub(crate) fn start_qr_camera(&mut self) {
         self.stop_qr_camera();
-        let _ = crate::platform::take_android_qr_code();
         self.qr.camera_generation = self.qr.camera_generation.wrapping_add(1);
-        let generation = self.qr.camera_generation;
-        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-        let max_zoom = if self.qr.camera_zoom_max >= MIN_CAMERA_ZOOM {
-            self.qr
-                .camera_zoom_max
-                .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
-        } else {
-            MAX_CAMERA_ZOOM
-        };
-        let zoom = self.qr.camera_zoom.clamp(MIN_CAMERA_ZOOM, max_zoom);
-        self.qr.camera_zoom = zoom;
-        let (zoom_tx, zoom_rx) = tokio::sync::watch::channel(zoom);
-        self.qr.camera_stop = Some(stop_tx);
-        self.qr.camera_zoom_tx = Some(zoom_tx);
         self.qr.camera_starting = true;
         self.qr.camera_waiting_permission = false;
         self.qr.camera_active = false;
         self.qr.camera_error = None;
         self.qr.camera_texture = None;
-        let events = self.events.clone();
-        self.runtime
-            .spawn(run_qr_camera(generation, stop_rx, zoom_rx, events));
+        #[cfg(target_os = "android")]
+        {
+            self.qr.camera_zoom_max = MAX_CAMERA_ZOOM;
+            self.qr.camera_zoom = MIN_CAMERA_ZOOM;
+            crate::platform::android_qr_scan_start();
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let generation = self.qr.camera_generation;
+            let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+            let max_zoom = if self.qr.camera_zoom_max >= MIN_CAMERA_ZOOM {
+                self.qr
+                    .camera_zoom_max
+                    .clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM)
+            } else {
+                MAX_CAMERA_ZOOM
+            };
+            let zoom = self.qr.camera_zoom.clamp(MIN_CAMERA_ZOOM, max_zoom);
+            self.qr.camera_zoom = zoom;
+            let (zoom_tx, zoom_rx) = tokio::sync::watch::channel(zoom);
+            self.qr.camera_stop = Some(stop_tx);
+            self.qr.camera_zoom_tx = Some(zoom_tx);
+            let events = self.events.clone();
+            self.runtime
+                .spawn(run_qr_camera(generation, stop_rx, zoom_rx, events));
+        }
     }
 
     pub(crate) fn set_qr_camera_zoom(&mut self, zoom: f32) {
@@ -216,6 +226,7 @@ impl UntamoApp {
             if let Some(tx) = &self.qr.camera_zoom_tx {
                 let _ = tx.send(next);
             }
+            crate::platform::android_qr_set_zoom(next);
         }
     }
 
@@ -392,6 +403,7 @@ impl UntamoApp {
                             egui::vec2(preview_width, preview_width * 0.75),
                             egui::Sense::hover(),
                         );
+                        preview_rect = Some(rect);
                         let painter = ui.painter();
                         painter.rect_filled(rect, egui::CornerRadius::same(8), p.base_200);
                         let icon_rect = egui::Rect::from_center_size(
@@ -417,99 +429,115 @@ impl UntamoApp {
                         );
                     }
                 });
-                let touch_events = ui.input(|input| {
-                    input
-                        .events
-                        .iter()
-                        .filter_map(|event| match event {
-                            egui::Event::Touch { id, phase, pos, .. } => Some((id.0, *phase, *pos)),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>()
-                });
-                for (id, phase, pos) in touch_events {
-                    match phase {
-                        egui::TouchPhase::Start => {
-                            if let Some((_, existing)) = self
-                                .qr
-                                .camera_touches
-                                .iter_mut()
-                                .find(|(touch_id, _)| *touch_id == id)
-                            {
-                                *existing = pos;
-                            } else {
-                                self.qr.camera_touches.push((id, pos));
+                if let Some(rect) = preview_rect {
+                    let ppp = ctx.pixels_per_point();
+                    crate::platform::android_qr_set_preview_rect(
+                        rect.left() * ppp,
+                        rect.top() * ppp,
+                        rect.width() * ppp,
+                        rect.height() * ppp,
+                    );
+                }
+                // Android uses a native CameraX PreviewView overlay with its
+                // own ScaleGestureDetector, so egui only handles desktop pinch
+                // gestures on the rendered preview texture.
+                if self.qr.camera_texture.is_some() {
+                    let touch_events = ui.input(|input| {
+                        input
+                            .events
+                            .iter()
+                            .filter_map(|event| match event {
+                                egui::Event::Touch { id, phase, pos, .. } => {
+                                    Some((id.0, *phase, *pos))
+                                }
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    for (id, phase, pos) in touch_events {
+                        match phase {
+                            egui::TouchPhase::Start => {
+                                if let Some((_, existing)) = self
+                                    .qr
+                                    .camera_touches
+                                    .iter_mut()
+                                    .find(|(touch_id, _)| *touch_id == id)
+                                {
+                                    *existing = pos;
+                                } else {
+                                    self.qr.camera_touches.push((id, pos));
+                                }
+                            }
+                            egui::TouchPhase::Move => {
+                                if let Some((_, existing)) = self
+                                    .qr
+                                    .camera_touches
+                                    .iter_mut()
+                                    .find(|(touch_id, _)| *touch_id == id)
+                                {
+                                    *existing = pos;
+                                }
+                            }
+                            egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                                self.qr
+                                    .camera_touches
+                                    .retain(|(touch_id, _)| *touch_id != id);
                             }
                         }
-                        egui::TouchPhase::Move => {
-                            if let Some((_, existing)) = self
-                                .qr
-                                .camera_touches
-                                .iter_mut()
-                                .find(|(touch_id, _)| *touch_id == id)
-                            {
-                                *existing = pos;
-                            }
-                        }
-                        egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                    }
+                    let mut touch_zoom_delta = 1.0_f32;
+                    if self.qr.camera_touches.len() >= 2 {
+                        let count = self.qr.camera_touches.len() as f32;
+                        let center = egui::pos2(
                             self.qr
                                 .camera_touches
-                                .retain(|(touch_id, _)| *touch_id != id);
-                        }
-                    }
-                }
-                let mut touch_zoom_delta = 1.0_f32;
-                if self.qr.camera_touches.len() >= 2 {
-                    let count = self.qr.camera_touches.len() as f32;
-                    let center = egui::pos2(
-                        self.qr
+                                .iter()
+                                .map(|(_, pos)| pos.x)
+                                .sum::<f32>()
+                                / count,
+                            self.qr
+                                .camera_touches
+                                .iter()
+                                .map(|(_, pos)| pos.y)
+                                .sum::<f32>()
+                                / count,
+                        );
+                        let distance = self
+                            .qr
                             .camera_touches
                             .iter()
-                            .map(|(_, pos)| pos.x)
+                            .map(|(_, pos)| pos.distance(center))
                             .sum::<f32>()
-                            / count,
-                        self.qr
-                            .camera_touches
-                            .iter()
-                            .map(|(_, pos)| pos.y)
-                            .sum::<f32>()
-                            / count,
-                    );
-                    let distance = self
-                        .qr
-                        .camera_touches
-                        .iter()
-                        .map(|(_, pos)| pos.distance(center))
-                        .sum::<f32>()
-                        / count;
-                    if let Some(previous) = self.qr.camera_pinch_distance.replace(distance)
-                        && previous > 1.0
-                        && distance > 1.0
-                    {
-                        touch_zoom_delta = distance / previous;
-                    }
-                } else {
-                    self.qr.camera_pinch_distance = None;
-                }
-                if (touch_zoom_delta - 1.0).abs() > 0.0005 {
-                    let next = self.qr.camera_zoom * touch_zoom_delta;
-                    self.set_qr_camera_zoom(next);
-                } else if let Some(rect) = preview_rect {
-                    let scroll_zoom = ui.input(|input| {
-                        if input.modifiers.ctrl
-                            && input
-                                .pointer
-                                .hover_pos()
-                                .is_some_and(|pos| rect.contains(pos))
+                            / count;
+                        if let Some(previous) = self.qr.camera_pinch_distance.replace(distance)
+                            && previous > 1.0
+                            && distance > 1.0
                         {
-                            input.zoom_delta()
-                        } else {
-                            1.0
+                            touch_zoom_delta = distance / previous;
                         }
-                    });
-                    if (scroll_zoom - 1.0).abs() > 0.001 {
-                        let next = self.qr.camera_zoom * scroll_zoom;
+                    } else {
+                        self.qr.camera_pinch_distance = None;
+                    }
+                    if (touch_zoom_delta - 1.0).abs() > 0.0005 {
+                        let next = self.qr.camera_zoom * touch_zoom_delta;
                         self.set_qr_camera_zoom(next);
+                    } else if let Some(rect) = preview_rect {
+                        let scroll_zoom = ui.input(|input| {
+                            if input.modifiers.ctrl
+                                && input
+                                    .pointer
+                                    .hover_pos()
+                                    .is_some_and(|pos| rect.contains(pos))
+                            {
+                                input.zoom_delta()
+                            } else {
+                                1.0
+                            }
+                        });
+                        if (scroll_zoom - 1.0).abs() > 0.001 {
+                            let next = self.qr.camera_zoom * scroll_zoom;
+                            self.set_qr_camera_zoom(next);
+                        }
                     }
                 }
                 if self.qr.camera_active {

@@ -112,4 +112,9 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging:25.1.3")
     implementation("com.google.android.gms:play-services-base:18.11.1")
     implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.1.0")
+    val cameraxVersion = "1.5.1"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
 }

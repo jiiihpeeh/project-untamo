@@ -234,13 +234,10 @@ async fn scan_session(
             max_zoom: (max / 100.0) as f32,
         });
     }
-    crate::platform::android_qr_scan_start();
     let (luma_tx, luma_rx) = watch::channel::<Option<Arc<LumaFrame>>>(None);
     let decode_events = events.clone();
     let decode_task = tokio::spawn(async move {
         let mut luma_rx = luma_rx;
-        #[cfg(target_os = "android")]
-        let mut mlkit_available = true;
         loop {
             if luma_rx.changed().await.is_err() {
                 break;
@@ -249,13 +246,6 @@ async fn scan_session(
             let Some(frame) = frame else {
                 continue;
             };
-            #[cfg(target_os = "android")]
-            if mlkit_available {
-                if crate::platform::android_qr_scan_luma(&frame.data, frame.width, frame.height) {
-                    continue;
-                }
-                mlkit_available = false;
-            }
             let decoded = tokio::task::spawn_blocking(move || decode_qr_luma_multiscale(&frame))
                 .await
                 .ok()
@@ -276,7 +266,6 @@ async fn scan_session(
         &luma_tx,
     )
     .await;
-    crate::platform::android_qr_scan_stop();
     decode_task.abort();
     let _ = decode_task.await;
     result

@@ -111,7 +111,8 @@ testing.
 
 The Android app uses the Gradle/Kotlin GameActivity host in `android/` around the
 same `untamo-egui`/`untamo-core` crates (wgpu Vulkan, edge-to-edge insets, IME
-bridge, Back handling, runtime camera permission, Camera2 preview, Media3
+bridge, Back handling, runtime camera permission, CameraX + ML Kit QR preview
+and scanning, Media3
 ExoPlayer Opus audio with foreground playback notification, exact AlarmManager
 scheduling with background alarm firing/deep-link into PlayAlarm, remote alarm
 Snooze/Stop notification actions, SAF save dialogs for stopwatch CSV/XLSX

@@ -2709,6 +2709,41 @@ impl UntamoApp {
         if let Some(action) = crate::platform::take_android_alarm_action() {
             self.handle_android_alarm_action(ctx, action);
         }
+        if let Some(max_zoom) = crate::platform::take_android_qr_started()
+            && self.qr.login_open
+            && (self.qr.camera_starting || self.qr.camera_active)
+        {
+            self.qr.camera_starting = false;
+            self.qr.camera_active = true;
+            self.qr.camera_error = None;
+            self.qr.camera_zoom_max = max_zoom.clamp(
+                crate::qr_camera::MIN_CAMERA_ZOOM,
+                crate::qr_camera::MAX_CAMERA_ZOOM,
+            );
+            self.qr.camera_zoom = self
+                .qr
+                .camera_zoom
+                .clamp(crate::qr_camera::MIN_CAMERA_ZOOM, self.qr.camera_zoom_max);
+        }
+        if let Some(error) = crate::platform::take_android_qr_error()
+            && self.qr.login_open
+            && (self.qr.camera_starting || self.qr.camera_active)
+        {
+            self.stop_qr_camera();
+            self.qr.camera_error = Some(error.clone());
+            self.notify(ToastKind::Error, "QR Scanner", error);
+        }
+        if let Some((zoom, max_zoom)) = crate::platform::take_android_qr_zoom()
+            && self.qr.login_open
+            && (self.qr.camera_active || self.qr.camera_starting)
+        {
+            self.qr.camera_zoom_max = max_zoom.clamp(
+                crate::qr_camera::MIN_CAMERA_ZOOM,
+                crate::qr_camera::MAX_CAMERA_ZOOM,
+            );
+            self.qr.camera_zoom =
+                zoom.clamp(crate::qr_camera::MIN_CAMERA_ZOOM, self.qr.camera_zoom_max);
+        }
         if let Some(code) = crate::platform::take_android_qr_code()
             && self.qr.login_open
             && (self.qr.camera_active || self.qr.camera_starting)

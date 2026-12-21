@@ -148,12 +148,16 @@ sender (disabled unless configured).
     `rust-android-examples/agdk-eframe` pattern. If a device cannot create a
     Vulkan adapter, diagnose and, only if wgpu supports it there, fall back to
     wgpu's GLES backend. Never fall back to glow.
-- **QR camera scanning is shared Rust:** `camera-rs` (native backends:
-  V4L2 on Linux, AVFoundation on macOS/iOS, Media Foundation on Windows,
-  Camera2 on Android) + `rqrr` pure-Rust QR decoding + an egui preview texture,
-  isolated in `qr_camera.rs`. No Kotlin CameraX/ML Kit scanner Activity; the
-  platform layer only handles Android runtime CAMERA permission and optional
-  camera hardware declaration.
+- **QR camera scanning:** desktop uses the shared Rust `untamo-egui::qr_camera`
+  worker (`camera-rs` V4L2/AVFoundation/Media Foundation + `rqrr` pure-Rust QR
+  decoding + egui preview texture). Android uses the Tauri barcode-scanner
+  pattern: a native CameraX `PreviewView` overlaid on the egui preview rect,
+  CameraX `ImageAnalysis` (`KEEP_ONLY_LATEST`, 1280×720) feeding ML Kit
+  `BarcodeScanning` with `InputImage.fromMediaImage(..., rotationDegrees)`, and
+  a native `ScaleGestureDetector` for pinch zoom (CameraX `setZoomRatio` when
+  hardware zoom exists, preview-scale fallback otherwise). Both paths share the
+  same QR login submission/error handling in Rust; the Android host also handles
+  runtime `CAMERA` permission and optional camera hardware declaration.
 - **Android host:** thin Gradle + Kotlin app wrapping eframe via AndroidX
   **GameActivity** (`eframe` feature `android-game-activity`,
   `androidx.games:games-activity:4.4.0`, `android-activity` glue, no prefab).
@@ -1109,11 +1113,15 @@ Android when logged in (record in `PARITY.md`).
 - [x] Storage bridge: `AndroidApp::internal_data_path` → `files/untamo-egui/`
       state + audio cache; persistence verified across force-stop/restart;
       [ ] optional Keystore encryption for token fields.
-- [x] QR scanner (shared Rust, platform-independent): runtime `CAMERA`
-      permission via `ActivityResultContracts.RequestPermission`, native result
-      resumes shared `camera-rs` Camera2 scanner; verified permission prompt,
-      Camera2 preview, and stream release on emulator API 35; manual token/
-      JSON fallback remains. [ ] QR payload scan end-to-end on emulator/camera.
+- [x] QR scanner: runtime `CAMERA` permission via
+      `ActivityResultContracts.RequestPermission`; Android uses a native CameraX
+      `PreviewView` overlay inside the QR login modal preview rect plus
+      `ImageAnalysis` → ML Kit barcode scanning (Tauri barcode-scanner pattern),
+      with native `ScaleGestureDetector` pinch zoom and CameraX hardware zoom
+      (preview-scale fallback when the camera reports no zoom range). Verified
+      permission prompt, upright CameraX preview, pinch zoom, and end-to-end QR
+      payload decode on emulator API 35 (virtual scene QR poster); manual
+      token/JSON fallback remains. [ ] QR payload scan on physical device.
 - [x] First Android internal build runs parity UI (except native audio/
       background services) against `backend` on x86_64 API 35 emulator.
 
@@ -1363,17 +1371,28 @@ or let eframe recreate and restore state. Push adds the Firebase Messaging
 service/receiver entries and uses existing `INTERNET`/`ACCESS_NETWORK_STATE`;
 FCM requires Google Play services on the device.
 
-### Camera QR scanning (platform-independent Rust)
+### Camera QR scanning
 
-- Primary implementation: shared `untamo-egui::qr_camera` worker using
+- Desktop implementation: shared `untamo-egui::qr_camera` worker using
   `camera-rs` (`native` + `runtime-tokio` features: V4L2/Linux,
-  AVFoundation/macOS, Media Foundation/Windows, Camera2/Android) with a
-  latest-frame subscription capped at 8 fps, native-format conversion to RGBA
+  AVFoundation/macOS, Media Foundation/Windows) with a latest-frame
+  subscription capped at 15 fps, native-format conversion to RGBA
   (RGB/BGR/RGBA/BGRA/ARGB, Gray8, YUYV/UYVY, NV12/NV21, YUV420p, MJPEG via
   `image`), `rqrr` pure-Rust QR detection on luminance, and an egui texture
   preview in the QR login modal. The scanner sends frames/results through the
   existing async app event loop; stop/cancel/close/logout cancels and closes
   the session so the camera device is released.
+- Android implementation (mirrors Tauri's `barcode-scanner` plugin): a native
+  CameraX `PreviewView` (`COMPATIBLE`/TextureView mode so it composites above
+  the GameActivity surface) is added to the GameActivity content view at the
+  egui preview rect reported via JNI. CameraX binds `Preview` + `ImageAnalysis`
+  (`STRATEGY_KEEP_ONLY_LATEST`, target 1280×720) to the Activity lifecycle;
+  each `ImageProxy` becomes `InputImage.fromMediaImage(media, rotationDegrees)`
+  for ML Kit QR scanning and is closed on completion. Pinch zoom uses a native
+  `ScaleGestureDetector` on the preview view: `CameraControl.setZoomRatio` when
+  the camera exposes a zoom range, otherwise a clipped `PreviewView` scale
+  fallback so the preview still visibly zooms. Zoom/start/error/code events
+  cross JNI into the shared Rust state/event loop.
 - Result handling is shared with the manual fallback: validate JSON
   `{token, server}` (or raw token), set/apply server address, POST
   `/qr-login`, handle active=false as Activate and failure toast/NotValid.
@@ -1381,9 +1400,10 @@ FCM requires Google Play services on the device.
   no camera, busy, timeout, unsupported format) into inline modal text plus
   error toast; no hanging scan state.
 - Android: host requests runtime `CAMERA` permission and declares camera
-  hardware optional; `camera-rs`'s Camera2 backend builds its NDK bridge under
-  `cargo-ndk`. Emulator/no-camera testing uses the manual token/JSON fallback
-  (and unit-test fixtures for decode).
+  hardware optional; QR scanning uses the native CameraX/ML Kit overlay
+  described above (no `camera-rs` capture on Android). Emulator testing uses a
+  virtual-scene QR poster or the manual token/JSON fallback (plus unit-test
+  fixtures for decode).
 
 ### Audio
 
