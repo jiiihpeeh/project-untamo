@@ -870,6 +870,16 @@ fn timer_action_buttons(
     });
 }
 
+fn spin_step(value: &mut u64, max: u64, increment: bool) {
+    if max == 0 {
+        *value = 0;
+    } else if increment {
+        *value = if *value >= max { 0 } else { *value + 1 };
+    } else {
+        *value = if *value == 0 { max } else { *value - 1 };
+    }
+}
+
 fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64) {
     ui.allocate_ui_with_layout(
         vec2(46.0, 116.0),
@@ -877,7 +887,7 @@ fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64) {
         |ui| {
             ui.set_width(46.0);
             if widgets::button(ui, p, "+", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
-                *value = (*value + 1).min(max);
+                spin_step(value, max, true);
             }
             ui.add_space(2.0);
             ui.label(
@@ -887,7 +897,7 @@ fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64) {
             );
             ui.add_space(2.0);
             if widgets::button(ui, p, "-", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
-                *value = value.saturating_sub(1);
+                spin_step(value, max, false);
             }
             ui.add_space(2.0);
             ui.label(
@@ -912,5 +922,31 @@ fn timer_device_names(timer: &Timer, devices: &[Device]) -> String {
         "Unknown device".to_owned()
     } else {
         names.join(", ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spin_step;
+
+    #[test]
+    fn spinbox_wraps_circularly() {
+        let mut value = 0;
+        spin_step(&mut value, 59, false);
+        assert_eq!(value, 59);
+        spin_step(&mut value, 59, true);
+        assert_eq!(value, 0);
+
+        let mut value = 59;
+        spin_step(&mut value, 59, true);
+        assert_eq!(value, 0);
+        spin_step(&mut value, 99, false);
+        assert_eq!(value, 99);
+
+        let mut value = 58;
+        spin_step(&mut value, 59, true);
+        assert_eq!(value, 59);
+        spin_step(&mut value, 59, false);
+        assert_eq!(value, 58);
     }
 }

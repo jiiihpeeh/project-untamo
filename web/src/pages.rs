@@ -701,10 +701,14 @@ fn TimerSpinbox(label: &'static str, field: &'static str, max: u64) -> impl Into
                 "minutes" => &mut data.timer_editor.minutes,
                 _ => &mut data.timer_editor.seconds,
             };
-            *slot = if delta > 0 {
-                (*slot + 1).min(max)
+            *slot = if max == 0 {
+                0
+            } else if delta > 0 {
+                if *slot >= max { 0 } else { *slot + 1 }
+            } else if *slot == 0 {
+                max
             } else {
-                slot.saturating_sub(1)
+                *slot - 1
             };
         });
     };
