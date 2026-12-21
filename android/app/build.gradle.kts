@@ -111,4 +111,5 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.5")
     implementation("com.google.firebase:firebase-messaging:25.1.3")
     implementation("com.google.android.gms:play-services-base:18.11.1")
+    implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.1.0")
 }

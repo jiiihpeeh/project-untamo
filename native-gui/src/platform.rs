@@ -87,6 +87,8 @@ mod android {
     static ALARM_ACTION: Mutex<Option<super::AndroidAlarmAction>> = Mutex::new(None);
     static PERMISSION_STATUS: Mutex<Option<String>> = Mutex::new(None);
     static EXPORT_SAVE_RESULTS: Mutex<Vec<super::SaveExportOutcome>> = Mutex::new(Vec::new());
+    static QR_SCAN_CODE: Mutex<Option<String>> = Mutex::new(None);
+    static QR_SCAN_FAILED: AtomicBool = AtomicBool::new(false);
 
     static TOP: AtomicU32 = AtomicU32::new(0);
     static BOTTOM: AtomicU32 = AtomicU32::new(0);
@@ -300,6 +302,35 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_MainActivity_nativeOnQrScanned(
+        mut env: JNIEnv,
+        _this: JObject,
+        code: JString,
+    ) {
+        if let Ok(value) = env.get_string(&code)
+            && let Ok(mut slot) = QR_SCAN_CODE.lock()
+        {
+            *slot = Some(value.into());
+        }
+        request_repaint();
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_MainActivity_nativeOnQrScanFailed(
+        mut env: JNIEnv,
+        _this: JObject,
+        message: JString,
+    ) {
+        let message: String = env
+            .get_string(&message)
+            .map(|value| value.into())
+            .unwrap_or_default();
+        tracing::warn!("Android ML Kit QR scan unavailable: {message}");
+        QR_SCAN_FAILED.store(true, Ordering::Relaxed);
+        request_repaint();
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeComputeNextAlarm(
         mut env: JNIEnv,
         _class: JClass,
@@ -406,6 +437,63 @@ mod android {
                 Some(queue.remove(0))
             }
         })
+    }
+
+    pub(super) fn start_qr_scan() {
+        QR_SCAN_FAILED.store(false, Ordering::Relaxed);
+        call_activity_no_args("startQrScan");
+    }
+
+    pub(super) fn stop_qr_scan() {
+        call_activity_no_args("stopQrScan");
+    }
+
+    pub(super) fn scan_qr_luma(luma: &[u8], width: usize, height: usize) -> bool {
+        if QR_SCAN_FAILED.load(Ordering::Relaxed) {
+            return false;
+        }
+        let app = ANDROID_APP
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().cloned());
+        let Some(app) = app else {
+            return false;
+        };
+        let luma = luma.to_vec();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let callback_app = app.clone();
+        app.run_on_java_main_thread(Box::new(move || {
+            let result = (|| -> jni::errors::Result<bool> {
+                let vm = unsafe {
+                    jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
+                }?;
+                let mut env = vm.attach_current_thread()?;
+                let activity_ptr = callback_app.activity_as_ptr() as jobject;
+                let activity = unsafe { JObject::from_raw(activity_ptr) };
+                let jluma = env.byte_array_from_slice(&luma)?;
+                let value = env.call_method(
+                    &activity,
+                    "scanQrLuma",
+                    "([BII)Z",
+                    &[
+                        JValue::Object(&jluma),
+                        JValue::Int(width as jint),
+                        JValue::Int(height as jint),
+                    ],
+                )?;
+                Ok(value.z().unwrap_or(false))
+            })();
+            let _ = tx.send(result.unwrap_or(false));
+        }));
+        if QR_SCAN_FAILED.load(Ordering::Relaxed) {
+            return false;
+        }
+        rx.recv_timeout(std::time::Duration::from_millis(500))
+            .unwrap_or(false)
+    }
+
+    pub(super) fn take_qr_code() -> Option<String> {
+        QR_SCAN_CODE.lock().ok().and_then(|mut slot| slot.take())
     }
 
     pub(super) fn request_camera_permission() {
@@ -1255,6 +1343,39 @@ pub fn take_save_export_result() -> Option<SaveExportOutcome> {
     #[cfg(target_os = "android")]
     {
         android::take_export_save_result()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+pub fn android_qr_scan_start() {
+    #[cfg(target_os = "android")]
+    android::start_qr_scan();
+}
+
+pub fn android_qr_scan_stop() {
+    #[cfg(target_os = "android")]
+    android::stop_qr_scan();
+}
+
+pub fn android_qr_scan_luma(luma: &[u8], width: usize, height: usize) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        android::scan_qr_luma(luma, width, height)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (luma, width, height);
+        false
+    }
+}
+
+pub fn take_android_qr_code() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        android::take_qr_code()
     }
     #[cfg(not(target_os = "android"))]
     {

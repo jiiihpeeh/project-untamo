@@ -533,6 +533,8 @@ pub struct QrUi {
     pub camera_zoom: f32,
     pub camera_zoom_max: f32,
     pub camera_zoom_tx: Option<tokio::sync::watch::Sender<f32>>,
+    pub camera_touches: Vec<(u64, egui::Pos2)>,
+    pub camera_pinch_distance: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default)]

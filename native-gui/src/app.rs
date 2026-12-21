@@ -2709,6 +2709,15 @@ impl UntamoApp {
         if let Some(action) = crate::platform::take_android_alarm_action() {
             self.handle_android_alarm_action(ctx, action);
         }
+        if let Some(code) = crate::platform::take_android_qr_code()
+            && self.qr.login_open
+            && (self.qr.camera_active || self.qr.camera_starting)
+        {
+            self.stop_qr_camera();
+            if let Err(error) = self.submit_qr_login(&code) {
+                self.qr.login_error = Some(error);
+            }
+        }
         if let Some(outcome) = crate::platform::take_save_export_result() {
             self.handle_save_export_result(outcome);
         }

@@ -9,12 +9,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.ImageFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Log
 import android.text.InputType
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -26,7 +28,15 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.androidgamesdk.GameActivity
 import com.google.androidgamesdk.gametextinput.State
+import com.google.mlkit.vision.barcode.BarcodeScanner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : GameActivity() {
     companion object {
@@ -45,6 +55,12 @@ class MainActivity : GameActivity() {
     private var lastImePassword: Boolean? = null
     private var pendingExportBytes: ByteArray? = null
     private var pendingExportFilename: String? = null
+    private var qrScanner: BarcodeScanner? = null
+    private val qrScanBusy = AtomicBoolean(false)
+    private val qrScanActive = AtomicBoolean(false)
+    @Volatile
+    private var qrScanSession = 0
+    private val qrScanExecutor = Executors.newSingleThreadExecutor()
 
     private val exportSaveLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -87,6 +103,10 @@ class MainActivity : GameActivity() {
     private external fun nativeOnPermissionStatus(statusJson: String)
 
     private external fun nativeOnExportSaveResult(result: String, location: String)
+
+    private external fun nativeOnQrScanned(code: String)
+
+    private external fun nativeOnQrScanFailed(message: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -147,6 +167,10 @@ class MainActivity : GameActivity() {
     }
 
     override fun onDestroy() {
+        stopQrScan()
+        qrScanner?.close()
+        qrScanner = null
+        qrScanExecutor.shutdownNow()
         if (instance === this) {
             instance = null
         }
@@ -351,6 +375,94 @@ class MainActivity : GameActivity() {
 
     fun requestCameraPermission() {
         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    fun startQrScan() {
+        qrScanSession += 1
+        qrScanActive.set(true)
+        qrScanBusy.set(false)
+    }
+
+    fun stopQrScan() {
+        qrScanSession += 1
+        qrScanActive.set(false)
+        qrScanBusy.set(false)
+    }
+
+    fun scanQrLuma(luma: ByteArray, width: Int, height: Int): Boolean {
+        if (!qrScanActive.get()) {
+            return true
+        }
+        if (width <= 0 || height <= 0 || luma.size < width * height) {
+            return true
+        }
+        if (qrScanBusy.getAndSet(true)) {
+            return true
+        }
+        val scanner = try {
+            getQrScanner()
+        } catch (err: Throwable) {
+            qrScanBusy.set(false)
+            Log.w("UntamoQr", "ML Kit barcode scanner unavailable", err)
+            try {
+                nativeOnQrScanFailed(err.message ?: err.toString())
+            } catch (_: Throwable) {
+            }
+            return false
+        }
+        val session = qrScanSession
+        qrScanExecutor.execute {
+            try {
+                val ySize = width * height
+                val nv21 = ByteArray(ySize * 3 / 2)
+                System.arraycopy(luma, 0, nv21, 0, ySize)
+                java.util.Arrays.fill(nv21, ySize, nv21.size, 128.toByte())
+                val image = InputImage.fromByteBuffer(
+                    ByteBuffer.wrap(nv21),
+                    width,
+                    height,
+                    90,
+                    ImageFormat.NV21,
+                )
+                scanner.process(image)
+                    .addOnSuccessListener { barcodes ->
+                        val raw = barcodes.firstOrNull()?.rawValue
+                        if (!raw.isNullOrEmpty() && qrScanActive.get() && session == qrScanSession) {
+                            qrScanActive.set(false)
+                            try {
+                                nativeOnQrScanned(raw)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                    .addOnFailureListener { err ->
+                        Log.w("UntamoQr", "ML Kit barcode scan failed", err)
+                        try {
+                            nativeOnQrScanFailed(err.message ?: err.toString())
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    .addOnCompleteListener {
+                        qrScanBusy.set(false)
+                    }
+            } catch (err: Throwable) {
+                Log.w("UntamoQr", "ML Kit barcode scan dispatch failed", err)
+                qrScanBusy.set(false)
+                try {
+                    nativeOnQrScanFailed(err.message ?: err.toString())
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        return true
+    }
+
+    private fun getQrScanner(): BarcodeScanner {
+        qrScanner?.let { return it }
+        val options = BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .build()
+        return BarcodeScanning.getClient(options).also { qrScanner = it }
     }
 
     fun saveExportFile(filename: String, mimeType: String, bytes: ByteArray) {
