@@ -16,8 +16,11 @@ struct QrLoginPayload {
     server: String,
 }
 
+const QR_LOGO_PNG: &[u8] = include_bytes!("../../assets/icons/icon-128.png");
+
 fn render_qr(payload: &str) -> Option<egui::ColorImage> {
-    let code = qrcode::QrCode::new(payload.as_bytes()).ok()?;
+    let code =
+        qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::H).ok()?;
     let image = code
         .render::<image::Luma<u8>>()
         .quiet_zone(true)
@@ -28,10 +31,106 @@ fn render_qr(payload: &str) -> Option<egui::ColorImage> {
     for luma in image.into_raw() {
         rgba.extend_from_slice(&[luma, luma, luma, 255]);
     }
+    overlay_qr_logo(&mut rgba, width, height);
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [width, height],
         &rgba,
     ))
+}
+
+fn overlay_qr_logo(rgba: &mut [u8], width: usize, height: usize) {
+    let Ok(logo) = image::load_from_memory_with_format(QR_LOGO_PNG, image::ImageFormat::Png) else {
+        return;
+    };
+    let logo = logo.into_rgba8();
+    let short_side = width.min(height) as f32;
+    let logo_side = (short_side * 0.17).round().max(24.0) as u32;
+    let pad = (short_side * 0.03).round().max(3.0) as u32;
+    let box_side = logo_side + pad * 2;
+    if box_side as usize >= width || box_side as usize >= height {
+        return;
+    }
+    let logo = image::imageops::resize(
+        &logo,
+        logo_side,
+        logo_side,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let box_left = (width as u32 - box_side) / 2;
+    let box_top = (height as u32 - box_side) / 2;
+    fill_rounded_rect(
+        rgba,
+        width,
+        height,
+        box_left,
+        box_top,
+        box_side,
+        box_side,
+        (pad as f32 * 1.5).max(3.0),
+        [255, 255, 255],
+    );
+    let logo_left = box_left + pad;
+    let logo_top = box_top + pad;
+    for y in 0..logo_side {
+        for x in 0..logo_side {
+            let pixel = logo.get_pixel(x, y);
+            let alpha = pixel[3] as f32 / 255.0;
+            if alpha <= 0.0 {
+                continue;
+            }
+            let index = ((logo_top + y) as usize * width + (logo_left + x) as usize) * 4;
+            for channel in 0..3 {
+                let base = rgba[index + channel] as f32;
+                rgba[index + channel] =
+                    (pixel[channel] as f32 * alpha + base * (1.0 - alpha)).round() as u8;
+            }
+            rgba[index + 3] = 255;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_rounded_rect(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    left: u32,
+    top: u32,
+    rect_width: u32,
+    rect_height: u32,
+    radius: f32,
+    color: [u8; 3],
+) {
+    let radius = radius
+        .min(rect_width as f32 / 2.0)
+        .min(rect_height as f32 / 2.0);
+    let right = left + rect_width;
+    let bottom = top + rect_height;
+    for y in top..bottom.min(height as u32) {
+        for x in left..right.min(width as u32) {
+            let dx = if (x as f32) < left as f32 + radius {
+                left as f32 + radius - x as f32
+            } else if (x as f32) >= right as f32 - radius {
+                x as f32 - (right as f32 - radius - 1.0)
+            } else {
+                0.0
+            };
+            let dy = if (y as f32) < top as f32 + radius {
+                top as f32 + radius - y as f32
+            } else if (y as f32) >= bottom as f32 - radius {
+                y as f32 - (bottom as f32 - radius - 1.0)
+            } else {
+                0.0
+            };
+            if dx * dx + dy * dy <= radius * radius + 0.5 {
+                let index = (y as usize * width + x as usize) * 4;
+                rgba[index] = color[0];
+                rgba[index + 1] = color[1];
+                rgba[index + 2] = color[2];
+                rgba[index + 3] = 255;
+            }
+        }
+    }
 }
 
 impl UntamoApp {
@@ -385,5 +484,27 @@ mod tests {
         let size = image.resolution();
         assert_eq!(size[0], size[1]);
         assert!(size[0] >= 228);
+    }
+
+    #[test]
+    fn qr_render_with_logo_remains_scannable() {
+        let payload = r#"{"token":"qr-token","server":"http://localhost:3001"}"#;
+        let image = render_qr(payload).unwrap();
+        let [width, height] = image.resolution();
+        let raw = image.as_raw();
+        let mut prepared = rqrr::PreparedImage::prepare_from_greyscale(width, height, |x, y| {
+            let index = (y * width + x) * 4;
+            let r = raw[index] as u32;
+            let g = raw[index + 1] as u32;
+            let b = raw[index + 2] as u32;
+            ((77 * r + 150 * g + 29 * b) >> 8) as u8
+        });
+        let grids = prepared.detect_grids();
+        assert!(!grids.is_empty(), "QR with center logo did not decode");
+        let decoded = grids
+            .iter()
+            .find_map(|grid| grid.decode().ok())
+            .map(|(_, content)| content);
+        assert_eq!(decoded.as_deref(), Some(payload));
     }
 }

@@ -2225,8 +2225,11 @@ fn parse_qr_payload(raw: &str, default_server: String) -> (String, String) {
     }
 }
 
+const QR_LOGO_PNG: &[u8] = include_bytes!("../assets/icon-128.png");
+
 fn render_qr_data_url(payload: &str) -> Option<String> {
-    let code = qrcode::QrCode::new(payload.as_bytes()).ok()?;
+    let code =
+        qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::H).ok()?;
     let width = code.width();
     let colors = code.to_colors();
     let mut path = String::new();
@@ -2239,8 +2242,16 @@ fn render_qr_data_url(payload: &str) -> Option<String> {
     }
     let margin = 2;
     let size = width + margin * 2;
+    let size_f = size as f64;
+    let logo_side = size_f * 0.17;
+    let logo_pad = size_f * 0.03;
+    let box_side = logo_side + logo_pad * 2.0;
+    let box_pos = (size_f - box_side) / 2.0;
+    let logo_pos = box_pos + logo_pad;
+    let logo_radius = (logo_pad * 1.5).max(0.6);
+    let logo_data = base64::engine::general_purpose::STANDARD.encode(QR_LOGO_PNG);
     let svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {size} {size}\" shape-rendering=\"crispEdges\"><rect width=\"{size}\" height=\"{size}\" fill=\"#ffffff\"/><path transform=\"translate({margin} {margin})\" d=\"{path}\" fill=\"#000000\"/></svg>"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {size} {size}\" shape-rendering=\"crispEdges\"><rect width=\"{size}\" height=\"{size}\" fill=\"#ffffff\"/><path transform=\"translate({margin} {margin})\" d=\"{path}\" fill=\"#000000\"/><rect x=\"{box_pos:.2}\" y=\"{box_pos:.2}\" width=\"{box_side:.2}\" height=\"{box_side:.2}\" rx=\"{logo_radius:.2}\" fill=\"#ffffff\"/><image x=\"{logo_pos:.2}\" y=\"{logo_pos:.2}\" width=\"{logo_side:.2}\" height=\"{logo_side:.2}\" preserveAspectRatio=\"xMidYMid meet\" href=\"data:image/png;base64,{logo_data}\"/></svg>"
     );
     Some(format!(
         "data:image/svg+xml;base64,{}",

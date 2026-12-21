@@ -37,9 +37,17 @@ pub fn LoginPage() -> impl IntoView {
         email.contains('@') && email.len() > 3 && password.get().len() > 5
     };
     let light = move || store.data.with(|data| data.state.is_light);
+    let login_style = move || {
+        store.data.with(|data| {
+            let reserved = data.state.mt + data.state.mb + data.state.height + 2;
+            format!(
+                "min-height: calc(100vh - {reserved}px); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 0; box-sizing: border-box;"
+            )
+        })
+    };
 
     view! {
-        <div>
+        <div style=login_style>
             <form on:submit=move |ev| {
                 ev.prevent_default();
                 if can_submit() {
@@ -48,9 +56,9 @@ pub fn LoginPage() -> impl IntoView {
             }>
                 <div
                     class=move || if light() { "UserForm" } else { "UserFormDark" }
-                    style="width: min(500px, 90vw); margin: 35% auto 0 auto;"
+                    style="width: min(500px, 90vw); margin: 0 auto;"
                 >
-                    <div style="width: 95%; margin: 15% auto 0 auto; padding-bottom: 16px;">
+                    <div style="width: 95%; margin: 0 auto; padding-bottom: 16px;">
                         <div class="form-control">
                             <label class="label" for="email">
                                 <span class="label-text">"Email"</span>
