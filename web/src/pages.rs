@@ -685,7 +685,12 @@ pub fn AlarmsPage() -> impl IntoView {
 }
 
 #[component]
-fn TimerSpinbox(label: &'static str, field: &'static str, max: u64) -> impl IntoView {
+fn TimerSpinbox(
+    label: &'static str,
+    field: &'static str,
+    max: u64,
+    circular: bool,
+) -> impl IntoView {
     let store = expect_context::<Store>();
     let value = move || {
         store.data.with(|data| match field {
@@ -704,9 +709,13 @@ fn TimerSpinbox(label: &'static str, field: &'static str, max: u64) -> impl Into
             *slot = if max == 0 {
                 0
             } else if delta > 0 {
-                if *slot >= max { 0 } else { *slot + 1 }
+                if *slot >= max {
+                    if circular { 0 } else { max }
+                } else {
+                    *slot + 1
+                }
             } else if *slot == 0 {
-                max
+                if circular { max } else { 0 }
             } else {
                 *slot - 1
             };
@@ -917,11 +926,11 @@ pub fn TimersPage() -> impl IntoView {
                         prop:value=move || store.data.with(|data| data.timer_editor.title.clone())
                         on:input=move |ev| store.data.update(|data| data.timer_editor.title = input_value(&ev)) />
                     <div class="flex items-center justify-center gap-2 my-2">
-                        <TimerSpinbox label="Hours" field="hours" max=99 />
+                        <TimerSpinbox label="Hours" field="hours" max=99 circular=false />
                         <span class="text-2xl font-bold opacity-60">":"</span>
-                        <TimerSpinbox label="Minutes" field="minutes" max=59 />
+                        <TimerSpinbox label="Minutes" field="minutes" max=59 circular=true />
                         <span class="text-2xl font-bold opacity-60">":"</span>
-                        <TimerSpinbox label="Seconds" field="seconds" max=59 />
+                        <TimerSpinbox label="Seconds" field="seconds" max=59 circular=true />
                     </div>
                     <div>
                         <div class="label"><span class="label-text">"Devices"</span></div>

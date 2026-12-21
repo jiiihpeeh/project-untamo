@@ -649,19 +649,19 @@ impl UntamoApp {
                     let total = spin_width * 3.0 + colon_width * 2.0 + spacing * 4.0;
                     centered_row(ui, total, |ui| {
                         ui.spacing_mut().item_spacing.x = spacing;
-                        spinbox(ui, p, "Hours", &mut self.timer_editor.hours, 99);
+                        spinbox(ui, p, "Hours", &mut self.timer_editor.hours, 99, false);
                         ui.label(
                             RichText::new(":")
                                 .font(theme::bold_font(22.0))
                                 .color(p.muted_text()),
                         );
-                        spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59);
+                        spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59, true);
                         ui.label(
                             RichText::new(":")
                                 .font(theme::bold_font(22.0))
                                 .color(p.muted_text()),
                         );
-                        spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59);
+                        spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59, true);
                     });
                     ui.add_space(8.0);
                     widgets::label_bold(ui, p, "Devices");
@@ -870,24 +870,32 @@ fn timer_action_buttons(
     });
 }
 
-fn spin_step(value: &mut u64, max: u64, increment: bool) {
+fn spin_step(value: &mut u64, max: u64, increment: bool, circular: bool) {
     if max == 0 {
         *value = 0;
     } else if increment {
-        *value = if *value >= max { 0 } else { *value + 1 };
+        *value = if *value >= max {
+            if circular { 0 } else { max }
+        } else {
+            *value + 1
+        };
     } else {
-        *value = if *value == 0 { max } else { *value - 1 };
+        *value = if *value == 0 {
+            if circular { max } else { 0 }
+        } else {
+            *value - 1
+        };
     }
 }
 
-fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64) {
+fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64, circular: bool) {
     ui.allocate_ui_with_layout(
         vec2(46.0, 116.0),
         Layout::top_down(egui::Align::Center),
         |ui| {
             ui.set_width(46.0);
             if widgets::button(ui, p, "+", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
-                spin_step(value, max, true);
+                spin_step(value, max, true, circular);
             }
             ui.add_space(2.0);
             ui.label(
@@ -897,7 +905,7 @@ fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64) {
             );
             ui.add_space(2.0);
             if widgets::button(ui, p, "-", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
-                spin_step(value, max, false);
+                spin_step(value, max, false, circular);
             }
             ui.add_space(2.0);
             ui.label(
@@ -932,21 +940,36 @@ mod tests {
     #[test]
     fn spinbox_wraps_circularly() {
         let mut value = 0;
-        spin_step(&mut value, 59, false);
+        spin_step(&mut value, 59, false, true);
         assert_eq!(value, 59);
-        spin_step(&mut value, 59, true);
+        spin_step(&mut value, 59, true, true);
         assert_eq!(value, 0);
 
         let mut value = 59;
-        spin_step(&mut value, 59, true);
+        spin_step(&mut value, 59, true, true);
         assert_eq!(value, 0);
-        spin_step(&mut value, 99, false);
+        spin_step(&mut value, 99, false, true);
         assert_eq!(value, 99);
 
         let mut value = 58;
-        spin_step(&mut value, 59, true);
+        spin_step(&mut value, 59, true, true);
         assert_eq!(value, 59);
-        spin_step(&mut value, 59, false);
+        spin_step(&mut value, 59, false, true);
         assert_eq!(value, 58);
+    }
+
+    #[test]
+    fn spinbox_clamps_hours_without_wrapping() {
+        let mut hours = 0;
+        spin_step(&mut hours, 99, false, false);
+        assert_eq!(hours, 0);
+        spin_step(&mut hours, 99, true, false);
+        assert_eq!(hours, 1);
+
+        let mut hours = 99;
+        spin_step(&mut hours, 99, true, false);
+        assert_eq!(hours, 99);
+        spin_step(&mut hours, 99, false, false);
+        assert_eq!(hours, 98);
     }
 }
