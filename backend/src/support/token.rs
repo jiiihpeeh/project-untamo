@@ -5,7 +5,7 @@ pub const WS_TOKEN_STRING_LENGTH: u16 = 66;
 pub const WS_PAIR_LENGTH: u16 = 16;
 /// Short-lived QR login tokens only need enough entropy to be unguessable for
 /// their 25 second lifetime; a compact token keeps pairing QR codes scannable.
-pub const QR_TOKEN_LENGTH: usize = 24;
+pub const QR_TOKEN_LENGTH: usize = 32;
 
 const BASE36: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyz";
 
