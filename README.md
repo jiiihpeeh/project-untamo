@@ -67,7 +67,8 @@ extreme zstd sidecar (`zstd --ultra -22 --no-check`, ~69 KB) negotiated via
 with JSON fallback) and logs `[wire] ...` details to the browser console in debug
 builds. The UI uses inline lucide SVG icons and keeps the existing
 Tailwind/DaisyUI styling with a dark-mode input palette. It also includes a
-stopwatch with lap saving and CSV/XLSX export, synced countdown timers with
+stopwatch with lap saving and CSV/XLSX export via a browser save dialog (with
+download fallback), synced countdown timers with
 per-device selection and a completion popup, and a server-generated XLSX export
 endpoint (`/api/stopwatch/export.xlsx`).
 
@@ -100,8 +101,8 @@ hide-to-tray removes the Wayland window from the taskbar and keeps the app alive
 until Show/alarm recreates it), user menu/profile, admin/owner screens, the
 React/Lucide SVG icon set, QR pairing generation, QR login with live camera
 preview and scanning, an emoji picker, a stopwatch with lap saving and local
-CSV/XLSX export, and synced countdown timers with per-device selection and a
-finished-timer popup. State is stored in the platform data
+CSV/XLSX export via native save dialogs, and synced countdown timers with
+per-device selection and a finished-timer popup. State is stored in the platform data
 directory (`untamo-egui/state.json`); override with `UNTAMO_EGUI_STATE` for
 testing.
 

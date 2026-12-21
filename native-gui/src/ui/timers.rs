@@ -88,13 +88,20 @@ impl UntamoApp {
         });
     }
 
-    fn save_export_file(&mut self, filename: &str, bytes: &[u8]) {
-        match crate::platform::save_export_file(filename, bytes) {
-            Ok(path) => self.notify(
+    fn save_export_file(
+        &mut self,
+        filename: &str,
+        filter_label: &str,
+        extension: &str,
+        bytes: &[u8],
+    ) {
+        match crate::platform::save_export_file(filename, filter_label, extension, bytes) {
+            Ok(Some(path)) => self.notify(
                 ToastKind::Success,
                 "Stopwatch",
                 format!("Exported to {}", path.display()),
             ),
+            Ok(None) => {}
             Err(error) => self.notify(
                 ToastKind::Error,
                 "Stopwatch",
@@ -559,11 +566,16 @@ impl UntamoApp {
             match export {
                 StopwatchExport::Csv => {
                     let csv = untamo_core::domain::stopwatch_csv(&timers);
-                    self.save_export_file("untamo-stopwatch.csv", csv.as_bytes());
+                    self.save_export_file("untamo-stopwatch.csv", "CSV", "csv", csv.as_bytes());
                 }
                 StopwatchExport::Xlsx => {
                     let bytes = untamo_core::domain::stopwatch_xlsx(&timers);
-                    self.save_export_file("untamo-stopwatch.xlsx", &bytes);
+                    self.save_export_file(
+                        "untamo-stopwatch.xlsx",
+                        "Excel Workbook",
+                        "xlsx",
+                        &bytes,
+                    );
                 }
             }
         }

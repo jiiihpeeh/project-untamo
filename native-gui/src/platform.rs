@@ -315,7 +315,7 @@ mod android {
     pub(super) fn save_export_file(
         filename: &str,
         bytes: &[u8],
-    ) -> Result<std::path::PathBuf, String> {
+    ) -> Result<Option<std::path::PathBuf>, String> {
         let app = ANDROID_APP
             .lock()
             .ok()
@@ -329,7 +329,7 @@ mod android {
         std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
         let path = dir.join(filename);
         std::fs::write(&path, bytes).map_err(|err| err.to_string())?;
-        Ok(path)
+        Ok(Some(path))
     }
 
     pub(super) fn request_camera_permission() {
@@ -1140,18 +1140,35 @@ pub fn desktop_notify(title: &str, body: &str) -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn save_export_file(filename: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
-    let dir = dirs::download_dir()
-        .or_else(dirs::document_dir)
-        .or_else(dirs::data_dir)
-        .ok_or_else(|| "No download directory available".to_owned())?;
-    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-    let path = dir.join(filename);
+pub fn save_export_file(
+    filename: &str,
+    filter_label: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> Result<Option<std::path::PathBuf>, String> {
+    let mut dialog = rfd::FileDialog::new()
+        .set_title("Save Stopwatch Export")
+        .add_filter(filter_label, &[extension])
+        .set_file_name(filename);
+    if let Some(dir) = dirs::download_dir().or_else(dirs::document_dir) {
+        dialog = dialog.set_directory(dir);
+    }
+    let Some(mut path) = dialog.save_file() else {
+        return Ok(None);
+    };
+    if path.extension().is_none() {
+        path.set_extension(extension);
+    }
     std::fs::write(&path, bytes).map_err(|err| err.to_string())?;
-    Ok(path)
+    Ok(Some(path))
 }
 
 #[cfg(target_os = "android")]
-pub fn save_export_file(filename: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+pub fn save_export_file(
+    filename: &str,
+    _filter_label: &str,
+    _extension: &str,
+    bytes: &[u8],
+) -> Result<Option<std::path::PathBuf>, String> {
     android::save_export_file(filename, bytes)
 }

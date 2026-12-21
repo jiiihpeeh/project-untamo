@@ -10,7 +10,7 @@ use untamo_core::domain::alarm_time::time_for_next_alarm;
 use untamo_core::models::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::spawn_local;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{BinaryType, HtmlAudioElement, MessageEvent, WebSocket, window};
 
 use crate::api::{
@@ -421,6 +421,96 @@ fn download_bytes(filename: &str, content_type: &str, bytes: &[u8]) {
         anchor.remove();
     }
     let _ = web_sys::Url::revoke_object_url(&url);
+}
+
+enum SaveTarget {
+    Picker(JsValue),
+    Fallback,
+}
+
+async fn open_save_target(
+    filename: &str,
+    content_type: &str,
+) -> Result<Option<SaveTarget>, String> {
+    let picker = js_sys::Function::new_with_args(
+        "filename, mime",
+        r#"return (async () => {
+            if (typeof window.showSaveFilePicker !== 'function') return 'fallback';
+            try {
+                const dot = filename.lastIndexOf('.');
+                const ext = dot >= 0 ? filename.slice(dot) : '';
+                const options = { suggestedName: filename };
+                if (ext) {
+                    options.types = [{ description: 'Export', accept: { [mime]: [ext] } }];
+                }
+                return await window.showSaveFilePicker(options);
+            } catch (err) {
+                if (err && err.name === 'AbortError') return 'cancelled';
+                return 'fallback';
+            }
+        })()"#,
+    );
+    let value = picker
+        .call2(
+            &JsValue::UNDEFINED,
+            &JsValue::from_str(filename),
+            &JsValue::from_str(content_type),
+        )
+        .map_err(|err| crate::api::js_error(&err))?;
+    let promise: js_sys::Promise = value
+        .dyn_into()
+        .map_err(|_| "Save dialog did not return a promise".to_owned())?;
+    let result = JsFuture::from(promise)
+        .await
+        .map_err(|err| crate::api::js_error(&err))?;
+    if let Some(text) = result.as_string() {
+        match text.as_str() {
+            "cancelled" => return Ok(None),
+            "fallback" => return Ok(Some(SaveTarget::Fallback)),
+            _ => {}
+        }
+    }
+    Ok(Some(SaveTarget::Picker(result)))
+}
+
+async fn write_save_target(
+    target: SaveTarget,
+    filename: &str,
+    content_type: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    match target {
+        SaveTarget::Fallback => {
+            download_bytes(filename, content_type, bytes);
+            Ok(())
+        }
+        SaveTarget::Picker(handle) => {
+            let writer = js_sys::Function::new_with_args(
+                "handle, bytes, mime",
+                r#"return (async () => {
+                    const writable = await handle.createWritable();
+                    await writable.write(new Blob([bytes], { type: mime }));
+                    await writable.close();
+                })()"#,
+            );
+            let data = Uint8Array::from(bytes);
+            let value = writer
+                .call3(
+                    &JsValue::UNDEFINED,
+                    &handle,
+                    &JsValue::from(data),
+                    &JsValue::from_str(content_type),
+                )
+                .map_err(|err| crate::api::js_error(&err))?;
+            let promise: js_sys::Promise = value
+                .dyn_into()
+                .map_err(|_| "Save writer did not return a promise".to_owned())?;
+            JsFuture::from(promise)
+                .await
+                .map_err(|err| crate::api::js_error(&err))?;
+            Ok(())
+        }
+    }
 }
 
 fn random_alnum(len: usize) -> String {
@@ -2437,27 +2527,64 @@ impl Store {
     }
 
     pub fn export_stopwatch_csv(&self) {
+        let store = *self;
         let timers = self.data.with_untracked(|data| data.state.timers.clone());
         let csv = untamo_core::domain::stopwatch_csv(&timers);
-        download_bytes(
-            "untamo-stopwatch.csv",
-            "text/csv;charset=utf-8",
-            csv.as_bytes(),
-        );
-        self.toast(ToastKind::Success, "Stopwatch", "CSV export downloaded");
+        spawn_local(async move {
+            let content_type = "text/csv";
+            let target = match open_save_target("untamo-stopwatch.csv", content_type).await {
+                Ok(Some(target)) => target,
+                Ok(None) => return,
+                Err(error) => {
+                    store.toast(
+                        ToastKind::Error,
+                        "Stopwatch",
+                        format!("CSV export failed: {error}"),
+                    );
+                    return;
+                }
+            };
+            match write_save_target(target, "untamo-stopwatch.csv", content_type, csv.as_bytes())
+                .await
+            {
+                Ok(()) => store.toast(ToastKind::Success, "Stopwatch", "CSV export saved"),
+                Err(error) => store.toast(
+                    ToastKind::Error,
+                    "Stopwatch",
+                    format!("CSV export failed: {error}"),
+                ),
+            }
+        });
     }
 
     pub fn export_stopwatch_xlsx(&self) {
         let store = *self;
         spawn_local(async move {
+            let content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            let target = match open_save_target("untamo-stopwatch.xlsx", content_type).await {
+                Ok(Some(target)) => target,
+                Ok(None) => return,
+                Err(error) => {
+                    store.toast(
+                        ToastKind::Error,
+                        "Stopwatch",
+                        format!("XLSX export failed: {error}"),
+                    );
+                    return;
+                }
+            };
             match store.client().export_stopwatch_xlsx().await {
                 Ok(bytes) => {
-                    download_bytes(
-                        "untamo-stopwatch.xlsx",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                        &bytes,
-                    );
-                    store.toast(ToastKind::Success, "Stopwatch", "XLSX export downloaded");
+                    match write_save_target(target, "untamo-stopwatch.xlsx", content_type, &bytes)
+                        .await
+                    {
+                        Ok(()) => store.toast(ToastKind::Success, "Stopwatch", "XLSX export saved"),
+                        Err(error) => store.toast(
+                            ToastKind::Error,
+                            "Stopwatch",
+                            format!("XLSX export failed: {error}"),
+                        ),
+                    }
                 }
                 Err(error) => store.toast(
                     ToastKind::Error,
