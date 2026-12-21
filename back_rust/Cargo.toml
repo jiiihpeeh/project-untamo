@@ -32,6 +32,7 @@ p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"]
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 ring = "0.17"
+brotli = "9"
 
 [profile.dev]
 debug = "line-tables-only"

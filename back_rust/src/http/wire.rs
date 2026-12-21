@@ -16,6 +16,12 @@ pub const CBOR_WS_SUBPROTOCOL: &str = "untamo.cbor";
 /// JSON API responses in this app are small (well below this); larger/streamed responses
 /// are left as JSON instead of being buffered.
 pub const MAX_CBOR_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+/// Upper bound for buffering a response body to compress it with Brotli.
+const MAX_COMPRESS_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+/// Fast Brotli quality suitable for on-the-fly HTTP response compression.
+const BROTLI_QUALITY: u32 = 4;
+/// Brotli sliding window (2^22 = 4 MiB) for response compression.
+const BROTLI_LGWIN: u32 = 22;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WireFormat {
@@ -335,6 +341,151 @@ fn request_encoding_qualities(request: &Request) -> (Option<f32>, Option<f32>) {
     )
 }
 
+fn header_has_non_identity_encoding(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::CONTENT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|token| token.trim())
+        .any(|token| !token.is_empty() && !token.eq_ignore_ascii_case("identity"))
+}
+
+fn is_compressible_response(response: &Response) -> bool {
+    let status = response.status();
+    if status.is_informational()
+        || status == StatusCode::NO_CONTENT
+        || status == StatusCode::NOT_MODIFIED
+        || status == StatusCode::PARTIAL_CONTENT
+    {
+        return false;
+    }
+    if response.headers().contains_key(header::CONTENT_RANGE) {
+        return false;
+    }
+    if let Some(cache_control) = response
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        && cache_control
+            .split(',')
+            .any(|token| token.trim().eq_ignore_ascii_case("no-transform"))
+    {
+        return false;
+    }
+    let Some(content_type) = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let media = media_type(content_type);
+    if media == "text/event-stream" {
+        return false;
+    }
+    media.starts_with("text/")
+        || media == JSON_MEDIA_TYPE
+        || media.ends_with("+json")
+        || media == CBOR_MEDIA_TYPE
+        || media == "application/javascript"
+        || media == "application/x-javascript"
+        || media == "application/xml"
+        || media.ends_with("+xml")
+        || media == "image/svg+xml"
+        || media == "application/wasm"
+}
+
+fn add_vary_accept_encoding(headers: &mut HeaderMap) {
+    let mut tokens: Vec<String> = Vec::new();
+    for value in headers.get_all(header::VARY).iter() {
+        let Ok(value) = value.to_str() else {
+            continue;
+        };
+        for token in value.split(',') {
+            let token = token.trim();
+            if !token.is_empty() && !tokens.iter().any(|existing| existing.eq_ignore_ascii_case(token)) {
+                tokens.push(token.to_owned());
+            }
+        }
+    }
+    if !tokens
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case("Accept-Encoding"))
+    {
+        tokens.push("Accept-Encoding".to_owned());
+    }
+    if let Ok(value) = HeaderValue::from_str(&tokens.join(", ")) {
+        headers.insert(header::VARY, value);
+    }
+}
+
+fn brotli_compress(input: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write as _;
+    let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, BROTLI_QUALITY, BROTLI_LGWIN);
+    writer.write_all(input)?;
+    Ok(writer.into_inner())
+}
+
+/// Compress a response body with Brotli when the client accepts `br` and the
+/// response is not already encoded. Precompressed embedded assets (`.br` / `.zst`
+/// sidecars) carry a `Content-Encoding` header and are returned untouched, and
+/// already-compressed media such as PNG/audio/fonts is never re-compressed.
+async fn compress_brotli_response(method: &str, accepts_brotli: bool, response: Response) -> Response {
+    if method.eq_ignore_ascii_case("HEAD") {
+        return response;
+    }
+    if header_has_non_identity_encoding(response.headers()) {
+        return response;
+    }
+    if !is_compressible_response(&response) {
+        return response;
+    }
+    let mut response = response;
+    add_vary_accept_encoding(response.headers_mut());
+    if !accepts_brotli {
+        return response;
+    }
+    let (mut parts, body) = response.into_http().into_parts();
+    let exact = body.size_hint().exact();
+    if exact == Some(0) {
+        return restore_response(parts, body);
+    }
+    if exact.is_some_and(|len| len > MAX_COMPRESS_RESPONSE_BYTES as u64) {
+        tracing::warn!("response too large to compress with brotli; keeping uncompressed");
+        return restore_response(parts, body);
+    }
+    let bytes = match to_bytes(body, MAX_COMPRESS_RESPONSE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(%error, "failed to buffer response for brotli compression");
+            parts.status = StatusCode::INTERNAL_SERVER_ERROR;
+            parts.headers.remove(header::CONTENT_ENCODING);
+            parts.headers.remove(header::CONTENT_LENGTH);
+            return restore_response(parts, Body::from("{\"message\":\"Failed to encode response\"}"));
+        }
+    };
+    if bytes.is_empty() {
+        return restore_response(parts, Body::from(bytes));
+    }
+    let compressed = match brotli_compress(&bytes) {
+        Ok(compressed) => compressed,
+        Err(error) => {
+            tracing::warn!(%error, "failed to compress response with brotli; keeping uncompressed");
+            return restore_response(parts, Body::from(bytes));
+        }
+    };
+    parts
+        .headers
+        .insert(header::CONTENT_ENCODING, HeaderValue::from_static("br"));
+    if let Ok(value) = HeaderValue::from_str(&compressed.len().to_string()) {
+        parts.headers.insert(header::CONTENT_LENGTH, value);
+    } else {
+        parts.headers.remove(header::CONTENT_LENGTH);
+    }
+    restore_response(parts, Body::from(compressed))
+}
+
 fn static_content_type(path: &str) -> &'static str {
     let extension = path.rsplit('.').next().unwrap_or_default();
     match extension.to_ascii_lowercase().as_str() {
@@ -442,6 +593,7 @@ impl Middleware for Negotiate {
         };
         let request_content_type = request.header(header::CONTENT_TYPE).unwrap_or("-").to_owned();
         let accept = request.header(header::ACCEPT).unwrap_or("-").to_owned();
+        let accepts_brotli = request_encoding_qualities(&request).0.is_some();
         let embedded = if method == "GET" || method == "HEAD" {
             embedded_asset_response(&request, &method)
         } else {
@@ -457,6 +609,7 @@ impl Middleware for Negotiate {
                 response
             }
         };
+        let response = compress_brotli_response(&method, accepts_brotli, response).await;
         if cfg!(debug_assertions) {
             let response_content_type = response
                 .headers()
