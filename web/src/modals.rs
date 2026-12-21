@@ -766,97 +766,277 @@ fn TuneSelector() -> impl IntoView {
     }
 }
 
+const CLOCK_SLIDER_SIZE: f64 = 125.0;
+const CLOCK_TRACK_WIDTH: f64 = 4.0;
+const CLOCK_SHADOW_WIDTH: f64 = 20.0;
+const CLOCK_INNER_RADIUS: f64 = CLOCK_SLIDER_SIZE / 2.0 - CLOCK_TRACK_WIDTH - CLOCK_SHADOW_WIDTH;
+const CLOCK_HANDLE_RADIUS: f64 = CLOCK_INNER_RADIUS + CLOCK_TRACK_WIDTH / 2.0;
+
+fn clock_fmt(value: f64) -> String {
+    let rounded = (value * 1_000_000.0).round() / 1_000_000.0;
+    if (rounded - rounded.round()).abs() < 1e-9 {
+        format!("{}", rounded.round() as i64)
+    } else {
+        let mut text = format!("{rounded:.6}");
+        while text.ends_with('0') {
+            text.pop();
+        }
+        if text.ends_with('.') {
+            text.pop();
+        }
+        text
+    }
+}
+
+fn clock_angle_position(degree: f64, radius: f64) -> (f64, f64) {
+    let reversed = if degree == 0.0 { 0.0 } else { 360.0 - degree };
+    let converted = (270.0 + reversed).rem_euclid(360.0);
+    let radians = converted.to_radians();
+    (
+        CLOCK_SLIDER_SIZE / 2.0 + radians.cos() * radius,
+        CLOCK_SLIDER_SIZE / 2.0 - radians.sin() * radius,
+    )
+}
+
+fn clock_arc_path(start_angle: f64, mut end_angle: f64) -> String {
+    if (start_angle % 360.0 - end_angle % 360.0).abs() < 1e-9
+        && (start_angle - end_angle).abs() > 1e-9
+    {
+        end_angle -= 0.001;
+    }
+    let large_arc = if end_angle - start_angle >= 180.0 {
+        1
+    } else {
+        0
+    };
+    let inner_radius = CLOCK_INNER_RADIUS;
+    let outer_radius = inner_radius + CLOCK_TRACK_WIDTH;
+    let half = CLOCK_TRACK_WIDTH / 2.0;
+    let inner_start = clock_angle_position(start_angle, inner_radius);
+    let inner_end = clock_angle_position(end_angle, inner_radius);
+    let outer_start = clock_angle_position(end_angle, outer_radius);
+    let outer_end = clock_angle_position(start_angle, outer_radius);
+    format!(
+        "M {},{} A {} {} 0 {} 1 {},{} A {} {} 0 {} 0 {},{} A {} {} 0 {} 0 {},{} A {} {} 0 {} 0 {},{} Z",
+        clock_fmt(inner_start.0),
+        clock_fmt(inner_start.1),
+        clock_fmt(inner_radius),
+        clock_fmt(inner_radius),
+        large_arc,
+        clock_fmt(inner_end.0),
+        clock_fmt(inner_end.1),
+        clock_fmt(half),
+        clock_fmt(half),
+        large_arc,
+        clock_fmt(outer_start.0),
+        clock_fmt(outer_start.1),
+        clock_fmt(outer_radius),
+        clock_fmt(outer_radius),
+        large_arc,
+        clock_fmt(outer_end.0),
+        clock_fmt(outer_end.1),
+        clock_fmt(half),
+        clock_fmt(half),
+        large_arc,
+        clock_fmt(inner_start.0),
+        clock_fmt(inner_start.1),
+    )
+}
+
+fn clock_event_value(ev: &web_sys::MouseEvent) -> Option<f64> {
+    let target = ev.current_target()?;
+    let element = target.dyn_into::<web_sys::Element>().ok()?;
+    let rect = element.get_bounding_client_rect();
+    let width = rect.width().max(1.0);
+    let height = rect.height().max(1.0);
+    let x = (ev.client_x() as f64 - rect.left()) * (CLOCK_SLIDER_SIZE / width);
+    let y = (ev.client_y() as f64 - rect.top()) * (CLOCK_SLIDER_SIZE / height);
+    let dx = x - CLOCK_SLIDER_SIZE / 2.0;
+    let dy = CLOCK_SLIDER_SIZE / 2.0 - y;
+    let mut theta = dy.atan2(dx);
+    if theta < 0.0 {
+        theta += std::f64::consts::TAU;
+    }
+    let degree = theta.to_degrees();
+    let reversed = if degree == 0.0 { 0.0 } else { 360.0 - degree };
+    let angle = (270.0 + reversed).rem_euclid(360.0);
+    Some((angle / 360.0 * 100.0).clamp(0.0, 100.0))
+}
+
+#[component]
+fn ClockCircularSlider(
+    value: Signal<f64>,
+    on_change: Callback<f64>,
+    arc_color: &'static str,
+    arc_background_color: &'static str,
+    #[prop(into)] aria_label: String,
+) -> impl IntoView {
+    let dragging = RwSignal::new(false);
+    let handle_angle = move || value.get().clamp(0.0, 100.0) * 3.6;
+    let active_path = move || clock_arc_path(0.0, handle_angle());
+    let background_path = move || clock_arc_path(handle_angle(), 360.0);
+    let handle_position = move || clock_angle_position(handle_angle(), CLOCK_HANDLE_RADIUS);
+    let handle_x = move || clock_fmt(handle_position().0);
+    let handle_y = move || clock_fmt(handle_position().1);
+
+    let on_mousedown = move |ev: web_sys::MouseEvent| {
+        ev.prevent_default();
+        dragging.set(true);
+        if let Some(next) = clock_event_value(&ev) {
+            on_change.run(next);
+        }
+    };
+    let on_mousemove = move |ev: web_sys::MouseEvent| {
+        if dragging.get_untracked()
+            && let Some(next) = clock_event_value(&ev)
+        {
+            on_change.run(next);
+        }
+    };
+    let on_mouseenter = move |ev: web_sys::MouseEvent| {
+        if ev.buttons() == 1 {
+            dragging.set(true);
+            if let Some(next) = clock_event_value(&ev) {
+                on_change.run(next);
+            }
+        }
+    };
+    view! {
+        <svg class="clock-slider" width="125" height="125" role="slider"
+            aria-label=aria_label
+            aria-valuemin="0" aria-valuemax="100"
+            aria-valuenow=move || format!("{:.0}", value.get())
+            on:mousedown=on_mousedown
+            on:mousemove=on_mousemove
+            on:mouseup=move |_| dragging.set(false)
+            on:mouseleave=move |_| dragging.set(false)
+            on:mouseenter=on_mouseenter>
+            <path d=background_path fill=arc_background_color />
+            <path d=active_path fill=arc_color />
+            <circle class="clock-slider-handle" r="8"
+                cx=handle_x
+                cy=handle_y
+                fill="#ffffff" />
+        </svg>
+    }
+}
+
 #[component]
 fn TimePickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     let store = expect_context::<Store>();
     let initial = store.data.with_untracked(|data| data.editor.time);
-    let hours = RwSignal::new(initial[0] as i32);
-    let minutes = RwSignal::new(initial[1] as i32);
+    let hours = RwSignal::new(initial[0] as f64);
+    let minutes = RwSignal::new(initial[1] as f64);
     let clock24 = store.data.with_untracked(|data| data.state.clock24);
+    let hours_slider = Signal::derive(move || hours.get() * 25.0 / 6.0);
+    let minutes_slider = Signal::derive(move || minutes.get() * 5.0 / 3.0);
+    let on_hours_change = Callback::new(move |value: f64| hours.set(5.999 * value / 25.0));
+    let on_minutes_change = Callback::new(move |value: f64| minutes.set(2.99 * value / 5.0));
     let display_hours = move || {
-        let h = hours.get();
-        if clock24 {
-            format!("{h:02}")
+        let hour = hours.get().floor() as i32;
+        let shown = if clock24 {
+            hour
         } else {
-            let h12 = if h % 12 == 0 { 12 } else { h % 12 };
-            format!("{h12:02}")
+            let wrapped = hour % 12;
+            if wrapped == 0 { 12 } else { wrapped }
+        };
+        format!("{shown:02}")
+    };
+    let display_minutes = move || format!("{:02}", minutes.get().floor() as i32);
+    let suffix = move || {
+        if hours.get().floor() as i32 >= 12 {
+            "  PM"
+        } else {
+            "  AM"
         }
     };
-    let suffix = move || {
-        if clock24 {
-            String::new()
-        } else if hours.get() >= 12 {
-            "PM".to_owned()
-        } else {
-            "AM".to_owned()
-        }
+    let close = move |_| on_close.run(());
+    let accept = move |_| {
+        let hour = (hours.get().floor() as i32).clamp(0, 23) as u8;
+        let minute = (minutes.get().floor() as i32).clamp(0, 59) as u8;
+        store.data.update(|data| data.editor.time = [hour, minute]);
+        on_close.run(());
     };
     view! {
         <div class="modal modal-open" style="z-index: 1020;">
-            <div class="modal-box" style="max-width: 420px;">
-                <div class="flex items-center justify-between mb-2">
-                    <h3 class="font-bold text-lg">"Set Time"</h3>
-                    <button type="button" class="btn btn-sm btn-circle btn-ghost" aria-label="Close" title="Close" on:click=move |_| on_close.run(())>
-                        <LucideIcon icon=Icon::Close size=16 />
-                    </button>
+            <div class="modal-box clock-modal">
+                <div class="clock-modal-header">
+                    "Set Time"
+                    <button type="button" class="clock-modal-close" aria-label="Close" title="Close" on:click=close>"×"</button>
                 </div>
-                <div class="flex flex-col items-center gap-4 py-2">
-                    <div class="flex items-center gap-3" style="font-size: 2.4rem; font-weight: bold;">
-                        <span>{move || display_hours()}</span>
-                        <span>":"</span>
-                        <span>{move || format!("{:02}", minutes.get())}</span>
-                        <span style="font-size: 1rem;">{move || suffix()}</span>
-                    </div>
-                    <div class="w-full">
-                        <label class="label"><span class="label-text">"Hours"</span></label>
-                        <input type="range" class="range range-primary w-full" min="0" max="23" step="1"
-                            prop:value=move || hours.get().to_string()
-                            on:input=move |ev| {
-                                if let Ok(value) = input_value(&ev).parse::<i32>() {
-                                    hours.set(value.clamp(0, 23));
-                                }
-                            } />
-                    </div>
-                    <div class="w-full">
-                        <label class="label"><span class="label-text">"Minutes"</span></label>
-                        <input type="range" class="range range-primary w-full" min="0" max="59" step="1"
-                            prop:value=move || minutes.get().to_string()
-                            on:input=move |ev| {
-                                if let Ok(value) = input_value(&ev).parse::<i32>() {
-                                    minutes.set(value.clamp(0, 59));
-                                }
-                            } />
-                    </div>
-                    <div class="flex items-center gap-4">
-                        <div class="flex items-center gap-1">
-                            <button type="button" class="btn btn-sm" on:click=move |_| hours.update(|h| *h = (*h + 1) % 24)>
-                                <LucideIcon icon=Icon::ChevronUp size=16 />
-                            </button>
-                            <button type="button" class="btn btn-sm" on:click=move |_| hours.update(|h| *h = if *h == 0 { 23 } else { *h - 1 })>
-                                <LucideIcon icon=Icon::ChevronDown size=16 />
-                            </button>
-                        </div>
-                        <div class="flex items-center gap-1">
-                            <button type="button" class="btn btn-sm" on:click=move |_| minutes.update(|m| *m = (*m + 1) % 60)>
-                                <LucideIcon icon=Icon::ChevronUp size=16 />
-                            </button>
-                            <button type="button" class="btn btn-sm" on:click=move |_| minutes.update(|m| *m = if *m == 0 { 59 } else { *m - 1 })>
-                                <LucideIcon icon=Icon::ChevronDown size=16 />
-                            </button>
-                        </div>
-                    </div>
+                <div class="clock-modal-body" on:mousedown=|ev| ev.prevent_default()>
+                    <table class="clock-table">
+                        <tbody>
+                            <tr>
+                                <td>
+                                    <div class="clock-center">
+                                        <ClockCircularSlider value=hours_slider on_change=on_hours_change
+                                            arc_color="#690" arc_background_color="#aaa" aria_label="Hours" />
+                                    </div>
+                                </td>
+                                <td></td>
+                                <td>
+                                    <div class="clock-center">
+                                        <ClockCircularSlider value=minutes_slider on_change=on_minutes_change
+                                            arc_color="blue" arc_background_color="gray" aria_label="Minutes" />
+                                    </div>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td>
+                                    <div class="clock-center">
+                                        <span class="clock-value">{display_hours}</span>
+                                        <div class="clock-stepper">
+                                            <button type="button" class="clock-arrow-btn" aria-label="Increase hours"
+                                                on:click=move |_| hours.update(|hour| *hour = (*hour + 1.0) % 24.0)>
+                                                <LucideIcon icon=Icon::ChevronUp size=16 />
+                                            </button>
+                                            <button type="button" class="clock-arrow-btn" aria-label="Decrease hours"
+                                                on:click=move |_| hours.update(|hour| {
+                                                    *hour = if *hour == 0.0 { 23.0 } else { ((*hour - 1.0) % 24.0).abs() };
+                                                })>
+                                                <LucideIcon icon=Icon::ChevronDown size=16 />
+                                            </button>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="clock-center">
+                                        <span class="clock-value">":"</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="clock-center">
+                                        <span class="clock-value">{display_minutes}</span>
+                                        <div class="clock-stepper">
+                                            <button type="button" class="clock-arrow-btn" aria-label="Increase minutes"
+                                                on:click=move |_| minutes.update(|minute| *minute = (*minute + 1.0) % 60.0)>
+                                                <LucideIcon icon=Icon::ChevronUp size=16 />
+                                            </button>
+                                            <button type="button" class="clock-arrow-btn" aria-label="Decrease minutes"
+                                                on:click=move |_| minutes.update(|minute| {
+                                                    *minute = if *minute == 0.0 { 59.0 } else { (*minute - 1.0).max(0.0) };
+                                                })>
+                                                <LucideIcon icon=Icon::ChevronDown size=16 />
+                                            </button>
+                                        </div>
+                                        {move || if clock24 {
+                                            None
+                                        } else {
+                                            Some(view! { <span class="clock-suffix">{suffix()}</span> })
+                                        }}
+                                    </div>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
                 </div>
-                <div class="flex justify-end gap-2 mt-4">
-                    <button type="button" class="btn btn-ghost" on:click=move |_| on_close.run(())>"Cancel"</button>
-                    <button type="button" class="btn btn-primary" on:click=move |_| {
-                        let h = hours.get().clamp(0, 23) as u8;
-                        let m = minutes.get().clamp(0, 59) as u8;
-                        store.data.update(|data| data.editor.time = [h, m]);
-                        on_close.run(());
-                    }>"OK"</button>
+                <div class="clock-modal-footer">
+                    <button type="button" class="btn btn-primary" style="margin-right: 12px;" on:click=accept>"OK"</button>
+                    <button type="button" class="btn btn-ghost" on:click=close>"Cancel"</button>
                 </div>
             </div>
-            <div class="modal-backdrop" on:click=move |_| on_close.run(())></div>
+            <div class="modal-backdrop" on:click=close></div>
         </div>
     }
 }

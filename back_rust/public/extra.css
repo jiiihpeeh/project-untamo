@@ -352,3 +352,114 @@ body.dark {
 .time-input:hover {
   border-color: var(--color-primary);
 }
+
+/* TS-style clock window used by the alarm editor time picker. */
+.modal-box.clock-modal {
+  width: auto;
+  min-width: 300px;
+  max-width: 92vw;
+  max-height: 92vh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  background-color: var(--color-base-100);
+  color: var(--color-base-content);
+  border-radius: var(--radius-box);
+  box-shadow: 0 10px 25px rgb(0 0 0 / 0.2);
+}
+.clock-modal-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--color-base-300);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.clock-modal-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.clock-modal-close:hover {
+  background-color: var(--color-base-200);
+}
+.clock-modal-body {
+  flex: 1;
+  padding: 16px 20px;
+  user-select: none;
+}
+.clock-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--color-base-300);
+}
+.clock-table {
+  width: auto;
+  margin: 0 auto;
+  border-collapse: collapse;
+}
+.clock-table td {
+  padding: 6px 12px;
+  text-align: left;
+}
+.clock-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.clock-value {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.clock-suffix {
+  font-weight: 700;
+  white-space: pre;
+}
+.clock-stepper {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 2%;
+}
+.clock-arrow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-field, 6px);
+  background-color: var(--color-base-200);
+  color: var(--color-base-content);
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s;
+}
+.clock-arrow-btn:hover {
+  background-color: var(--color-base-300);
+}
+.clock-slider {
+  display: block;
+  touch-action: none;
+  cursor: pointer;
+}
+.clock-slider-handle {
+  filter: drop-shadow(0 0 5px rgb(0 0 0 / 0.25));
+}
