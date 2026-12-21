@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use camera::{
-    CameraError, CameraErrorKind, CameraFacing, CameraSystem, CaptureFormat, CaptureRequest,
-    ColorRange, DeviceSelector, Frame, FrameRate, NegotiationPriority, Orientation, PixelFormat,
-    SessionEvent, SessionState, SubscriptionOptions,
+    CameraError, CameraErrorKind, CameraFacing, CameraSystem, CapabilityKnowledge, CaptureFormat,
+    CaptureRequest, ColorRange, DeviceSelector, Frame, FrameRate, NegotiationPriority, Orientation,
+    PixelFormat, SessionEvent, SessionState, SubscriptionOptions,
 };
 use tokio::sync::watch;
 
@@ -11,6 +11,10 @@ use crate::app::{AppEvent, EventSender};
 
 const PREVIEW_MAX_WIDTH: usize = 360;
 const SCAN_FPS: u32 = 8;
+/// Prefer the highest supported resolution up to a sensible 1440p cap so QR
+/// modules stay sharp without decoding 12 MP frames every tick.
+const MAX_SCAN_PIXELS: u64 = 2560 * 1440;
+const FALLBACK_SCAN_RESOLUTION: (u32, u32) = (2560, 1440);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RgbaFrame {
@@ -97,6 +101,58 @@ async fn open_camera(
     }
 }
 
+fn is_supported_scan_format(format: CaptureFormat) -> bool {
+    matches!(
+        format,
+        CaptureFormat::Yuyv
+            | CaptureFormat::Rgb8
+            | CaptureFormat::Nv12
+            | CaptureFormat::Uyvy
+            | CaptureFormat::Gray8
+            | CaptureFormat::Mjpeg
+    )
+}
+
+async fn preferred_scan_resolution(
+    system: &CameraSystem,
+    device: &camera::Device,
+) -> Option<(u32, u32)> {
+    let capabilities = system.capabilities(&device.device().id).await.ok()?;
+    let modes = match &capabilities.capture_modes {
+        CapabilityKnowledge::Known(modes) => modes,
+        CapabilityKnowledge::Representative { values, .. } => values,
+        CapabilityKnowledge::Unknown { .. } => return None,
+    };
+    let mut best_under: Option<(u64, u32, u32)> = None;
+    let mut smallest_over: Option<(u64, u32, u32)> = None;
+    for mode in modes
+        .iter()
+        .filter(|mode| is_supported_scan_format(mode.format) && mode.width > 0 && mode.height > 0)
+    {
+        let area = u64::from(mode.width) * u64::from(mode.height);
+        if area <= MAX_SCAN_PIXELS {
+            let better = best_under.is_none_or(|(best_area, best_w, best_h)| {
+                area > best_area
+                    || (area == best_area && (mode.width, mode.height) > (best_w, best_h))
+            });
+            if better {
+                best_under = Some((area, mode.width, mode.height));
+            }
+        } else {
+            let better = smallest_over.is_none_or(|(best_area, best_w, best_h)| {
+                area < best_area
+                    || (area == best_area && (mode.width, mode.height) < (best_w, best_h))
+            });
+            if better {
+                smallest_over = Some((area, mode.width, mode.height));
+            }
+        }
+    }
+    best_under
+        .or(smallest_over)
+        .map(|(_, width, height)| (width, height))
+}
+
 async fn scan_camera(
     generation: u64,
     stop: &mut watch::Receiver<bool>,
@@ -108,8 +164,11 @@ async fn scan_camera(
         return Ok(());
     };
     tracing::info!("qr camera: opened {:?}", device.device().id);
-    let request = CaptureRequest::builder()
-        .preferred_resolution(640, 480)
+    let preferred = preferred_scan_resolution(&system, &device).await;
+    let (scan_width, scan_height) = preferred.unwrap_or(FALLBACK_SCAN_RESOLUTION);
+    tracing::info!("qr camera: requesting {scan_width}x{scan_height}");
+    let mut builder = CaptureRequest::builder()
+        .preferred_resolution(scan_width, scan_height)
         .preferred_formats([
             CaptureFormat::Yuyv,
             CaptureFormat::Rgb8,
@@ -119,9 +178,11 @@ async fn scan_camera(
             CaptureFormat::Mjpeg,
         ])
         .priority(NegotiationPriority::LowCpu)
-        .startup_timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|err| camera_error_message(&err))?;
+        .startup_timeout(Duration::from_secs(5));
+    if preferred.is_some() {
+        builder = builder.exact_resolution(scan_width, scan_height);
+    }
+    let request = builder.build().map_err(|err| camera_error_message(&err))?;
     tracing::info!("qr camera: starting session");
     let session = tokio::select! {
         _ = wait_stop(stop) => return Ok(()),
@@ -441,17 +502,12 @@ pub(crate) fn rgba_from_frame(frame: &Frame) -> Result<RgbaFrame, String> {
                     out[out_start + 3] = 255;
                 }
             }
-            let mut result = RgbaFrame {
+            let result = RgbaFrame {
                 width: decoded_width,
                 height: decoded_height,
                 rgba: out,
             };
-            if !layout.orientation.rotation_degrees.is_multiple_of(360)
-                || layout.orientation.mirrored
-            {
-                result = apply_orientation(result, layout.orientation);
-            }
-            return Ok(result);
+            return Ok(apply_frame_orientation(result, layout.orientation));
         }
         // H264 is a compressed video stream and cannot be used as a still QR frame.
         _ => {
@@ -462,15 +518,37 @@ pub(crate) fn rgba_from_frame(frame: &Frame) -> Result<RgbaFrame, String> {
         }
     };
 
-    let mut result = RgbaFrame {
+    let result = RgbaFrame {
         width,
         height,
         rgba,
     };
-    if !layout.orientation.rotation_degrees.is_multiple_of(360) || layout.orientation.mirrored {
-        result = apply_orientation(result, layout.orientation);
-    }
-    Ok(result)
+    Ok(apply_frame_orientation(result, layout.orientation))
+}
+
+fn apply_frame_orientation(frame: RgbaFrame, orientation: Orientation) -> RgbaFrame {
+    let explicit = !orientation.rotation_degrees.is_multiple_of(360) || orientation.mirrored;
+    let result = if explicit {
+        apply_orientation(frame, orientation)
+    } else {
+        frame
+    };
+    // camera-rs currently reports rotation 0 for Camera2 frames; Android's
+    // back-camera sensor is mounted rotated 90 degrees, so rotate the raw
+    // frame clockwise to make the preview upright.
+    #[cfg(target_os = "android")]
+    let result = if explicit {
+        result
+    } else {
+        apply_orientation(
+            result,
+            Orientation {
+                rotation_degrees: 90,
+                mirrored: false,
+            },
+        )
+    };
+    result
 }
 
 fn validate_plane(

@@ -79,10 +79,13 @@ fn overlay_qr_logo(rgba: &mut [u8], width: usize, height: usize) {
                 continue;
             }
             let index = ((logo_top + y) as usize * width + (logo_left + x) as usize) * 4;
+            let gray = ((u32::from(pixel[0]) * 299
+                + u32::from(pixel[1]) * 587
+                + u32::from(pixel[2]) * 114)
+                / 1000) as f32;
             for channel in 0..3 {
                 let base = rgba[index + channel] as f32;
-                rgba[index + channel] =
-                    (pixel[channel] as f32 * alpha + base * (1.0 - alpha)).round() as u8;
+                rgba[index + channel] = (gray * alpha + base * (1.0 - alpha)).round() as u8;
             }
             rgba[index + 3] = 255;
         }
@@ -311,13 +314,15 @@ impl UntamoApp {
                 let preview_width = ui.available_width().clamp(220.0, 360.0);
                 if let Some(texture) = self.qr.camera_texture.clone() {
                     let [texture_width, texture_height] = texture.resolution();
-                    let aspect = if texture_width > 0 {
-                        texture_height as f32 / texture_width as f32
+                    let max_height = 270.0_f32;
+                    let size = if texture_width > 0 && texture_height > 0 {
+                        let width = texture_width as f32;
+                        let height = texture_height as f32;
+                        let scale = (preview_width / width).min(max_height / height);
+                        egui::vec2(width * scale, height * scale)
                     } else {
-                        0.75
+                        egui::vec2(preview_width, preview_width * 0.75)
                     };
-                    let size =
-                        egui::vec2(preview_width, (preview_width * aspect).clamp(140.0, 270.0));
                     ui.add(
                         egui::Image::from_texture(egui::load::SizedTexture::new(
                             texture.id(),
