@@ -5,6 +5,13 @@
   --untamo-input-text: #111827;
 }
 
+/* Keep the page background covering the full viewport without margin-collapse
+   offsets that expose the DaisyUI root background underneath the body. */
+body {
+  display: flow-root;
+  min-height: max(600px, 100vh);
+}
+
 .input,
 .select,
 .textarea {

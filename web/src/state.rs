@@ -380,6 +380,14 @@ fn apply_theme(state: &WebState) {
     if let Some(root) = document.document_element() {
         let _ = root.class_list().toggle_with_force("dark", dark);
         let _ = root.set_attribute("data-theme", if dark { "dark" } else { "light" });
+        if let Ok(root) = root.dyn_into::<web_sys::HtmlElement>() {
+            let _ = root
+                .style()
+                .set_property("background-color", &state.card_colors.background);
+            let _ = root
+                .style()
+                .set_property("--root-bg", &state.card_colors.background);
+        }
     }
     if let Some(body) = document.body() {
         let _ = body.class_list().toggle_with_force("dark", dark);

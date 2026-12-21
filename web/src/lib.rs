@@ -46,7 +46,7 @@ fn App() -> impl IntoView {
                 "margin-top: {}px; margin-bottom: {}px; min-height: calc(100vh - {}px);",
                 data.state.mt + 2,
                 data.state.mb + data.state.height,
-                data.state.mt + data.state.mb + data.state.height
+                data.state.mt + data.state.mb + data.state.height + 2
             )
         })
     };
