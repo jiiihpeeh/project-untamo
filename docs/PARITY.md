@@ -359,7 +359,7 @@ verification.
   stored encrypted with Android Keystore; WorkManager handles token refresh,
   24h keepalive, cleanup, and headless snapshot sync; local AlarmManager
   remains authoritative. Fallback (off/server disabled/no Play services/FCM
-  error) leaves alarms and UI unchanged. The checked-in `google-services.json`
-  is a placeholder for buildability/setup docs; real Firebase credentials and
+  error) leaves alarms and UI unchanged. `android/app/google-services.json` is
+  gitignored (with a tracked `.example` placeholder for local builds); real Firebase credentials and
   either integrated FCM service-account credentials or an external autopush
   deployment are required for live delivery.

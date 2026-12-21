@@ -5,10 +5,13 @@ Rust crates (eframe 0.38 + wgpu Vulkan).
 
 ## Build and install (emulator)
 
+Requires JDK 17 and an Android SDK with platform 36 and build-tools installed.
+The script uses NDK `28.2.13676358` when present, otherwise the newest installed NDK.
+
 ```bash
 export ANDROID_HOME="$HOME/Android/Sdk"
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" # or let the script auto-detect
-rustup target add x86_64-linux-android aarch64-linux-android
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk --locked
 
 # From the repository root: builds split APKs for arm64-v8a, armeabi-v7a,
@@ -24,11 +27,11 @@ adb shell am start -n com.untamo.app/.MainActivity
 `android/build.sh` accepts Android ABI names (`arm64-v8a`, `arm64-v8a x86_64`,
 etc.). With no ABI arguments it builds all supported ABIs at once
 (`arm64-v8a armeabi-v7a x86_64`) and, with the default `ABI_SPLITS=1`, emits a
-separate installable APK per ABI. It runs `cargo-ndk --locked`, copies
+separate installable APK per ABI. It runs `cargo ndk ... build --locked --lib`, copies
 `libuntamo_egui.so` and the NDK's `libc++_shared.so` into
 `app/src/main/jniLibs/<abi>/`, strips debug symbols, and invokes Gradle.
-`ABI_SPLITS=0` produces a single universal APK instead (`app-debug.apk` /
-`app-release-unsigned.apk`).
+`ABI_SPLITS=0` produces a single universal APK instead (`app-debug.apk`;
+`app-release.apk` when signed, or `app-release-unsigned.apk` when unsigned).
 
 ### Release / arm64 packaging
 
@@ -88,6 +91,8 @@ builds and enables Gradle ABI splits for every ABI present in `jniLibs`.
 release ABI, `armeabi-v7a` is optional, and `x86_64` is for the emulator; with
 no ABI arguments the script builds all three at once.
 
+### Platform versions
+
 - eframe uses `wgpu_no_default_features` plus explicit wgpu Vulkan/Metal/DX12
   features (no `glow` dependency).
 - Gradle wrapper: 9.3.1
@@ -127,11 +132,14 @@ alarms still ring from the on-device snapshot if push is unavailable.
    registration API and sends FCM HTTP v1 data-only wake cues; it no longer
    needs a separate autopush-rs stack. Leaving `AUTOPUSH_FCM_CREDENTIALS`
    empty keeps the external autopush-rs client mode.
-2. Replace `android/app/google-services.json` with the real Firebase
-   Android app config for package `com.untamo.app` (enable Cloud Messaging).
-   The checked-in file is a harmless placeholder with fake values; it lets the
-   project build and makes Settings show an FCM-token error/unavailable state
-   until replaced. Do not commit real Firebase credentials.
+2. Provide `android/app/google-services.json` for package `com.untamo.app`
+   (enable Cloud Messaging). The file is gitignored; do not commit real Firebase
+   credentials. For local builds without Firebase, copy the placeholder example:
+   ```bash
+   cp android/app/google-services.json.example android/app/google-services.json
+   ```
+   The placeholder has fake values, lets Gradle configure, and makes Settings
+   show an FCM-token error/unavailable state until replaced with real config.
 3. Build/install, log in, open Settings, and enable **Background sync**.
 
 How it works:
@@ -215,8 +223,8 @@ open.
   `backend` FCM credentials or an external autopush-rs stack, which were not
   available in this environment.
 - Default server on Android is `http://10.0.2.2:3001` (host loopback from the
-  emulator). On physical devices change it in **Server Location** to the LAN
-  address of `backend`. Cleartext HTTP is enabled for local/LAN servers.
+  emulator). On physical devices change it in **Server** → **Set Server Address**
+  to the LAN address of `backend`. Cleartext HTTP is enabled for local/LAN servers.
 - **Audio:** Android fetches and caches `.opus` tracks and plays them through
   Media3 ExoPlayer in a foreground `mediaPlayback` `Service`
   (`AudioPlaybackService`). The player uses `USAGE_ALARM`, requests audio focus
@@ -245,7 +253,7 @@ open.
 - **Release packaging:** adaptive launcher icon, `version.properties` with
   env/Gradle overrides, R8 minify + resource shrinking with JNI/GameActivity/
   WorkManager keep rules, optional release signing via env, and per-ABI split
-  APKs (`arm64-v8a` default release ABI, optional `armeabi-v7a`, `x86_64` for
+  APKs (`arm64-v8a` required release ABI, optional `armeabi-v7a`, `x86_64` for
   emulator) plus AAB output. Verified release x86_64 (signed with debug key)
   installs/launches on the API 35 emulator; arm64-v8a release APK verified
   statically (ELF aarch64, libs, signature, adaptive icon, version metadata).
