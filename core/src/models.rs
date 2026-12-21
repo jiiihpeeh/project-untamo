@@ -216,6 +216,118 @@ pub struct QrTokenResponse {
     pub qr_token: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TimerKind {
+    #[default]
+    Stopwatch,
+    Countdown,
+}
+
+impl TimerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stopwatch => "stopwatch",
+            Self::Countdown => "countdown",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Timer {
+    pub id: String,
+    pub title: String,
+    pub laps: Vec<u64>,
+    pub created: i64,
+    pub kind: TimerKind,
+    pub duration_ms: u64,
+    pub remaining_ms: u64,
+    pub running: bool,
+    pub ends_at: i64,
+    pub updated: i64,
+}
+
+impl Timer {
+    pub fn new_stopwatch(title: impl Into<String>, laps: Vec<u64>, now_ms: i64) -> Self {
+        Self {
+            title: title.into(),
+            laps,
+            created: now_ms,
+            updated: now_ms,
+            kind: TimerKind::Stopwatch,
+            ..Self::default()
+        }
+    }
+
+    pub fn new_countdown(
+        title: impl Into<String>,
+        duration_ms: u64,
+        running: bool,
+        now_ms: i64,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            created: now_ms,
+            updated: now_ms,
+            kind: TimerKind::Countdown,
+            duration_ms,
+            remaining_ms: duration_ms,
+            running,
+            ends_at: if running {
+                now_ms.saturating_add(duration_ms as i64)
+            } else {
+                0
+            },
+            ..Self::default()
+        }
+    }
+
+    pub fn is_countdown(&self) -> bool {
+        self.kind == TimerKind::Countdown
+    }
+
+    pub fn remaining_at(&self, now_ms: i64) -> u64 {
+        if !self.is_countdown() {
+            return 0;
+        }
+        if self.running {
+            self.ends_at.saturating_sub(now_ms).max(0) as u64
+        } else {
+            self.remaining_ms
+        }
+    }
+
+    pub fn pause_at(&mut self, now_ms: i64) {
+        if !self.is_countdown() {
+            return;
+        }
+        self.remaining_ms = self.remaining_at(now_ms).min(self.duration_ms);
+        self.running = false;
+        self.ends_at = 0;
+        self.updated = now_ms;
+    }
+
+    pub fn resume_at(&mut self, now_ms: i64) {
+        if !self.is_countdown() || self.remaining_ms == 0 {
+            return;
+        }
+        self.running = true;
+        self.ends_at = now_ms.saturating_add(self.remaining_ms as i64);
+        self.updated = now_ms;
+    }
+
+    pub fn reset_at(&mut self, now_ms: i64) {
+        if !self.is_countdown() {
+            return;
+        }
+        self.running = false;
+        self.remaining_ms = self.duration_ms;
+        self.ends_at = 0;
+        self.updated = now_ms;
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateResponse {
@@ -225,6 +337,8 @@ pub struct UpdateResponse {
     pub alarms: Vec<Alarm>,
     #[serde(default)]
     pub devices: Vec<Device>,
+    #[serde(default)]
+    pub timers: Vec<Timer>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

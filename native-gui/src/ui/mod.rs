@@ -14,4 +14,5 @@ pub mod play_alarm;
 pub mod qr;
 pub mod settings;
 pub mod state;
+pub mod timers;
 pub mod welcome;

@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::http::handlers::auth::{EmailParam, RefreshTokenResponse};
 use crate::http::middleware::session_context;
 use crate::http::response::{data, message, ok_message, parse_body};
-use crate::models::{Alarm, Device, EditUser, User, UserOut, WebColor};
+use crate::models::{Alarm, Device, EditUser, Timer, TimerOut, User, UserOut, WebColor};
 use crate::services::push::PushService;
 use crate::services::settings::Settings;
 use crate::services::ws_hub::WsHub;
@@ -36,6 +36,7 @@ pub struct UpdateResponse {
     pub user: UserOut,
     pub alarms: Vec<crate::models::AlarmOut>,
     pub devices: Vec<crate::models::DeviceOut>,
+    pub timers: Vec<TimerOut>,
 }
 
 pub async fn get_user(request: Request) -> Response {
@@ -81,10 +82,23 @@ pub async fn get_update(request: Request) -> Response {
         }
     };
 
+    let timers = match Timer::query()
+        .filter(Timer::user.eq(&context.session.user_id))
+        .get()
+        .await
+    {
+        Ok(timers) => timers.iter().map(Timer::to_out).collect(),
+        Err(error) => {
+            tracing::error!(%error, "failed to load timers");
+            return message(404, "Timers not found");
+        }
+    };
+
     data(UpdateResponse {
         user: context.user.to_out(),
         alarms: alarms.iter().map(Alarm::to_out).collect(),
         devices: devices.iter().map(Device::to_out).collect(),
+        timers,
     })
 }
 

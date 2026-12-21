@@ -25,6 +25,8 @@ pub enum Route {
     ResetPassword,
     Welcome,
     Alarms,
+    Stopwatch,
+    Timers,
     Admin,
     Owner,
     PlayAlarm,
@@ -40,6 +42,8 @@ impl Route {
             Self::ResetPassword => "/reset-password",
             Self::Welcome => "/welcome",
             Self::Alarms => "/alarms",
+            Self::Stopwatch => "/stopwatch",
+            Self::Timers => "/timers",
             Self::Admin => "/admin",
             Self::Owner => "/owner",
             Self::PlayAlarm => "/play-alarm",
@@ -55,6 +59,8 @@ impl Route {
             "reset-password" => Self::ResetPassword,
             "welcome" => Self::Welcome,
             "alarms" => Self::Alarms,
+            "stopwatch" => Self::Stopwatch,
+            "timers" => Self::Timers,
             "admin" => Self::Admin,
             "owner" => Self::Owner,
             "play-alarm" => Self::PlayAlarm,
@@ -180,6 +186,7 @@ impl AlarmEditor {
 pub struct WebState {
     pub alarms: Vec<Alarm>,
     pub devices: Vec<Device>,
+    pub timers: Vec<Timer>,
     pub viewable_devices: Vec<String>,
     pub current_device: Option<String>,
     pub ws_token: String,
@@ -216,6 +223,7 @@ impl Default for WebState {
         Self {
             alarms: Vec::new(),
             devices: Vec::new(),
+            timers: Vec::new(),
             viewable_devices: Vec::new(),
             current_device: None,
             ws_token: String::new(),
@@ -255,9 +263,94 @@ struct StoredEnvelope {
     version: u32,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct StopwatchState {
+    pub running: bool,
+    pub started_at_ms: Option<i64>,
+    pub elapsed_ms: u64,
+    pub laps: Vec<u64>,
+    pub title: String,
+}
+
+impl StopwatchState {
+    pub fn elapsed_ms(&self, now: i64) -> u64 {
+        self.elapsed_ms
+            + self
+                .started_at_ms
+                .map(|started| (now - started).max(0) as u64)
+                .unwrap_or(0)
+    }
+
+    pub fn start(&mut self, now: i64) {
+        if !self.running {
+            self.running = true;
+            self.started_at_ms = Some(now);
+        }
+    }
+
+    pub fn stop(&mut self, now: i64) {
+        if self.running {
+            self.elapsed_ms = self.elapsed_ms(now);
+            self.running = false;
+            self.started_at_ms = None;
+        }
+    }
+
+    pub fn lap(&mut self, now: i64) {
+        let elapsed = self.elapsed_ms(now);
+        if elapsed > 0 {
+            self.laps.push(elapsed);
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.running = false;
+        self.started_at_ms = None;
+        self.elapsed_ms = 0;
+        self.laps.clear();
+        self.title.clear();
+    }
+
+    pub fn load(&mut self, timer: &Timer) {
+        self.running = false;
+        self.started_at_ms = None;
+        self.elapsed_ms = timer.laps.last().copied().unwrap_or(0);
+        self.laps = timer.laps.clone();
+        self.title = timer.title.clone();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TimerEditorState {
+    pub title: String,
+    pub hours: u64,
+    pub minutes: u64,
+    pub seconds: u64,
+}
+
+impl Default for TimerEditorState {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            hours: 0,
+            minutes: 5,
+            seconds: 0,
+        }
+    }
+}
+
+impl TimerEditorState {
+    pub fn duration_ms(&self) -> u64 {
+        (self.hours.saturating_mul(3600) + self.minutes.saturating_mul(60) + self.seconds)
+            .saturating_mul(1000)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AppData {
     pub state: WebState,
+    pub stopwatch: StopwatchState,
+    pub timer_editor: TimerEditorState,
     pub session_status: SessionStatus,
     pub toasts: Vec<Toast>,
     pub editor: AlarmEditor,
@@ -274,6 +367,7 @@ pub struct AppData {
 #[derive(Clone, Copy)]
 pub struct Store {
     pub data: RwSignal<AppData>,
+    pub fast_now: RwSignal<i64>,
     pub route: RwSignal<Route>,
     pub modal: RwSignal<Option<Modal>>,
     pub alarm_pop_open: RwSignal<bool>,
@@ -556,6 +650,8 @@ impl Store {
         let editor = default_editor(&state);
         let data = RwSignal::new(AppData {
             state,
+            stopwatch: StopwatchState::default(),
+            timer_editor: TimerEditorState::default(),
             session_status,
             toasts: Vec::new(),
             editor,
@@ -570,6 +666,7 @@ impl Store {
         });
         let store = Self {
             data,
+            fast_now: RwSignal::new(now_ms()),
             route: RwSignal::new(route),
             modal: RwSignal::new(None),
             alarm_pop_open: RwSignal::new(false),
@@ -601,6 +698,11 @@ impl Store {
         let tick_store = *self;
         Interval::new(1000, move || {
             tick_store.tick();
+        })
+        .forget();
+        let fast_store = *self;
+        Interval::new(33, move || {
+            fast_store.fast_tick();
         })
         .forget();
         let resize_store = *self;
@@ -635,7 +737,10 @@ impl Store {
         if self.data.with_untracked(|data| data.state.token.is_empty()) {
             self.data
                 .update(|data| data.session_status = SessionStatus::NotValid);
-            if self.route.get_untracked() == Route::Alarms {
+            if matches!(
+                self.route.get_untracked(),
+                Route::Alarms | Route::Stopwatch | Route::Timers
+            ) {
                 self.navigate(Route::Login);
             }
             return;
@@ -762,6 +867,7 @@ impl Store {
             data.state.user = update.user;
             data.state.alarms = update.alarms;
             data.state.devices = update.devices;
+            data.state.timers = update.timers;
             if previous_devices_empty {
                 data.state.viewable_devices =
                     data.state.devices.iter().map(|d| d.id.clone()).collect();
@@ -859,6 +965,8 @@ impl Store {
             data.state.token_time = -1;
             data.state.alarms.clear();
             data.state.devices.clear();
+            data.state.timers.clear();
+            data.stopwatch.reset();
             data.state.viewable_devices.clear();
             data.state.current_device = None;
             data.session_status = SessionStatus::NotValid;
@@ -1011,6 +1119,8 @@ impl Store {
                 let fingerprint = data.state.fingerprint.clone();
                 let address = data.state.address.clone();
                 data.state = WebState::default();
+                data.stopwatch.reset();
+                data.timer_editor = TimerEditorState::default();
                 data.state.fingerprint = fingerprint;
                 data.state.address = address.clone();
                 data.state.ws_address = websocket_base(&address);
@@ -2148,8 +2258,155 @@ impl Store {
                     persist(*self);
                 }
             }
+            "timerAdd" | "timerUpdate" | "timerEdit" => {
+                if let Ok(timer) = serde_json::from_value::<Timer>(envelope.data) {
+                    self.upsert_timer(timer);
+                }
+            }
+            "timerDelete" => {
+                if let Ok(id) = serde_json::from_value::<String>(envelope.data) {
+                    self.data
+                        .update(|data| data.state.timers.retain(|timer| timer.id != id));
+                    persist(*self);
+                }
+            }
             _ => {}
         }
+    }
+
+    pub fn stopwatch_start(&self) {
+        let now = now_ms();
+        self.data.update(|data| data.stopwatch.start(now));
+    }
+
+    pub fn stopwatch_stop(&self) {
+        let now = now_ms();
+        self.data.update(|data| data.stopwatch.stop(now));
+    }
+
+    pub fn stopwatch_lap(&self) {
+        let now = now_ms();
+        self.data.update(|data| data.stopwatch.lap(now));
+    }
+
+    pub fn stopwatch_reset(&self) {
+        self.data.update(|data| data.stopwatch.reset());
+    }
+
+    pub fn stopwatch_load(&self, timer: &Timer) {
+        self.data.update(|data| data.stopwatch.load(timer));
+    }
+
+    fn upsert_timer(&self, timer: Timer) {
+        self.data.update(|data| {
+            if let Some(existing) = data
+                .state
+                .timers
+                .iter_mut()
+                .find(|item| item.id == timer.id)
+            {
+                *existing = timer.clone();
+            } else {
+                data.state.timers.push(timer.clone());
+            }
+        });
+        persist(*self);
+    }
+
+    pub fn create_timer(&self, timer: Timer) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().create_timer(&timer).await {
+                Ok(saved) => {
+                    store.upsert_timer(saved);
+                    store.toast(ToastKind::Success, "Timer", "Timer saved");
+                }
+                Err(error) => store.toast(
+                    ToastKind::Error,
+                    "Timer",
+                    format!("Could not save timer: {}", error.message),
+                ),
+            }
+        });
+    }
+
+    pub fn update_timer(&self, timer: Timer) {
+        self.upsert_timer(timer.clone());
+        let store = *self;
+        spawn_local(async move {
+            match store.client().update_timer(&timer).await {
+                Ok(saved) => store.upsert_timer(saved),
+                Err(error) => store.toast(
+                    ToastKind::Error,
+                    "Timer",
+                    format!("Could not update timer: {}", error.message),
+                ),
+            }
+        });
+    }
+
+    pub fn delete_timer(&self, id: String) {
+        self.data
+            .update(|data| data.state.timers.retain(|timer| timer.id != id));
+        persist(*self);
+        let store = *self;
+        spawn_local(async move {
+            if let Err(error) = store.client().delete_timer(&id).await {
+                store.toast(
+                    ToastKind::Error,
+                    "Timer",
+                    format!("Could not delete timer: {}", error.message),
+                );
+            }
+        });
+    }
+
+    fn tick_timers(&self) {
+        let now = now_ms();
+        let due: Vec<String> = self.data.with_untracked(|data| {
+            data.state
+                .timers
+                .iter()
+                .filter(|timer| {
+                    timer.is_countdown()
+                        && timer.running
+                        && timer.ends_at > 0
+                        && timer.ends_at <= now
+                })
+                .map(|timer| timer.id.clone())
+                .collect()
+        });
+        if due.is_empty() {
+            return;
+        }
+        let mut finished = Vec::new();
+        self.data.update(|data| {
+            for timer in &mut data.state.timers {
+                if due.contains(&timer.id) && timer.running && timer.ends_at <= now {
+                    timer.running = false;
+                    timer.remaining_ms = 0;
+                    timer.ends_at = 0;
+                    timer.updated = now;
+                    finished.push(timer.clone());
+                }
+            }
+        });
+        for timer in finished {
+            persist(*self);
+            self.update_timer(timer.clone());
+            let title = if timer.title.trim().is_empty() {
+                "Timer".to_owned()
+            } else {
+                timer.title.clone()
+            };
+            self.toast(ToastKind::Info, "Timer", format!("{title} finished"));
+            self.preview_tune("rooster".to_owned());
+        }
+    }
+
+    fn fast_tick(&self) {
+        self.fast_now.set(now_ms());
+        self.tick_timers();
     }
 
     fn tick(&self) {

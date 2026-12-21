@@ -470,6 +470,33 @@ impl ApiClient {
         .await
     }
 
+    pub async fn timers(&self) -> Result<Vec<Timer>, ApiError> {
+        self.request(Method::GET, "/api/timers", Option::<&()>::None)
+            .await
+    }
+
+    pub async fn create_timer(&self, timer: &Timer) -> Result<Timer, ApiError> {
+        self.request(Method::POST, "/api/timer", Some(timer)).await
+    }
+
+    pub async fn update_timer(&self, timer: &Timer) -> Result<Timer, ApiError> {
+        self.request(
+            Method::PUT,
+            &format!("/api/timer/{}", encode_segment(&timer.id)),
+            Some(timer),
+        )
+        .await
+    }
+
+    pub async fn delete_timer(&self, id: &str) -> Result<ApiMessage, ApiError> {
+        self.request(
+            Method::DELETE,
+            &format!("/api/timer/{}", encode_segment(id)),
+            Option::<&()>::None,
+        )
+        .await
+    }
+
     pub async fn activation_captcha(&self) -> Result<Vec<u8>, ApiError> {
         self.request_bytes("/api/activation-captcha").await
     }

@@ -105,13 +105,16 @@ pub fn nav_link(
     trailing: &[(Icon, f32)],
 ) -> Response {
     let enabled = ui.is_enabled();
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), bold_font(12.0), color);
+    let compact = ui.ctx().content_rect().width() < 600.0;
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        bold_font(if compact { 10.5 } else { 12.0 }),
+        color,
+    );
     let text_size = galley.size();
-    let icon_size = 13.0;
+    let icon_size = if compact { 11.0 } else { 13.0 };
     let trailing_width: f32 = trailing.iter().map(|(_, gap)| gap + icon_size).sum();
-    let pad_x = 13.0; // 12px DaisyUI button padding + 1px transparent border
+    let pad_x = if compact { 6.0 } else { 13.0 }; // 12px DaisyUI button padding + 1px transparent border
     let width = text_size.x + trailing_width + pad_x * 2.0;
     let (rect, response) = ui.allocate_exact_size(vec2(width, 34.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));

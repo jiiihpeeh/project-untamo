@@ -69,6 +69,18 @@ pub enum AppEvent {
         id: String,
         result: Result<ApiMessage, untamo_core::ApiError>,
     },
+    TimerCreated {
+        timer: Timer,
+        result: Result<Timer, untamo_core::ApiError>,
+    },
+    TimerUpdated {
+        timer: Timer,
+        result: Result<Timer, untamo_core::ApiError>,
+    },
+    TimerDeleted {
+        id: String,
+        result: Result<ApiMessage, untamo_core::ApiError>,
+    },
     OfflineAlarmInserted {
         local_id: String,
         result: Result<Alarm, untamo_core::ApiError>,
@@ -202,6 +214,8 @@ pub struct UntamoApp {
     pub(crate) admin: AdminUi,
     pub(crate) owner: OwnerUi,
     pub(crate) alarm_pop: bool,
+    pub(crate) stopwatch: StopwatchUi,
+    pub(crate) timer_editor: TimerEditorUi,
     pub(crate) alarm_link_rect: Option<egui::Rect>,
     pub(crate) logo_anim_until: Option<f32>,
     pub(crate) logo_anim_start: Option<f32>,
@@ -328,6 +342,8 @@ impl UntamoApp {
             admin: AdminUi::default(),
             owner: OwnerUi::default(),
             alarm_pop: false,
+            stopwatch: StopwatchUi::default(),
+            timer_editor: TimerEditorUi::default(),
             alarm_link_rect: None,
             logo_anim_until: None,
             logo_anim_start: None,
@@ -1099,6 +1115,27 @@ impl UntamoApp {
                         self.save();
                     }
                 }
+                "timerAdd" | "timerUpdate" | "timerEdit" => {
+                    if let Ok(timer) = serde_json::from_value::<Timer>(envelope.data) {
+                        if let Some(existing) = self
+                            .state
+                            .timers
+                            .iter_mut()
+                            .find(|item| item.id == timer.id)
+                        {
+                            *existing = timer;
+                        } else {
+                            self.state.timers.push(timer);
+                        }
+                        self.save();
+                    }
+                }
+                "timerDelete" => {
+                    if let Ok(id) = serde_json::from_value::<String>(envelope.data) {
+                        self.state.timers.retain(|timer| timer.id != id);
+                        self.save();
+                    }
+                }
                 _ => {}
             },
         }
@@ -1155,6 +1192,7 @@ impl UntamoApp {
                     let offline_edits = merged.offline_edits;
                     self.state.alarms = merged.alarms;
                     self.state.devices = PersistedState::unique_devices(update.devices);
+                    self.state.timers = update.timers;
                     if old_devices.is_empty() {
                         self.state.viewable_devices = self
                             .state
@@ -1459,6 +1497,59 @@ impl UntamoApp {
                     "Delete alarm",
                     "Delete alarm failed not supported offline",
                 ),
+            },
+            AppEvent::TimerCreated { timer, result } => match result {
+                Ok(saved) => {
+                    if let Some(existing) = self
+                        .state
+                        .timers
+                        .iter_mut()
+                        .find(|item| item.id == saved.id)
+                    {
+                        *existing = saved;
+                    } else {
+                        self.state.timers.push(saved);
+                    }
+                    self.save();
+                    self.notify(ToastKind::Success, "Timer", "Timer saved");
+                }
+                Err(_) => {
+                    self.notify(
+                        ToastKind::Error,
+                        "Timer",
+                        format!("Could not save timer {}", timer.title),
+                    );
+                }
+            },
+            AppEvent::TimerUpdated { timer, result } => match result {
+                Ok(saved) => {
+                    if let Some(existing) = self
+                        .state
+                        .timers
+                        .iter_mut()
+                        .find(|item| item.id == saved.id)
+                    {
+                        *existing = saved;
+                    } else {
+                        self.state.timers.push(saved);
+                    }
+                    self.save();
+                }
+                Err(_) => {
+                    self.notify(
+                        ToastKind::Error,
+                        "Timer",
+                        format!("Could not update timer {}", timer.title),
+                    );
+                }
+            },
+            AppEvent::TimerDeleted { id, result } => match result {
+                Ok(_) => {
+                    self.state.timers.retain(|timer| timer.id != id);
+                    self.save();
+                    self.notify(ToastKind::Success, "Timer", "Timer deleted");
+                }
+                Err(_) => self.notify(ToastKind::Error, "Timer", "Could not delete timer"),
             },
             AppEvent::Refresh(result) => match result {
                 Ok(response) => {
@@ -2145,6 +2236,13 @@ impl UntamoApp {
                             if widgets::nav_link(ui, p, "Devices", p.base_content, &[]).clicked() {
                                 self.show_device_menu = !self.show_device_menu;
                             }
+                            if widgets::nav_link(ui, p, "Timers", p.base_content, &[]).clicked() {
+                                self.navigate(Route::Timers);
+                            }
+                            if widgets::nav_link(ui, p, "Stopwatch", p.base_content, &[]).clicked()
+                            {
+                                self.navigate(Route::Stopwatch);
+                            }
                             let mut trailing = Vec::new();
                             if self.audio_playing {
                                 trailing.push((crate::ui::icons::Icon::Play, 4.0));
@@ -2202,6 +2300,8 @@ impl UntamoApp {
             Route::Register => self.page_register(ui, p),
             Route::Welcome => self.page_welcome(ui, p),
             Route::Alarms => self.page_alarms(ui, p),
+            Route::Stopwatch => self.page_stopwatch(ui, p),
+            Route::Timers => self.page_timers(ui, p),
             Route::Activate => self.page_activate(ui, p),
             Route::ResetPassword => self.page_reset_password(ui, p),
             Route::Clueless => {
@@ -2425,7 +2525,11 @@ impl UntamoApp {
             self.logo_anim_until = None;
             self.logo_anim_start = None;
         }
-        if self.route == Route::PlayAlarm || self.task.show || self.any_modal_open() {
+        if self.route == Route::PlayAlarm
+            || self.task.show
+            || self.any_modal_open()
+            || self.timer_running()
+        {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -2529,6 +2633,8 @@ impl UntamoApp {
             admin: AdminUi::default(),
             owner: OwnerUi::default(),
             alarm_pop: false,
+            stopwatch: StopwatchUi::default(),
+            timer_editor: TimerEditorUi::default(),
             alarm_link_rect: None,
             logo_anim_until: None,
             logo_anim_start: None,
@@ -2611,6 +2717,7 @@ impl UntamoApp {
         }
 
         self.tick_alarm_watcher(ctx);
+        self.tick_timers();
         if !self.desktop_window_detached {
             self.schedule_background_repaint(ctx);
         }
@@ -2720,8 +2827,12 @@ impl UntamoApp {
     }
 
     fn schedule_background_repaint(&self, ctx: &Context) {
-        if self.route == Route::PlayAlarm || self.task.show || self.any_modal_open() {
-            ctx.request_repaint_after(Duration::from_millis(250));
+        if self.route == Route::PlayAlarm
+            || self.task.show
+            || self.any_modal_open()
+            || self.timer_running()
+        {
+            ctx.request_repaint_after(Duration::from_millis(33));
         } else if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
         } else if self.session == SessionStatus::Valid || self.session == SessionStatus::Activate {

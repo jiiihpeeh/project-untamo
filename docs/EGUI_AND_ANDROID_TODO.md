@@ -197,8 +197,11 @@ sender (disabled unless configured).
 
 ### Non-goals
 
-- No timer/stopwatch UI: `/api/timers` exists in the backend and in `iced-gui`,
-  but the TypeScript `old_experiments/front/` has no timer screen. Stay 1:1 with `old_experiments/front/`.
+- Stopwatch and countdown timer UI was later requested and added beyond the
+  original `old_experiments/front/` parity baseline: saved stopwatch sessions
+  and countdown timer state sync through the backend timer API (`/api/timers`,
+  `/api/timer`, `/api/timer/{id}`) and WebSocket `timerAdd`/`timerUpdate`/
+  `timerDelete` broadcasts.
 - No MongoDB support (already dropped in `backend/`).
 - No web/WASM egui build required.
 - No push for the web or desktop frontends; they keep their existing
@@ -213,7 +216,7 @@ sender (disabled unless configured).
 - No redesign, new features, or new pages beyond Android platform affordances
   (permission prompts, background service/notifications, Android-only opt-in
   push-sync controls).
-- Do not add timers, tray icons, file export, etc. unless separately requested.
+- Do not add extra features beyond the reference unless separately requested (stopwatch/timer UI was explicitly requested later).
 
 ---
 

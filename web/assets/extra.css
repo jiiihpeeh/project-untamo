@@ -888,3 +888,46 @@ body.dark {
   max-height: calc(92vh - 3rem);
   overflow-y: auto;
 }
+
+/* Stopwatch and countdown timer views. */
+.stopwatch-face {
+  width: 260px;
+  height: 260px;
+  max-width: 100%;
+  border-radius: 50%;
+  border: 2px solid var(--color-base-300);
+  background-color: var(--color-base-100);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 0 auto;
+}
+.timer-progress {
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--color-base-300);
+  overflow: hidden;
+}
+.timer-progress > div {
+  height: 100%;
+  background-color: var(--color-primary);
+  transition: width 0.15s linear;
+}
+@media (max-width: 480px) {
+  .stopwatch-face { width: 220px; height: 220px; font-size: 2.1rem; }
+}
+
+@media (max-width: 600px) {
+  #NavBar .navbar-end .btn-sm {
+    padding-inline: 0.4rem;
+    font-size: 0.7rem;
+    gap: 0.15rem;
+  }
+  #NavBar .navbar-end .btn-sm svg {
+    width: 11px;
+    height: 11px;
+  }
+}

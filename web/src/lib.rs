@@ -11,7 +11,7 @@ use leptos::prelude::*;
 use crate::modals::ModalHost;
 use crate::pages::{
     ActivatePage, AdminPage, AlarmsPage, CluelessPage, LoginPage, OwnerPage, PlayAlarmPage,
-    RegisterPage, ResetPasswordPage, WelcomePage,
+    RegisterPage, ResetPasswordPage, StopwatchPage, TimersPage, WelcomePage,
 };
 use gloo_timers::callback::Timeout;
 
@@ -62,6 +62,8 @@ fn App() -> impl IntoView {
                     Route::ResetPassword => view! { <ResetPasswordPage /> }.into_any(),
                     Route::Welcome => view! { <WelcomePage /> }.into_any(),
                     Route::Alarms => view! { <AlarmsPage /> }.into_any(),
+                    Route::Stopwatch => view! { <StopwatchPage /> }.into_any(),
+                    Route::Timers => view! { <TimersPage /> }.into_any(),
                     Route::Admin => view! { <AdminPage /> }.into_any(),
                     Route::Owner => view! { <OwnerPage /> }.into_any(),
                     Route::PlayAlarm => view! { <PlayAlarmPage /> }.into_any(),
@@ -203,6 +205,14 @@ fn NavBar() -> impl IntoView {
                                         None
                                     }
                                 }}
+                            </a>
+                            <a href="/stopwatch" class="btn btn-ghost btn-sm font-bold"
+                                on:click=move |ev| { ev.prevent_default(); store.navigate(Route::Stopwatch); }>
+                                "Stopwatch"
+                            </a>
+                            <a href="/timers" class="btn btn-ghost btn-sm font-bold"
+                                on:click=move |ev| { ev.prevent_default(); store.navigate(Route::Timers); }>
+                                "Timers"
                             </a>
                             <a href="#" class="btn btn-ghost btn-sm font-bold"
                                 on:click=move |ev| { ev.prevent_default(); store.open_modal(Modal::DeviceMenu); }>

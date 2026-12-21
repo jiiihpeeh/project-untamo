@@ -531,6 +531,29 @@ impl WebClient {
         .await
     }
 
+    pub async fn create_timer(&self, timer: &Timer) -> Result<Timer, ApiError> {
+        self.request::<Timer, _>("POST", "/api/timer", Some(timer))
+            .await
+    }
+
+    pub async fn update_timer(&self, timer: &Timer) -> Result<Timer, ApiError> {
+        self.request::<Timer, _>(
+            "PUT",
+            &format!("/api/timer/{}", encode_segment(&timer.id)),
+            Some(timer),
+        )
+        .await
+    }
+
+    pub async fn delete_timer(&self, id: &str) -> Result<ApiMessage, ApiError> {
+        self.request::<ApiMessage, ()>(
+            "DELETE",
+            &format!("/api/timer/{}", encode_segment(id)),
+            None,
+        )
+        .await
+    }
+
     pub async fn activation_captcha(&self) -> Result<Vec<u8>, ApiError> {
         self.request_bytes("/api/activation-captcha").await
     }

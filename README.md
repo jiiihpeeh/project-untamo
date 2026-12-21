@@ -8,7 +8,7 @@ stack.
 
 | Path | Purpose |
 | --- | --- |
-| `backend/` | Rust backend (Axum via Laravel for Rust, SQLite, Argon2id, REST + WebSocket, CBOR/JSON negotiation, embedded web assets, push/FCM bridge). |
+| `backend/` | Rust backend (Axum via Laravel for Rust, SQLite, Argon2id, REST + WebSocket, CBOR/JSON negotiation, embedded web assets, push/FCM bridge, synced alarms/devices/timers). |
 | `core/` | Shared `untamo-core` crate: headless API client, models, alarm-time/domain logic, persistence and WebSocket sync, used by both native and web clients. |
 | `native-gui/` | Native desktop crate `untamo-egui` (eframe/egui 0.38 + wgpu app), built on `core/`. |
 | `android/` | Gradle/Kotlin GameActivity host for the shared `untamo-egui`/`untamo-core` crates (wgpu Vulkan, IME/insets/Back bridges, notifications, FCM/WorkManager). |
@@ -66,7 +66,8 @@ extreme zstd sidecar (`zstd --ultra -22 --no-check`, ~69 KB) negotiated via
 (`application/cbor` / `untamo.cbor` WebSocket, plus `/assets/emoji-data.cbor`
 with JSON fallback) and logs `[wire] ...` details to the browser console in debug
 builds. The UI uses inline lucide SVG icons and keeps the existing
-Tailwind/DaisyUI styling with a dark-mode input palette.
+Tailwind/DaisyUI styling with a dark-mode input palette. It also includes a
+stopwatch with lap saving and synced countdown timers.
 
 Existing SQLite databases from the old Go backend can be reused by pointing
 `DATABASE_URL` in `backend/.env` at the file (for example
@@ -96,7 +97,8 @@ notifications, desktop taskbar icon and system tray (Show/Hide, Quit,
 hide-to-tray removes the Wayland window from the taskbar and keeps the app alive
 until Show/alarm recreates it), user menu/profile, admin/owner screens, the
 React/Lucide SVG icon set, QR pairing generation, QR login with live camera
-preview and scanning, and an emoji picker. State is stored in the platform data
+preview and scanning, an emoji picker, a stopwatch with lap saving, and synced
+countdown timers. State is stored in the platform data
 directory (`untamo-egui/state.json`); override with `UNTAMO_EGUI_STATE` for
 testing.
 

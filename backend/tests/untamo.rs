@@ -142,6 +142,42 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
     timer.assert_ok();
     let timer_json = timer.json();
     let timer_id = timer_json["id"].as_str().unwrap().to_owned();
+    assert_eq!(timer_json["kind"], "stopwatch");
+
+    let countdown = app
+        .post("/api/timer")
+        .header("token", &token)
+        .json(json!({
+            "title": "Tea",
+            "kind": "countdown",
+            "durationMs": 120000,
+            "remainingMs": 120000,
+            "running": true,
+            "endsAt": 4_102_444_800_000i64
+        }))
+        .await;
+    countdown.assert_ok();
+    let countdown_json = countdown.json();
+    let countdown_id = countdown_json["id"].as_str().unwrap().to_owned();
+    assert_eq!(countdown_json["kind"], "countdown");
+    assert_eq!(countdown_json["durationMs"], 120000);
+
+    let paused = app
+        .put(format!("/api/timer/{countdown_id}"))
+        .header("token", &token)
+        .json(json!({
+            "id": countdown_id,
+            "title": "Tea",
+            "kind": "countdown",
+            "durationMs": 120000,
+            "remainingMs": 30000,
+            "running": false,
+            "endsAt": 0,
+            "updated": 1
+        }))
+        .await;
+    paused.assert_ok().assert_json_path("remainingMs", json!(30000));
+    paused.assert_json_path("running", json!(false));
 
     app.get("/api/update")
         .header("token", &token)
@@ -167,6 +203,10 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
         }));
 
     app.delete(format!("/api/timer/{timer_id}"))
+        .header("token", &token)
+        .await
+        .assert_ok();
+    app.delete(format!("/api/timer/{countdown_id}"))
         .header("token", &token)
         .await
         .assert_ok();

@@ -43,6 +43,7 @@ pub struct PersistedState {
     // Alarms / devices (partialized TS store fields)
     pub alarms: Vec<Alarm>,
     pub devices: Vec<Device>,
+    pub timers: Vec<Timer>,
     pub viewable_devices: Vec<String>,
     pub current_device: Option<String>,
     // Session
@@ -83,6 +84,7 @@ impl Default for PersistedState {
         Self {
             alarms: Vec::new(),
             devices: Vec::new(),
+            timers: Vec::new(),
             viewable_devices: Vec::new(),
             current_device: None,
             ws_token: String::new(),
@@ -167,6 +169,7 @@ impl PersistedState {
         self.ws_pair.clear();
         self.alarms.clear();
         self.devices.clear();
+        self.timers.clear();
         self.viewable_devices.clear();
         self.current_device = None;
     }

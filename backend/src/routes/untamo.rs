@@ -13,6 +13,8 @@ pub fn routes(route: &mut Router) {
         "/",
         "/login",
         "/alarms",
+        "/stopwatch",
+        "/timers",
         "/admin",
         "/owner",
         "/reset-password",
@@ -57,6 +59,7 @@ pub fn routes(route: &mut Router) {
         route.delete("/api/alarm/{id}", alarms::destroy);
         route.get("/api/timers", timers::index);
         route.post("/api/timer", timers::store);
+        route.put("/api/timer/{id}", timers::update);
         route.delete("/api/timer/{id}", timers::destroy);
         route.get("/api/is-session-valid", users::is_session_valid);
         route.get("/api/user", users::get_user);

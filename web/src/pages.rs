@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 
 use base64::Engine as _;
+use chrono::Local;
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use sha2::{Digest, Sha512};
@@ -670,6 +671,331 @@ pub fn AlarmsPage() -> impl IntoView {
                         <span class="text-white"><LucideIcon icon=Icon::Plus size=24 /></span>
                     </button>
                 }.into_any()
+            }}
+        </div>
+    }
+}
+
+#[component]
+fn TimerSpinbox(label: &'static str, field: &'static str, max: u64) -> impl IntoView {
+    let store = expect_context::<Store>();
+    let value = move || {
+        store.data.with(|data| match field {
+            "hours" => data.timer_editor.hours,
+            "minutes" => data.timer_editor.minutes,
+            _ => data.timer_editor.seconds,
+        })
+    };
+    let step = move |delta: i64| {
+        store.data.update(|data| {
+            let slot = match field {
+                "hours" => &mut data.timer_editor.hours,
+                "minutes" => &mut data.timer_editor.minutes,
+                _ => &mut data.timer_editor.seconds,
+            };
+            *slot = if delta > 0 {
+                (*slot + 1).min(max)
+            } else {
+                slot.saturating_sub(1)
+            };
+        });
+    };
+    view! {
+        <div class="flex flex-col items-center gap-1">
+            <button type="button" class="btn btn-xs" on:click=move |_| step(1)>"+"</button>
+            <div class="text-2xl font-bold" style="font-variant-numeric: tabular-nums;">
+                {move || format!("{:02}", value())}
+            </div>
+            <button type="button" class="btn btn-xs" on:click=move |_| step(-1)>"-"</button>
+            <span class="text-xs opacity-60">{label}</span>
+        </div>
+    }
+}
+
+#[component]
+pub fn StopwatchPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+
+    view! {
+        <div class="mx-auto w-full max-w-2xl px-4 py-4">
+            <h1 class="text-2xl font-bold mb-4">"Stopwatch"</h1>
+            <div class="card bg-base-200 shadow-sm mb-4">
+                <div class="card-body items-center gap-4">
+                    <div class="stopwatch-face">
+                        {move || {
+                            let now = store.fast_now.get();
+                            let elapsed = store.data.with(|data| data.stopwatch.elapsed_ms(now));
+                            untamo_core::domain::format_stopwatch(elapsed)
+                        }}
+                    </div>
+                    <div class="flex items-center justify-center gap-2 flex-wrap">
+                        {move || {
+                            let running = store.data.with(|data| data.stopwatch.running);
+                            let has_progress = store.data.with(|data| {
+                                data.stopwatch.elapsed_ms(store.fast_now.get_untracked()) > 0
+                                    || !data.stopwatch.laps.is_empty()
+                            });
+                            if running {
+                                view! {
+                                    <button class="btn btn-sm" on:click=move |_| store.stopwatch_lap()>"Lap"</button>
+                                    <button class="btn btn-error btn-sm" on:click=move |_| store.stopwatch_stop()>"Stop"</button>
+                                }.into_any()
+                            } else {
+                                view! {
+                                    <button class="btn btn-success btn-sm" on:click=move |_| store.stopwatch_start()>
+                                        {if has_progress { "Resume" } else { "Start" }}
+                                    </button>
+                                    {has_progress.then(|| view! {
+                                        <button class="btn btn-sm" on:click=move |_| store.stopwatch_reset()>"Reset"</button>
+                                    })}
+                                }.into_any()
+                            }
+                        }}
+                    </div>
+                    <div class="flex items-center gap-2 w-full">
+                        <input class="input input-bordered flex-1" type="text" placeholder="Session title"
+                            prop:value=move || store.data.with(|data| data.stopwatch.title.clone())
+                            on:input=move |ev| store.data.update(|data| data.stopwatch.title = input_value(&ev)) />
+                        <button class="btn btn-primary"
+                            disabled=move || {
+                                let now = store.fast_now.get();
+                                store.data.with(|data| {
+                                    data.stopwatch.running
+                                        || data.stopwatch.elapsed_ms(now) == 0
+                                })
+                            }
+                            on:click=move |_| {
+                                let now = js_sys::Date::now() as i64;
+                                let (title, laps, elapsed) = store.data.with(|data| {
+                                    let elapsed = data.stopwatch.elapsed_ms(now);
+                                    let title = if data.stopwatch.title.trim().is_empty() {
+                                        format!("Timer {}", Local::now().format("%Y-%m-%d %H:%M"))
+                                    } else {
+                                        data.stopwatch.title.trim().to_owned()
+                                    };
+                                    let mut laps = data.stopwatch.laps.clone();
+                                    if laps.is_empty() && elapsed > 0 {
+                                        laps.push(elapsed);
+                                    }
+                                    (title, laps, elapsed)
+                                });
+                                if elapsed > 0 {
+                                    let timer = Timer::new_stopwatch(title, laps, now);
+                                    store.create_timer(timer);
+                                    store.stopwatch_reset();
+                                }
+                            }>
+                            "Save"
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card bg-base-200 shadow-sm mb-4">
+                <div class="card-body">
+                    <h2 class="font-semibold text-base">"Current Laps"</h2>
+                    {move || {
+                        let laps = store.data.with(|data| data.stopwatch.laps.clone());
+                        if laps.is_empty() {
+                            view! { <p class="text-sm opacity-60">"Tap Lap while running to record split times."</p> }.into_any()
+                        } else {
+                            view! {
+                                <div class="flex flex-col gap-2">
+                                    {laps.iter().enumerate().rev().map(|(index, lap)| {
+                                        let split = untamo_core::domain::lap_split(&laps, index);
+                                        view! {
+                                            <div class="flex justify-between text-sm">
+                                                <span class="font-semibold">{format!("Lap {}", index + 1)}</span>
+                                                <span class="opacity-70">
+                                                    {format!("{}  +{}", untamo_core::domain::format_stopwatch(*lap), untamo_core::domain::format_stopwatch(split))}
+                                                </span>
+                                            </div>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            }.into_any()
+                        }
+                    }}
+                </div>
+            </div>
+
+            <div class="card bg-base-200 shadow-sm mb-8">
+                <div class="card-body">
+                    <h2 class="font-semibold text-base">"Saved Stopwatch Sessions"</h2>
+                    {move || {
+                        let timers: Vec<Timer> = store.data.with(|data| {
+                            data.state
+                                .timers
+                                .iter()
+                                .filter(|timer| timer.kind == TimerKind::Stopwatch)
+                                .cloned()
+                                .collect()
+                        });
+                        if timers.is_empty() {
+                            view! { <p class="text-sm opacity-60">"No saved stopwatch sessions yet."</p> }.into_any()
+                        } else {
+                            view! {
+                                <div class="flex flex-col gap-2">
+                                    {timers.into_iter().map(|timer| {
+                                        let title = if timer.title.trim().is_empty() {
+                                            "Timer".to_owned()
+                                        } else {
+                                            timer.title.clone()
+                                        };
+                                        let total = timer.laps.last().copied().unwrap_or(0);
+                                        let id_delete = timer.id.clone();
+                                        view! {
+                                            <div class="flex items-center justify-between gap-2">
+                                                <div>
+                                                    <div class="font-semibold text-sm">{title}</div>
+                                                    <div class="text-xs opacity-60">
+                                                        {format!("{} laps · {}", timer.laps.len(), untamo_core::domain::format_stopwatch(total))}
+                                                    </div>
+                                                </div>
+                                                <div class="flex gap-1">
+                                                    <button class="btn btn-xs" on:click=move |_| store.stopwatch_load(&timer)>"Load"</button>
+                                                    <button class="btn btn-xs btn-error" on:click=move |_| store.delete_timer(id_delete.clone())>"Delete"</button>
+                                                </div>
+                                            </div>
+                                        }
+                                    }).collect_view()}
+                                </div>
+                            }.into_any()
+                        }
+                    }}
+                </div>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+pub fn TimersPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+
+    view! {
+        <div class="mx-auto w-full max-w-2xl px-4 py-4">
+            <h1 class="text-2xl font-bold mb-4">"Timers"</h1>
+            <div class="card bg-base-200 shadow-sm mb-4">
+                <div class="card-body">
+                    <h2 class="font-semibold text-base">"New Countdown Timer"</h2>
+                    <input class="input input-bordered w-full" type="text" placeholder="Timer title (optional)"
+                        prop:value=move || store.data.with(|data| data.timer_editor.title.clone())
+                        on:input=move |ev| store.data.update(|data| data.timer_editor.title = input_value(&ev)) />
+                    <div class="flex items-center justify-center gap-2 my-2">
+                        <TimerSpinbox label="Hours" field="hours" max=99 />
+                        <span class="text-2xl font-bold opacity-60">":"</span>
+                        <TimerSpinbox label="Minutes" field="minutes" max=59 />
+                        <span class="text-2xl font-bold opacity-60">":"</span>
+                        <TimerSpinbox label="Seconds" field="seconds" max=59 />
+                    </div>
+                    <button class="btn btn-success"
+                        disabled=move || store.data.with(|data| data.timer_editor.duration_ms() == 0)
+                        on:click=move |_| {
+                            let now = js_sys::Date::now() as i64;
+                            let (title, duration) = store.data.with(|data| {
+                                let title = if data.timer_editor.title.trim().is_empty() {
+                                    format!("Timer {}", Local::now().format("%Y-%m-%d %H:%M"))
+                                } else {
+                                    data.timer_editor.title.trim().to_owned()
+                                };
+                                (title, data.timer_editor.duration_ms())
+                            });
+                            if duration > 0 {
+                                store.create_timer(Timer::new_countdown(title, duration, true, now));
+                                store.data.update(|data| data.timer_editor.title.clear());
+                            }
+                        }>
+                        "Start Timer"
+                    </button>
+                </div>
+            </div>
+
+            {move || {
+                let now = store.fast_now.get();
+                let timers: Vec<Timer> = store.data.with(|data| {
+                    data.state
+                        .timers
+                        .iter()
+                        .filter(|timer| timer.is_countdown())
+                        .cloned()
+                        .collect()
+                });
+                if timers.is_empty() {
+                    view! { <p class="text-sm opacity-60 text-center">"No countdown timers yet. Create one above."</p> }.into_any()
+                } else {
+                    view! {
+                        <div class="flex flex-col gap-2 mb-8">
+                            {timers.into_iter().map(|timer| {
+                                let title = if timer.title.trim().is_empty() {
+                                    "Timer".to_owned()
+                                } else {
+                                    timer.title.clone()
+                                };
+                                let remaining = timer.remaining_at(now);
+                                let finished = !timer.running && remaining == 0 && timer.duration_ms > 0;
+                                let fraction = if timer.duration_ms > 0 {
+                                    (remaining as f64 / timer.duration_ms as f64).clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                let status = if finished {
+                                    "Finished".to_owned()
+                                } else if timer.running {
+                                    format!("{} remaining", untamo_core::domain::format_countdown(remaining))
+                                } else {
+                                    format!("Paused · {}", untamo_core::domain::format_countdown(remaining))
+                                };
+                                let id_delete = timer.id.clone();
+                                let pause_timer = timer.clone();
+                                let resume_timer = timer.clone();
+                                let reset_timer = timer.clone();
+                                view! {
+                                    <div class="card bg-base-200 shadow-sm">
+                                        <div class="card-body gap-2">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <div>
+                                                    <div class="font-semibold text-sm">{title}</div>
+                                                    <div class=move || if finished { "text-2xl font-bold text-error" } else { "text-2xl font-bold" }>
+                                                        {status}
+                                                    </div>
+                                                </div>
+                                                <div class="flex gap-1 flex-wrap justify-end">
+                                                    {if timer.running {
+                                                        view! {
+                                                            <button class="btn btn-xs" on:click=move |_| {
+                                                                let mut next = pause_timer.clone();
+                                                                next.pause_at(js_sys::Date::now() as i64);
+                                                                store.update_timer(next);
+                                                            }>"Pause"</button>
+                                                        }.into_any()
+                                                    } else if remaining > 0 {
+                                                        view! {
+                                                            <button class="btn btn-xs btn-success" on:click=move |_| {
+                                                                let mut next = resume_timer.clone();
+                                                                next.resume_at(js_sys::Date::now() as i64);
+                                                                store.update_timer(next);
+                                                            }>"Resume"</button>
+                                                        }.into_any()
+                                                    } else { ().into_any() }}
+                                                    <button class="btn btn-xs" on:click=move |_| {
+                                                        let mut next = reset_timer.clone();
+                                                        next.reset_at(js_sys::Date::now() as i64);
+                                                        store.update_timer(next);
+                                                    }>"Reset"</button>
+                                                    <button class="btn btn-xs btn-error" on:click=move |_| store.delete_timer(id_delete.clone())>"Delete"</button>
+                                                </div>
+                                            </div>
+                                            <div class="timer-progress">
+                                                <div style=format!("width: {:.1}%;", fraction * 100.0)></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            }).collect_view()}
+                        </div>
+                    }.into_any()
+                }
             }}
         </div>
     }

@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use untamo_core::models::*;
 
 use super::color_picker::PickerState;
@@ -8,6 +10,8 @@ pub enum Route {
     Register,
     Welcome,
     Alarms,
+    Stopwatch,
+    Timers,
     Activate,
     Admin,
     Owner,
@@ -23,6 +27,8 @@ impl Route {
             Route::Register => "/register",
             Route::Welcome => "/welcome",
             Route::Alarms => "/alarms",
+            Route::Stopwatch => "/stopwatch",
+            Route::Timers => "/timers",
             Route::Activate => "/activate",
             Route::Admin => "/admin",
             Route::Owner => "/owner",
@@ -275,6 +281,89 @@ pub struct PushUi {
     pub config_error: Option<String>,
     pub android: Option<AndroidPushStatus>,
     pub last_status_poll_ms: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StopwatchUi {
+    pub running: bool,
+    pub started_at: Option<Instant>,
+    pub elapsed_ms: u64,
+    pub laps: Vec<u64>,
+    pub title: String,
+}
+
+impl StopwatchUi {
+    pub fn elapsed_ms(&self) -> u64 {
+        self.elapsed_ms
+            + self
+                .started_at
+                .map(|started| started.elapsed().as_millis() as u64)
+                .unwrap_or(0)
+    }
+
+    pub fn start(&mut self) {
+        if !self.running {
+            self.running = true;
+            self.started_at = Some(Instant::now());
+        }
+    }
+
+    pub fn stop(&mut self) {
+        if self.running {
+            self.elapsed_ms = self.elapsed_ms();
+            self.running = false;
+            self.started_at = None;
+        }
+    }
+
+    pub fn lap(&mut self) {
+        let elapsed = self.elapsed_ms();
+        if elapsed > 0 {
+            self.laps.push(elapsed);
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.running = false;
+        self.started_at = None;
+        self.elapsed_ms = 0;
+        self.laps.clear();
+        self.title.clear();
+    }
+
+    pub fn load(&mut self, timer: &Timer) {
+        self.running = false;
+        self.started_at = None;
+        self.elapsed_ms = timer.laps.last().copied().unwrap_or(0);
+        self.laps = timer.laps.clone();
+        self.title = timer.title.clone();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct TimerEditorUi {
+    pub title: String,
+    pub hours: u64,
+    pub minutes: u64,
+    pub seconds: u64,
+}
+
+impl Default for TimerEditorUi {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            hours: 0,
+            minutes: 5,
+            seconds: 0,
+        }
+    }
+}
+
+impl TimerEditorUi {
+    pub fn duration_ms(&self) -> u64 {
+        (self.hours.saturating_mul(3600) + self.minutes.saturating_mul(60) + self.seconds)
+            .saturating_mul(1000)
+    }
 }
 
 #[derive(Clone, Debug, Default, serde::Deserialize)]

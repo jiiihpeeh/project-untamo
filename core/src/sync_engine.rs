@@ -43,6 +43,7 @@ pub fn apply_update(
     state.user = update.user;
     state.alarms = PersistedState::unique_alarms(update.alarms);
     state.devices = PersistedState::unique_devices(update.devices);
+    state.timers = update.timers;
     if devices_were_empty {
         state.viewable_devices = state
             .devices
@@ -356,6 +357,7 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
         user,
         alarms: server_alarms,
         devices,
+        timers,
     } = update;
     let merged = merge_server_alarms(local_alarms, server_alarms);
     apply_update(
@@ -364,6 +366,7 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
             user,
             alarms: Vec::new(),
             devices,
+            timers,
         },
         colors,
     );
@@ -536,6 +539,7 @@ mod tests {
                 },
                 alarms: vec![alarm("alarm-1", "Wake")],
                 devices: vec![device("dev-1", "Phone"), device("dev-2", "Tablet")],
+                timers: vec![],
             },
             Some(colors),
         );
@@ -561,6 +565,7 @@ mod tests {
                 user: UserInfo::default(),
                 alarms: vec![],
                 devices: vec![device("dev-1", "Phone")],
+                timers: vec![],
             },
             None,
         );

@@ -244,6 +244,10 @@ mod tests {
                 device_name: "Phone".to_owned(),
                 device_type: DeviceType::Phone,
             }],
+            timers: vec![
+                Timer::new_stopwatch("Saved", vec![1000, 2500], 123),
+                Timer::new_countdown("Tea", 180_000, true, 456),
+            ],
         };
         let expected = serde_json::to_value(&update).unwrap();
         let cbor = encode_cbor(&update).unwrap();
@@ -402,6 +406,23 @@ mod tests {
             ("deviceDelete", json!("dev-1")),
             (
                 "timerAdd",
+                json!({ "id": "timer-1", "title": "Timer", "laps": [1000, 2000] }),
+            ),
+            (
+                "timerAdd",
+                json!({
+                    "id": "timer-2",
+                    "title": "Tea",
+                    "kind": "countdown",
+                    "durationMs": 180000,
+                    "remainingMs": 120000,
+                    "running": true,
+                    "endsAt": 1700000120000i64,
+                    "updated": 1700000000000i64
+                }),
+            ),
+            (
+                "timerUpdate",
                 json!({ "id": "timer-1", "title": "Timer", "laps": [1000, 2000] }),
             ),
             ("timerDelete", json!("timer-1")),
