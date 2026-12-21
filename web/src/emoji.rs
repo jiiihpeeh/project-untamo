@@ -268,13 +268,27 @@ fn search_entries(categories: &[EmojiCategory], needle: &str) -> Vec<EmojiEntry>
 }
 
 fn scroll_to_category(id: &str) {
-    let target_id = format!("em-category-{id}");
-    if let Some(element) = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.get_element_by_id(&target_id))
-    {
-        element.scroll_into_view();
-    }
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    let Some(picker) = document.query_selector(".em-picker").ok().flatten() else {
+        return;
+    };
+    let Some(scroll) = picker
+        .query_selector(".em-scroll")
+        .ok()
+        .flatten()
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+    else {
+        return;
+    };
+    let Some(category) = document.get_element_by_id(&format!("em-category-{id}")) else {
+        return;
+    };
+    let scroll_rect = scroll.get_bounding_client_rect();
+    let category_rect = category.get_bounding_client_rect();
+    let top = scroll.scroll_top() as f64 + (category_rect.top() - scroll_rect.top());
+    scroll.set_scroll_top(top.round().max(0.0) as i32);
 }
 
 fn render_emoji_button(
