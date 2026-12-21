@@ -7,6 +7,7 @@ use untamo_core::domain::{format_countdown, format_stopwatch, lap_split};
 use untamo_core::models::{Device, SessionStatus, Timer, TimerKind};
 
 use crate::app::{AppEvent, UntamoApp};
+use crate::platform::SaveExportOutcome;
 use crate::ui::icons::{self, Icon};
 use crate::ui::state::ToastKind;
 use crate::ui::theme::{self, Palette};
@@ -93,20 +94,33 @@ impl UntamoApp {
         filename: &str,
         filter_label: &str,
         extension: &str,
+        mime_type: &str,
         bytes: &[u8],
     ) {
-        match crate::platform::save_export_file(filename, filter_label, extension, bytes) {
-            Ok(Some(path)) => self.notify(
-                ToastKind::Success,
-                "Stopwatch",
-                format!("Exported to {}", path.display()),
-            ),
-            Ok(None) => {}
+        match crate::platform::save_export_file(filename, filter_label, extension, mime_type, bytes)
+        {
+            Ok(outcome) => self.handle_save_export_result(outcome),
             Err(error) => self.notify(
                 ToastKind::Error,
                 "Stopwatch",
                 format!("Export failed: {error}"),
             ),
+        }
+    }
+
+    pub(crate) fn handle_save_export_result(&mut self, outcome: SaveExportOutcome) {
+        match outcome {
+            SaveExportOutcome::Saved(location) => self.notify(
+                ToastKind::Success,
+                "Stopwatch",
+                format!("Exported to {location}"),
+            ),
+            SaveExportOutcome::Failed(error) => self.notify(
+                ToastKind::Error,
+                "Stopwatch",
+                format!("Export failed: {error}"),
+            ),
+            SaveExportOutcome::Cancelled | SaveExportOutcome::Pending => {}
         }
     }
 
@@ -566,7 +580,13 @@ impl UntamoApp {
             match export {
                 StopwatchExport::Csv => {
                     let csv = untamo_core::domain::stopwatch_csv(&timers);
-                    self.save_export_file("untamo-stopwatch.csv", "CSV", "csv", csv.as_bytes());
+                    self.save_export_file(
+                        "untamo-stopwatch.csv",
+                        "CSV",
+                        "csv",
+                        "text/csv",
+                        csv.as_bytes(),
+                    );
                 }
                 StopwatchExport::Xlsx => {
                     let bytes = untamo_core::domain::stopwatch_xlsx(&timers);
@@ -574,6 +594,7 @@ impl UntamoApp {
                         "untamo-stopwatch.xlsx",
                         "Excel Workbook",
                         "xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         &bytes,
                     );
                 }

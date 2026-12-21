@@ -1,6 +1,7 @@
 package com.untamo.app
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.ClipData
@@ -12,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.InputType
 import android.view.WindowManager
@@ -41,6 +43,13 @@ class MainActivity : GameActivity() {
     }
 
     private var lastImePassword: Boolean? = null
+    private var pendingExportBytes: ByteArray? = null
+    private var pendingExportFilename: String? = null
+
+    private val exportSaveLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            finishExportSave(result.resultCode, result.data)
+        }
 
     private val cameraPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -76,6 +85,8 @@ class MainActivity : GameActivity() {
     private external fun nativeOnAlarmLaunch(alarmId: String)
 
     private external fun nativeOnPermissionStatus(statusJson: String)
+
+    private external fun nativeOnExportSaveResult(result: String, location: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -341,6 +352,77 @@ class MainActivity : GameActivity() {
     fun requestCameraPermission() {
         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
     }
+
+    fun saveExportFile(filename: String, mimeType: String, bytes: ByteArray) {
+        runOnUiThread {
+            if (pendingExportBytes != null) {
+                nativeOnExportSaveResult("error", "Another export is already in progress")
+                return@runOnUiThread
+            }
+            pendingExportBytes = bytes
+            pendingExportFilename = filename
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mimeType
+                putExtra(Intent.EXTRA_TITLE, filename)
+            }
+            try {
+                exportSaveLauncher.launch(intent)
+            } catch (err: Throwable) {
+                pendingExportBytes = null
+                pendingExportFilename = null
+                nativeOnExportSaveResult("error", err.message ?: "Could not open save dialog")
+            }
+        }
+    }
+
+    private fun finishExportSave(resultCode: Int, data: Intent?) {
+        val bytes = pendingExportBytes
+        val filename = pendingExportFilename ?: "untamo-export"
+        pendingExportBytes = null
+        pendingExportFilename = null
+        if (resultCode != Activity.RESULT_OK) {
+            nativeOnExportSaveResult("cancelled", "")
+            return
+        }
+        val uri = data?.data
+        if (uri == null) {
+            nativeOnExportSaveResult("cancelled", "")
+            return
+        }
+        if (bytes == null) {
+            nativeOnExportSaveResult("error", "Export data is no longer available")
+            return
+        }
+        try {
+            val stream = contentResolver.openOutputStream(uri, "w")
+                ?: throw IllegalStateException("Could not open the selected file")
+            stream.use { output ->
+                output.write(bytes)
+                output.flush()
+            }
+            val name = exportDisplayName(uri) ?: filename
+            nativeOnExportSaveResult("saved", name)
+        } catch (err: Throwable) {
+            nativeOnExportSaveResult("error", err.message ?: "Could not write export file")
+        }
+    }
+
+    private fun exportDisplayName(uri: Uri): String? =
+        try {
+            contentResolver
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (!cursor.moveToFirst()) {
+                        null
+                    } else {
+                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (index >= 0) cursor.getString(index) else null
+                    }
+                }
+        } catch (_: Throwable) {
+            null
+        }
 
     fun playAudio(track: String, bytes: ByteArray, volume: Float, repeat: Boolean) {
         AudioPlaybackService.start(this, track, bytes, volume, repeat)

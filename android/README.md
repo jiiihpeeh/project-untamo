@@ -201,6 +201,11 @@ open.
 - Storage: Rust receives the app's internal files directory via
   `AndroidApp::internal_data_path` and stores state/audio under
   `files/untamo-egui/`.
+- Exports: `saveExportFile(filename, mimeType, bytes)` launches Android's
+  Storage Access Framework (`ACTION_CREATE_DOCUMENT`), writes the CSV/XLSX
+  bytes to the chosen content URI, and reports the result back through
+  `nativeOnExportSaveResult`; Rust shows a success/failure toast. Cancel leaves
+  nothing written.
 
 ## Current status / limits
 

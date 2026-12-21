@@ -2688,6 +2688,9 @@ impl UntamoApp {
         if let Some(action) = crate::platform::take_android_alarm_action() {
             self.handle_android_alarm_action(ctx, action);
         }
+        if let Some(outcome) = crate::platform::take_save_export_result() {
+            self.handle_save_export_result(outcome);
+        }
         if let Some(alarm_id) = crate::platform::take_launch_alarm()
             && !self.state.token.is_empty()
             && self.session != SessionStatus::NotValid

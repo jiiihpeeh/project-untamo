@@ -29,6 +29,14 @@ pub struct AndroidPermissionStatus {
     pub battery_unrestricted: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveExportOutcome {
+    Saved(String),
+    Cancelled,
+    Failed(String),
+    Pending,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     Toggle,
@@ -78,6 +86,7 @@ mod android {
     static LAUNCH_ALARM_ID: Mutex<Option<String>> = Mutex::new(None);
     static ALARM_ACTION: Mutex<Option<super::AndroidAlarmAction>> = Mutex::new(None);
     static PERMISSION_STATUS: Mutex<Option<String>> = Mutex::new(None);
+    static EXPORT_SAVE_RESULTS: Mutex<Vec<super::SaveExportOutcome>> = Mutex::new(Vec::new());
 
     static TOP: AtomicU32 = AtomicU32::new(0);
     static BOTTOM: AtomicU32 = AtomicU32::new(0);
@@ -261,6 +270,36 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_MainActivity_nativeOnExportSaveResult(
+        mut env: JNIEnv,
+        _this: JObject,
+        result: JString,
+        location: JString,
+    ) {
+        let result: String = env
+            .get_string(&result)
+            .map(|value| value.into())
+            .unwrap_or_default();
+        let location: String = env
+            .get_string(&location)
+            .map(|value| value.into())
+            .unwrap_or_default();
+        let outcome = match result.as_str() {
+            "saved" => super::SaveExportOutcome::Saved(location),
+            "cancelled" => super::SaveExportOutcome::Cancelled,
+            _ => super::SaveExportOutcome::Failed(if location.is_empty() {
+                "Export failed".to_owned()
+            } else {
+                location
+            }),
+        };
+        if let Ok(mut queue) = EXPORT_SAVE_RESULTS.lock() {
+            queue.push(outcome);
+        }
+        request_repaint();
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeComputeNextAlarm(
         mut env: JNIEnv,
         _class: JClass,
@@ -314,22 +353,59 @@ mod android {
 
     pub(super) fn save_export_file(
         filename: &str,
+        mime_type: &str,
         bytes: &[u8],
-    ) -> Result<Option<std::path::PathBuf>, String> {
+    ) -> Result<super::SaveExportOutcome, String> {
         let app = ANDROID_APP
             .lock()
             .ok()
             .and_then(|slot| slot.as_ref().cloned())
             .ok_or_else(|| "Android app is not ready".to_owned())?;
-        let base = app
-            .external_data_path()
-            .or_else(|| app.internal_data_path())
-            .ok_or_else(|| "No app data directory available".to_owned())?;
-        let dir = base.join("exports");
-        std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-        let path = dir.join(filename);
-        std::fs::write(&path, bytes).map_err(|err| err.to_string())?;
-        Ok(Some(path))
+        let filename = filename.to_owned();
+        let mime_type = mime_type.to_owned();
+        let bytes = bytes.to_vec();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let callback_app = app.clone();
+        app.run_on_java_main_thread(Box::new(move || {
+            let result = (|| -> jni::errors::Result<()> {
+                let vm = unsafe {
+                    jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
+                }?;
+                let mut env = vm.attach_current_thread()?;
+                let activity_ptr = callback_app.activity_as_ptr() as jobject;
+                let activity = unsafe { JObject::from_raw(activity_ptr) };
+                let jfilename = env.new_string(&filename)?;
+                let jmime = env.new_string(&mime_type)?;
+                let jbytes = env.byte_array_from_slice(&bytes)?;
+                env.call_method(
+                    &activity,
+                    "saveExportFile",
+                    "(Ljava/lang/String;Ljava/lang/String;[B)V",
+                    &[
+                        JValue::Object(&jfilename),
+                        JValue::Object(&jmime),
+                        JValue::Object(&jbytes),
+                    ],
+                )?;
+                Ok(())
+            })();
+            let _ = tx.send(result.map_err(|err| err.to_string()));
+        }));
+        match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(Ok(())) => Ok(super::SaveExportOutcome::Pending),
+            Ok(Err(error)) => Err(format!("Could not open save dialog: {error}")),
+            Err(_) => Err("Could not open save dialog".to_owned()),
+        }
+    }
+
+    pub(super) fn take_export_save_result() -> Option<super::SaveExportOutcome> {
+        EXPORT_SAVE_RESULTS.lock().ok().and_then(|mut queue| {
+            if queue.is_empty() {
+                None
+            } else {
+                Some(queue.remove(0))
+            }
+        })
     }
 
     pub(super) fn request_camera_permission() {
@@ -1144,8 +1220,9 @@ pub fn save_export_file(
     filename: &str,
     filter_label: &str,
     extension: &str,
+    _mime_type: &str,
     bytes: &[u8],
-) -> Result<Option<std::path::PathBuf>, String> {
+) -> Result<SaveExportOutcome, String> {
     let mut dialog = rfd::FileDialog::new()
         .set_title("Save Stopwatch Export")
         .add_filter(filter_label, &[extension])
@@ -1154,13 +1231,13 @@ pub fn save_export_file(
         dialog = dialog.set_directory(dir);
     }
     let Some(mut path) = dialog.save_file() else {
-        return Ok(None);
+        return Ok(SaveExportOutcome::Cancelled);
     };
     if path.extension().is_none() {
         path.set_extension(extension);
     }
     std::fs::write(&path, bytes).map_err(|err| err.to_string())?;
-    Ok(Some(path))
+    Ok(SaveExportOutcome::Saved(path.display().to_string()))
 }
 
 #[cfg(target_os = "android")]
@@ -1168,7 +1245,19 @@ pub fn save_export_file(
     filename: &str,
     _filter_label: &str,
     _extension: &str,
+    mime_type: &str,
     bytes: &[u8],
-) -> Result<Option<std::path::PathBuf>, String> {
-    android::save_export_file(filename, bytes)
+) -> Result<SaveExportOutcome, String> {
+    android::save_export_file(filename, mime_type, bytes)
+}
+
+pub fn take_save_export_result() -> Option<SaveExportOutcome> {
+    #[cfg(target_os = "android")]
+    {
+        android::take_export_save_result()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
 }

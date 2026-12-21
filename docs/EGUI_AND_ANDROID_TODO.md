@@ -203,7 +203,9 @@ sender (disabled unless configured).
   `/api/timer`, `/api/timer/{id}`) and WebSocket `timerAdd`/`timerUpdate`/
   `timerDelete` broadcasts. Timers carry a `devices` selection and show a
   finished-timer popup; stopwatch sessions export as CSV or XLSX (local writer
-  in egui, frontend CSV and `/api/stopwatch/export.xlsx` in web).
+  in egui, frontend CSV and `/api/stopwatch/export.xlsx` in web) through native
+  save dialogs on desktop, File System Access save picker on web, and SAF
+  `ACTION_CREATE_DOCUMENT` on Android.
 - No MongoDB support (already dropped in `backend/`).
 - No web/WASM egui build required.
 - No push for the web or desktop frontends; they keep their existing

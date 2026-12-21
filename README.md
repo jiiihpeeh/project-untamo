@@ -113,7 +113,8 @@ same `untamo-egui`/`untamo-core` crates (wgpu Vulkan, edge-to-edge insets, IME
 bridge, Back handling, runtime camera permission, Camera2 preview, Media3
 ExoPlayer Opus audio with foreground playback notification, exact AlarmManager
 scheduling with background alarm firing/deep-link into PlayAlarm, remote alarm
-Snooze/Stop notification actions, permission onboarding, always-available
+Snooze/Stop notification actions, SAF save dialogs for stopwatch CSV/XLSX
+exports, permission onboarding, always-available
 baseline WorkManager sync/offline queue, and opt-in Background sync via FCM with
 WorkManager keepalive/headless snapshot sync). `backend` includes an integrated
 push bridge/FCM HTTP v1 server when `AUTOPUSH_FCM_CREDENTIALS` is configured (or
