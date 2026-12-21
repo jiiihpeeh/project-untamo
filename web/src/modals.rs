@@ -1041,16 +1041,16 @@ fn TimePickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
     }
 }
 
-const HOUR_RULER_HEIGHT: f64 = 132.0;
+const HOUR_RULER_WIDTH: f64 = 236.0;
 const HOUR_RULER_STEP: f64 = 26.0;
 
 fn hour_ruler_offset(ev: &web_sys::MouseEvent) -> Option<f64> {
     let target = ev.current_target()?;
     let element = target.dyn_into::<web_sys::Element>().ok()?;
     let rect = element.get_bounding_client_rect();
-    let height = rect.height().max(1.0);
-    let y = (ev.client_y() as f64 - rect.top()) * (HOUR_RULER_HEIGHT / height);
-    Some(y - HOUR_RULER_HEIGHT / 2.0)
+    let width = rect.width().max(1.0);
+    let x = (ev.client_x() as f64 - rect.left()) * (HOUR_RULER_WIDTH / width);
+    Some(x - HOUR_RULER_WIDTH / 2.0)
 }
 
 fn apply_timer_digit(
@@ -1082,11 +1082,11 @@ fn apply_timer_digit(
 #[component]
 fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
     let dragging = RwSignal::new(false);
-    let last_y = RwSignal::new(0.0f64);
+    let last_x = RwSignal::new(0.0f64);
     let on_mousedown = move |ev: web_sys::MouseEvent| {
         ev.prevent_default();
         dragging.set(true);
-        last_y.set(ev.client_y() as f64);
+        last_x.set(ev.client_x() as f64);
         if let Some(offset) = hour_ruler_offset(&ev) {
             value.update(|v| *v = (*v + offset / HOUR_RULER_STEP).max(0.0).round());
         }
@@ -1095,9 +1095,9 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
         if !dragging.get_untracked() {
             return;
         }
-        let y = ev.client_y() as f64;
-        let delta = y - last_y.get_untracked();
-        last_y.set(y);
+        let x = ev.client_x() as f64;
+        let delta = x - last_x.get_untracked();
+        last_x.set(x);
         if delta != 0.0 {
             value.update(|v| *v = (*v - delta / HOUR_RULER_STEP).max(0.0));
         }
@@ -1130,13 +1130,12 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
     let ticks = move || {
         let current = value.get();
         let base = current.round() as i64;
-        let first = (base - 6).max(0);
-        let last = base + 6;
+        let first = (base - 10).max(0);
+        let last = base + 10;
         (first..=last)
             .map(|tick| {
-                let y = HOUR_RULER_HEIGHT / 2.0 + (tick as f64 - current) * HOUR_RULER_STEP;
-                let y_attr = format!("{y:.2}");
-                let y_text = format!("{:.2}", y + 4.0);
+                let x = HOUR_RULER_WIDTH / 2.0 + (tick as f64 - current) * HOUR_RULER_STEP;
+                let x_attr = format!("{x:.2}");
                 let label = format!("{tick:02}");
                 let selected = tick == base;
                 let fill = if selected {
@@ -1147,9 +1146,9 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
                 let weight = if selected { "700" } else { "400" };
                 view! {
                     <g>
-                        <text x="44" y=y_text text-anchor="middle" font-size="12"
+                        <text x=x_attr.clone() y="20" text-anchor="middle" font-size="12"
                             font-weight=weight fill=fill>{label}</text>
-                        <line x1="80" x2="88" y1=y_attr.clone() y2=y_attr
+                        <line x1=x_attr.clone() x2=x_attr y1="36" y2="58"
                             stroke=fill stroke-width="1.5" />
                     </g>
                 }
@@ -1157,7 +1156,7 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
             .collect_view()
     };
     view! {
-        <svg class="infinite-hour-ruler" width="96" height="132" viewBox="0 0 96 132"
+        <svg class="infinite-hour-ruler" width="236" height="68" viewBox="0 0 236 68"
             role="slider" aria-label="Hours" aria-valuemin="0"
             aria-valuenow=move || format!("{:.0}", value.get().round().max(0.0))
             on:mousedown=on_mousedown
@@ -1165,11 +1164,11 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
             on:mouseup=on_mouseup
             on:mouseleave=on_mouseleave
             on:wheel=on_wheel>
-            <rect x="0" y="0" width="96" height="132" rx="8" fill="var(--color-base-200)" />
-            <rect class="ruler-band" x="10" y="52" width="76" height="28" rx="6" />
+            <rect x="0" y="0" width="236" height="68" rx="8" fill="var(--color-base-200)" />
+            <rect class="ruler-band" x="101" y="10" width="34" height="48" rx="6" />
             {ticks}
-            <line class="ruler-center" x1="4" x2="14" y1="66" y2="66" />
-            <line class="ruler-center" x1="82" x2="92" y1="66" y2="66" />
+            <line class="ruler-center" x1="118" x2="118" y1="4" y2="14" />
+            <line class="ruler-center" x1="118" x2="118" y1="54" y2="64" />
         </svg>
     }
 }
@@ -1308,7 +1307,7 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8)
                 }>
                     <div class="flex flex-col items-center gap-1 mb-3">
                         <span class="text-xs opacity-60">"Hours"</span>
-                        <div class="clock-center">
+                        <div class="flex items-center justify-center gap-3">
                             <button type="button"
                                 class=move || if focus.get() == 0 {
                                     "clock-value clock-value-button active"
@@ -1319,28 +1318,8 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8)
                                     focus.set(0);
                                     digits.set(String::new());
                                 }>{display_hours}</button>
-                            <div class="clock-stepper">
-                                <button type="button" class="clock-arrow-btn" aria-label="Increase hours"
-                                    on:click=move |_| {
-                                        focus.set(0);
-                                        digits.set(String::new());
-                                        hours.update(|hour| *hour = hour.round().max(0.0) + 1.0);
-                                    }>
-                                    <LucideIcon icon=Icon::ChevronUp size=16 />
-                                </button>
-                                <button type="button" class="clock-arrow-btn" aria-label="Decrease hours"
-                                    on:click=move |_| {
-                                        focus.set(0);
-                                        digits.set(String::new());
-                                        hours.update(|hour| {
-                                            *hour = (hour.round().max(0.0) - 1.0).max(0.0);
-                                        });
-                                    }>
-                                    <LucideIcon icon=Icon::ChevronDown size=16 />
-                                </button>
-                            </div>
+                            <InfiniteHourRuler value=hours />
                         </div>
-                        <InfiniteHourRuler value=hours />
                     </div>
                     <table class="clock-table">
                         <tbody>

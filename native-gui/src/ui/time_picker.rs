@@ -296,8 +296,8 @@ fn minute_control(ui: &mut Ui, p: &Palette, value: &mut f32, suffix: Option<&str
 }
 
 const HOUR_RULER_STEP: f32 = 26.0;
-const HOUR_RULER_WIDTH: f32 = 96.0;
-const HOUR_RULER_HEIGHT: f32 = 132.0;
+const HOUR_RULER_WIDTH: f32 = 236.0;
+const HOUR_RULER_HEIGHT: f32 = 68.0;
 
 fn apply_picker_digit(
     digits: &mut String,
@@ -424,16 +424,47 @@ fn timer_unit_control(
     clicked
 }
 
-/// Infinite, non-circular vertical hour ruler aligned under the hour spinbox.
-/// Dragging up or scrolling increases the value without wrapping or clamping.
+fn timer_unit_input(
+    ui: &mut Ui,
+    p: &Palette,
+    value: &mut f32,
+    max: Option<u64>,
+    focused: bool,
+) -> bool {
+    let display = match max {
+        Some(max) => (*value).floor().clamp(0.0, max as f32) as u64,
+        None => (*value).round().max(0.0) as u64,
+    };
+    let label = format!("{display:02}");
+    let number = ui.add(
+        egui::Label::new(
+            RichText::new(label)
+                .font(theme::bold_font(32.0))
+                .color(p.base_content),
+        )
+        .sense(Sense::click()),
+    );
+    if focused && ui.is_rect_visible(number.rect) {
+        ui.painter().rect_stroke(
+            number.rect.expand(3.0),
+            egui::CornerRadius::same(5),
+            Stroke::new(1.5, p.primary),
+            egui::StrokeKind::Inside,
+        );
+    }
+    number.on_hover_cursor(egui::CursorIcon::Text).clicked()
+}
+
+/// Infinite, non-circular horizontal hour ruler placed next to the hour input.
+/// Dragging left or scrolling increases the value without wrapping or clamping.
 fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(HOUR_RULER_WIDTH, HOUR_RULER_HEIGHT),
         Sense::click_and_drag(),
     );
-    let center_y = rect.center().y;
+    let center_x = rect.center().x;
     if response.dragged() {
-        let delta = response.drag_delta().y;
+        let delta = response.drag_delta().x;
         if delta != 0.0 {
             *value = (*value - delta / HOUR_RULER_STEP).max(0.0);
         }
@@ -444,7 +475,7 @@ fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
     if response.clicked()
         && let Some(pos) = response.interact_pointer_pos()
     {
-        *value = (*value + (pos.y - center_y) / HOUR_RULER_STEP)
+        *value = (*value + (pos.x - center_x) / HOUR_RULER_STEP)
             .round()
             .max(0.0);
     }
@@ -464,35 +495,35 @@ fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
         }
     }
     if response.hovered() || response.dragged() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect_filled(rect, egui::CornerRadius::same(8), p.base_200);
         let band = egui::Rect::from_center_size(
             rect.center(),
-            egui::vec2((rect.width() - 20.0).max(0.0), 28.0),
+            egui::vec2(34.0, (rect.height() - 20.0).max(0.0)),
         );
         painter.rect_filled(band, egui::CornerRadius::same(6), p.base_300);
         let clipped = painter.with_clip_rect(rect);
         let center_value = value.round().max(0.0) as i64;
         let base = value.floor() as i64;
-        for tick in (base - 6).max(0)..=(base + 6) {
-            let y = center_y + (tick as f32 - *value) * HOUR_RULER_STEP;
-            if y < rect.top() - HOUR_RULER_STEP || y > rect.bottom() + HOUR_RULER_STEP {
+        for tick in (base - 10).max(0)..=(base + 10) {
+            let x = center_x + (tick as f32 - *value) * HOUR_RULER_STEP;
+            if x < rect.left() - HOUR_RULER_STEP || x > rect.right() + HOUR_RULER_STEP {
                 continue;
             }
             let selected = tick == center_value;
             let color = if selected { p.primary } else { p.muted_text() };
             clipped.line_segment(
                 [
-                    egui::pos2(rect.right() - 16.0, y),
-                    egui::pos2(rect.right() - 8.0, y),
+                    egui::pos2(x, rect.center().y + 2.0),
+                    egui::pos2(x, rect.bottom() - 10.0),
                 ],
                 Stroke::new(if selected { 2.0 } else { 1.5 }, color),
             );
             clipped.text(
-                egui::pos2(rect.center().x - 4.0, y),
+                egui::pos2(x, rect.top() + 20.0),
                 Align2::CENTER_CENTER,
                 format!("{tick:02}"),
                 theme::semibold_font(if selected { 15.0 } else { 12.0 }),
@@ -501,15 +532,15 @@ fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
         }
         clipped.line_segment(
             [
-                egui::pos2(rect.left() + 4.0, center_y),
-                egui::pos2(rect.left() + 14.0, center_y),
+                egui::pos2(center_x, rect.top() + 4.0),
+                egui::pos2(center_x, rect.top() + 14.0),
             ],
             Stroke::new(2.0, p.primary),
         );
         clipped.line_segment(
             [
-                egui::pos2(rect.right() - 14.0, center_y),
-                egui::pos2(rect.right() - 4.0, center_y),
+                egui::pos2(center_x, rect.bottom() - 14.0),
+                egui::pos2(center_x, rect.bottom() - 4.0),
             ],
             Stroke::new(2.0, p.primary),
         );
@@ -636,12 +667,26 @@ impl UntamoApp {
                             .color(p.muted_text()),
                     );
                     ui.add_space(4.0);
-                    if timer_unit_control(ui, p, &mut hours, None, focus == 0) {
-                        focus = 0;
-                        digits.clear();
-                    }
-                    ui.add_space(6.0);
-                    hour_ruler(ui, p, &mut hours);
+                    let hour_label = format!("{:02}", hours.round().max(0.0) as u64);
+                    let hour_label_w = ui
+                        .painter()
+                        .layout_no_wrap(hour_label, theme::bold_font(32.0), Color32::WHITE)
+                        .size()
+                        .x;
+                    let hour_row_w = hour_label_w + 12.0 + HOUR_RULER_WIDTH;
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(hour_row_w, HOUR_RULER_HEIGHT),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_width(hour_row_w);
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            if timer_unit_input(ui, p, &mut hours, None, focus == 0) {
+                                focus = 0;
+                                digits.clear();
+                            }
+                            hour_ruler(ui, p, &mut hours);
+                        },
+                    );
                     ui.add_space(14.0);
 
                     // Minutes / seconds keep the circular Set Time sliders.
