@@ -20,6 +20,179 @@ use crate::state::{
 use crate::ui::{input_checked, input_value, select_value};
 
 #[component]
+fn WheelMenu(
+    options: Vec<(String, String)>,
+    selected: Signal<String>,
+    on_select: Callback<String>,
+    #[prop(optional, into)] prefix: String,
+    #[prop(optional, into)] button_class: String,
+    #[prop(optional)] menu_capitalize: bool,
+) -> impl IntoView {
+    let open = RwSignal::new(false);
+    let last_wheel = RwSignal::new(0.0f64);
+    let options_display = options.clone();
+    let options_wheel = options.clone();
+    let options_list = options;
+    let display = move || {
+        let current = selected.get();
+        options_display
+            .iter()
+            .find(|(value, _)| value == &current)
+            .map(|(_, label)| label.clone())
+            .unwrap_or(current)
+    };
+    let on_wheel = move |ev: web_sys::WheelEvent| {
+        ev.prevent_default();
+        let now = js_sys::Date::now();
+        if now - last_wheel.get_untracked() < 200.0 {
+            return;
+        }
+        last_wheel.set(now);
+        let current = selected.get_untracked();
+        let Some(index) = options_wheel
+            .iter()
+            .position(|(value, _)| value == &current)
+        else {
+            return;
+        };
+        let next = if ev.delta_y() > 0.0 {
+            (index + 1 < options_wheel.len()).then_some(index + 1)
+        } else if ev.delta_y() < 0.0 {
+            index.checked_sub(1)
+        } else {
+            None
+        };
+        if let Some(next) = next {
+            on_select.run(options_wheel[next].0.clone());
+        }
+    };
+    view! {
+        <div class="w-full" on:wheel=on_wheel>
+            <button type="button"
+                class=format!("btn w-full flex justify-between items-center {button_class}")
+                aria-expanded=move || open.get().to_string()
+                on:click=move |_| open.update(|value| *value = !*value)>
+                <span>
+                    {move || {
+                        let value = display();
+                        if prefix.is_empty() { value } else { format!("{prefix}: {value}") }
+                    }}
+                </span>
+                <LucideIcon icon=Icon::ChevronDown size=14 />
+            </button>
+            {move || if open.get() {
+                let list = options_list.clone();
+                Some(view! {
+                    <ul class="menu p-1 shadow bg-base-100 rounded-box w-full mt-1"
+                        style=if menu_capitalize {
+                            "max-height: 220px; overflow-y: auto; text-transform: capitalize;"
+                        } else {
+                            "max-height: 220px; overflow-y: auto;"
+                        }>
+                        {list.into_iter().map(|(value, label)| {
+                            let value_select = value.clone();
+                            view! {
+                                <li>
+                                    <a href="#" on:click=move |ev| {
+                                        ev.prevent_default();
+                                        on_select.run(value_select.clone());
+                                        open.set(false);
+                                    }>{label}</a>
+                                </li>
+                            }
+                        }).collect_view()}
+                    </ul>
+                })
+            } else { None }}
+        </div>
+    }
+}
+
+thread_local! {
+    static TIME_WHEEL_STATE: RefCell<(f64, Vec<f64>)> = const { RefCell::new((0.0, Vec::new())) };
+}
+
+#[component]
+fn TimeSelector(#[prop(into)] on_open: Callback<()>) -> impl IntoView {
+    let store = expect_context::<Store>();
+    let clock24 = move || store.data.with(|data| data.state.clock24);
+    let display = move || {
+        let time = store.data.with(|data| data.editor.time);
+        if clock24() {
+            format!("{:02}:{:02}", time[0], time[1])
+        } else {
+            let (converted, _) = untamo_core::domain::formatting::time24h_to_time12h(time);
+            format!("{:02}:{:02}", converted[0], converted[1])
+        }
+    };
+    let suffix = move || {
+        let time = store.data.with(|data| data.editor.time);
+        let (_, suffix) = untamo_core::domain::formatting::time24h_to_time12h(time);
+        suffix
+    };
+    let on_wheel = move |ev: web_sys::WheelEvent| {
+        ev.prevent_default();
+        let now = js_sys::Date::now();
+        let delta = TIME_WHEEL_STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            if now - state.0 < 20.0 {
+                return 0i64;
+            }
+            state.0 = now;
+            state.1.retain(|stamp| now - *stamp < 150.0);
+            let recent = state.1.len();
+            state.1.push(now);
+            let mut multiplier: i64 = if recent > 4 {
+                4
+            } else if recent > 3 {
+                3
+            } else {
+                1
+            };
+            let width = ev
+                .current_target()
+                .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
+                .map(|element| element.offset_width())
+                .unwrap_or(170);
+            if ev.offset_x() < width / 2 {
+                multiplier *= 60;
+            }
+            if ev.delta_y() > 0.0 {
+                -multiplier
+            } else if ev.delta_y() < 0.0 {
+                multiplier
+            } else {
+                0
+            }
+        });
+        if delta != 0 {
+            store.data.update(|data| {
+                let total = (data.editor.time[0] as i64 * 60 + data.editor.time[1] as i64 + delta)
+                    .rem_euclid(1440);
+                data.editor.time = [(total / 60) as u8, (total % 60) as u8];
+            });
+        }
+    };
+    view! {
+        <div class="flex flex-col items-center">
+            <label class="form-label">"Time"</label>
+            <div class="flex items-center gap-1">
+                <button type="button" class="time-input" title="Click to open time picker; scroll to adjust"
+                    on:click=move |_| on_open.run(())
+                    on:wheel=on_wheel>
+                    {move || display()}
+                </button>
+                {move || if clock24() {
+                    None
+                } else {
+                    Some(view! { <b style="margin: 3px; text-shadow: 1px 1px gray;">{suffix()}</b> })
+                }}
+            </div>
+        </div>
+    }
+}
+
+#[component]
 pub fn ModalHost() -> impl IntoView {
     let store = expect_context::<Store>();
     move || {
@@ -38,6 +211,7 @@ pub fn ModalHost() -> impl IntoView {
             Some(Modal::DeleteAlarm(id)) => view! { <DeleteAlarmModal id=id /> }.into_any(),
             Some(Modal::Settings) => view! { <SettingsModal /> }.into_any(),
             Some(Modal::AlarmColors) => view! { <AlarmColorsModal /> }.into_any(),
+            Some(Modal::SaveColorScheme) => view! { <SaveColorSchemeModal /> }.into_any(),
             Some(Modal::ClearSettings) => view! { <ClearSettingsModal /> }.into_any(),
             Some(Modal::About) => view! { <AboutModal /> }.into_any(),
             Some(Modal::ServerLocation) => view! { <ServerLocationModal /> }.into_any(),
@@ -69,6 +243,16 @@ fn AddDeviceModal() -> impl IntoView {
     let append_emoji = Callback::new(move |emoji: String| {
         name.update(|value| value.push_str(&emoji));
     });
+    let device_options = DeviceType::ALL
+        .iter()
+        .map(|kind| (kind.as_str().to_owned(), kind.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let device_selected = Signal::derive(move || device_type.get().as_str().to_owned());
+    let device_on_select = Callback::new(move |value: String| {
+        if let Ok(kind) = value.parse::<DeviceType>() {
+            device_type.set(kind);
+        }
+    });
     view! {
         <div class="modal modal-open" style="z-index: 1010;">
             <div class="modal-box max-w-sm">
@@ -89,19 +273,12 @@ fn AddDeviceModal() -> impl IntoView {
                     {move || if show_emoji.get() {
                         Some(view! { <EmojiPicker on_select=append_emoji /> })
                     } else { None }}
-                    <div class="form-control">
-                        <label class="label"><span class="label-text">"Device type"</span></label>
-                        <select class="select select-bordered w-full"
-                            on:change=move |ev| {
-                                if let Ok(value) = select_value(&ev).parse::<DeviceType>() {
-                                    device_type.set(value);
-                                }
-                            }>
-                            {DeviceType::ALL.iter().map(|kind| view! {
-                                <option value=kind.as_str()>{kind.as_str()}</option>
-                            }).collect_view()}
-                        </select>
-                    </div>
+                    <WheelMenu
+                        options=device_options
+                        selected=device_selected
+                        on_select=device_on_select
+                        prefix="Device type"
+                    />
                 </div>
                 <div class="modal-action">
                     <button class="btn btn-outline" on:click=move |_| close()>"Cancel"</button>
@@ -127,6 +304,16 @@ fn EditDeviceModal(device: Device) -> impl IntoView {
     let append_emoji = Callback::new(move |emoji: String| {
         name.update(|value| value.push_str(&emoji));
     });
+    let device_options = DeviceType::ALL
+        .iter()
+        .map(|kind| (kind.as_str().to_owned(), kind.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let device_selected = Signal::derive(move || device_type.get().as_str().to_owned());
+    let device_on_select = Callback::new(move |value: String| {
+        if let Ok(kind) = value.parse::<DeviceType>() {
+            device_type.set(kind);
+        }
+    });
     let changed =
         move || name.get() != initial.device_name || device_type.get() != initial.device_type;
     view! {
@@ -149,19 +336,12 @@ fn EditDeviceModal(device: Device) -> impl IntoView {
                     {move || if show_emoji.get() {
                         Some(view! { <EmojiPicker on_select=append_emoji /> })
                     } else { None }}
-                    <div class="form-control">
-                        <label class="label"><span class="label-text">"Device type"</span></label>
-                        <select class="select select-bordered w-full"
-                            on:change=move |ev| {
-                                if let Ok(value) = select_value(&ev).parse::<DeviceType>() {
-                                    device_type.set(value);
-                                }
-                            }>
-                            {DeviceType::ALL.iter().map(|kind| view! {
-                                <option value=kind.as_str() selected=move || device_type.get() == *kind>{kind.as_str()}</option>
-                            }).collect_view()}
-                        </select>
-                    </div>
+                    <WheelMenu
+                        options=device_options
+                        selected=device_selected
+                        on_select=device_on_select
+                        prefix="Device type"
+                    />
                 </div>
                 <div class="modal-action">
                     <button class="btn btn-outline" on:click=move |_| close()>"Cancel"</button>
@@ -326,6 +506,32 @@ fn AlarmEditorForm() -> impl IntoView {
     let append_emoji = Callback::new(move |emoji: String| {
         store.data.update(|data| data.editor.label.push_str(&emoji));
     });
+    let case_options = AlarmCases::ALL
+        .iter()
+        .map(|case| (case.as_str().to_owned(), case.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let case_selected = Signal::derive(move || {
+        store
+            .data
+            .with(|data| data.editor.occurrence.as_str().to_owned())
+    });
+    let case_on_select = Callback::new(move |value: String| {
+        if let Ok(occurrence) = value.parse::<AlarmCases>() {
+            store.data.update(|data| {
+                data.editor.occurrence = occurrence;
+                if matches!(occurrence, AlarmCases::Once | AlarmCases::Yearly)
+                    && data.editor.date[0] == 0
+                {
+                    let now = Local::now();
+                    data.editor.date = [now.year() as u16, now.month() as u16, now.day() as u16];
+                }
+                if occurrence == AlarmCases::Weekly && data.editor.weekdays == 0 {
+                    let index = Local::now().weekday().num_days_from_monday();
+                    data.editor.weekdays = 1 << index;
+                }
+            });
+        }
+    });
 
     let set_editor_ev = move |update: fn(&mut AlarmEditor, web_sys::Event)| {
         move |ev| {
@@ -350,61 +556,16 @@ fn AlarmEditorForm() -> impl IntoView {
                     Some(view! { <div class="mt-2"><EmojiPicker on_select=append_emoji /></div> })
                 } else { None }}
             </div>
-            <div class="grid grid-cols-2 gap-3">
-                <div class="form-control">
-                    <label class="label"><span class="label-text">"Time"</span></label>
-                    <div class="flex items-center gap-2">
-                        <button type="button" class="btn btn-outline" style="font-size: 24px; font-weight: bold;"
-                            title="Open clock picker"
-                            on:click=move |_| show_timepicker.set(true)>
-                            {move || store.data.with(|data| format!("{:02}:{:02}", data.editor.time[0], data.editor.time[1]))}
-                        </button>
-                        <input class="input input-bordered w-20 text-center" type="number" min="0" max="23" aria-label="Hours"
-                            prop:value=move || store.data.with(|data| data.editor.time[0].to_string())
-                            on:input=move |ev| {
-                                let value = input_value(&ev).parse::<u8>().unwrap_or(0).min(23);
-                                store.data.update(|data| data.editor.time[0] = value);
-                            } />
-                        <span class="text-2xl font-bold">":"</span>
-                        <input class="input input-bordered w-20 text-center" type="number" min="0" max="59" aria-label="Minutes"
-                            prop:value=move || store.data.with(|data| data.editor.time[1].to_string())
-                            on:input=move |ev| {
-                                let value = input_value(&ev).parse::<u8>().unwrap_or(0).min(59);
-                                store.data.update(|data| data.editor.time[1] = value);
-                            } />
-                    </div>
-                </div>
-                <div class="form-control">
-                    <label class="label"><span class="label-text">"Alarm type"</span></label>
-                    <select class="select select-bordered w-full"
-                        on:change=move |ev| {
-                            if let Ok(occurrence) = select_value(&ev).parse::<AlarmCases>() {
-                                store.data.update(|data| {
-                                    data.editor.occurrence = occurrence;
-                                    if matches!(occurrence, AlarmCases::Once | AlarmCases::Yearly)
-                                        && data.editor.date[0] == 0
-                                    {
-                                        let now = Local::now();
-                                        data.editor.date = [
-                                            now.year() as u16,
-                                            now.month() as u16,
-                                            now.day() as u16,
-                                        ];
-                                    }
-                                    if occurrence == AlarmCases::Weekly && data.editor.weekdays == 0 {
-                                        let index = Local::now().weekday().num_days_from_monday();
-                                        data.editor.weekdays = 1 << index;
-                                    }
-                                });
-                            }
-                        }>
-                        {AlarmCases::ALL.iter().map(|case| view! {
-                            <option value=case.as_str()
-                                selected=move || store.data.with(|data| data.editor.occurrence == *case)>
-                                {case.as_str()}
-                            </option>
-                        }).collect_view()}
-                    </select>
+            <div class="grid grid-cols-2 gap-3 items-start">
+                <TimeSelector on_open=Callback::new(move |_| show_timepicker.set(true)) />
+                <div class="flex flex-col justify-center">
+                    <WheelMenu
+                        options=case_options
+                        selected=case_selected
+                        on_select=case_on_select
+                        prefix="Choose the alarm type"
+                        menu_capitalize=true
+                    />
                 </div>
             </div>
             {move || {
@@ -747,8 +908,6 @@ fn SettingsModal() -> impl IntoView {
     let theme = move || store.data.with(|data| data.state.color_mode);
     let nav_top = move || store.data.with(|data| data.state.nav_bar_top);
     let clock24 = move || store.data.with(|data| data.state.clock24);
-    let close_task = move || store.data.with(|data| data.state.close_task);
-    let notification_type = move || store.data.with(|data| data.state.notification_type);
     let dialog_size = RwSignal::new(1i64);
     let max_size = move || {
         let height = window()
@@ -772,6 +931,44 @@ fn SettingsModal() -> impl IntoView {
     };
     let can_increase = move || dialog_size.get() < max_size();
     let can_decrease = move || dialog_size.get() > 0;
+    let close_task_options = CloseTask::ALL
+        .iter()
+        .map(|task| {
+            (
+                task.as_str().to_owned(),
+                untamo_core::domain::formatting::capitalize(task.as_str()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let close_task_selected = Signal::derive(move || {
+        store
+            .data
+            .with(|data| data.state.close_task.as_str().to_owned())
+    });
+    let close_task_on_select = Callback::new(move |value: String| {
+        if let Ok(task) = value.parse::<CloseTask>() {
+            store.set_close_task(task);
+        }
+    });
+    let notification_options = NotificationType::ALL
+        .iter()
+        .map(|kind| {
+            (
+                kind.as_str().to_owned(),
+                untamo_core::domain::formatting::capitalize(kind.as_str()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let notification_selected = Signal::derive(move || {
+        store
+            .data
+            .with(|data| data.state.notification_type.as_str().to_owned())
+    });
+    let notification_on_select = Callback::new(move |value: String| {
+        if let Ok(kind) = value.parse::<NotificationType>() {
+            store.set_notification_type(kind);
+        }
+    });
     view! {
         <div class="modal modal-open" style="z-index: 1000;">
             <div class="modal-box max-w-lg overflow-y-auto">
@@ -894,18 +1091,12 @@ fn SettingsModal() -> impl IntoView {
                         <tr>
                             <td class=cell_class>"Close Task"</td>
                             <td class=cell_class>
-                                <select class="select select-bordered w-full"
-                                    on:change=move |ev| {
-                                        if let Ok(task) = select_value(&ev).parse::<CloseTask>() {
-                                            store.set_close_task(task);
-                                        }
-                                    }>
-                                    {CloseTask::ALL.iter().map(|task| view! {
-                                        <option value=task.as_str() selected=move || close_task() == *task>
-                                            {untamo_core::domain::formatting::capitalize(task.as_str())}
-                                        </option>
-                                    }).collect_view()}
-                                </select>
+                                <WheelMenu
+                                    options=close_task_options
+                                    selected=close_task_selected
+                                    on_select=close_task_on_select
+                                    button_class="btn-outline"
+                                />
                             </td>
                         </tr>
                         <tr>
@@ -919,18 +1110,12 @@ fn SettingsModal() -> impl IntoView {
                         <tr>
                             <td class=cell_class>"Notification"</td>
                             <td class=cell_class>
-                                <select class="select select-bordered w-full"
-                                    on:change=move |ev| {
-                                        if let Ok(kind) = select_value(&ev).parse::<NotificationType>() {
-                                            store.set_notification_type(kind);
-                                        }
-                                    }>
-                                    {NotificationType::ALL.iter().map(|kind| view! {
-                                        <option value=kind.as_str() selected=move || notification_type() == *kind>
-                                            {untamo_core::domain::formatting::capitalize(kind.as_str())}
-                                        </option>
-                                    }).collect_view()}
-                                </select>
+                                <WheelMenu
+                                    options=notification_options
+                                    selected=notification_selected
+                                    on_select=notification_on_select
+                                    button_class="btn-outline"
+                                />
                             </td>
                         </tr>
                     </tbody>
@@ -1081,7 +1266,7 @@ fn card_color(store: Store, field: &str) -> String {
 fn AlarmColorsModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let selected = RwSignal::new("odd".to_owned());
-    let scheme_name = RwSignal::new(String::new());
+    let load_open = RwSignal::new(false);
     let hue = RwSignal::new(0.0f64);
     let saturation = RwSignal::new(0.0f64);
     let value = RwSignal::new(0.0f64);
@@ -1150,44 +1335,15 @@ fn AlarmColorsModal() -> impl IntoView {
         }
     };
 
-    let save_valid = move || {
-        let name = scheme_name.get();
-        let trimmed = name.trim();
-        !trimmed.is_empty()
-            && trimmed != "Light"
-            && trimmed != "Dark"
-            && trimmed.chars().count() < 20
-    };
-    let name_exists = move || {
-        let name = scheme_name.get();
-        let trimmed = name.trim().to_owned();
-        store
-            .data
-            .with(|data| data.state.web_colors.contains_key(&trimmed))
-    };
-    let name_info = move || {
-        let name = scheme_name.get();
-        let trimmed = name.trim();
-        if trimmed.chars().count() >= 20 {
-            "Name must be less than 20 characters".to_owned()
-        } else if name_exists() {
-            "This will overwrite the existing color scheme".to_owned()
-        } else if trimmed == "Light" || trimmed == "Dark" {
-            "This name is reserved".to_owned()
-        } else {
-            String::new()
-        }
-    };
-
     view! {
         <div class="modal modal-open" style="z-index: 1010;">
-            <div class="modal-box" style="max-width: min(640px, 92vw);">
+            <div class="modal-box" style="max-width: min(560px, 92vw);">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
                 </button>
                 <h3 class="font-bold text-lg mb-4">"Set Alarm Colors"</h3>
                 <div class="flex gap-4 flex-wrap">
-                    <div class="flex flex-col gap-2" style="flex: 0 0 240px; max-width: 100%;">
+                    <div class="flex flex-col gap-2" style="flex: 0 0 220px; max-width: 100%;">
                         <div class="color-sv"
                             node_ref=sv_ref
                             style=move || format!(
@@ -1241,74 +1397,158 @@ fn AlarmColorsModal() -> impl IntoView {
                                     }
                                 } />
                         </div>
+                        <div class="flex flex-col gap-2 items-center mt-2">
+                            <button type="button" class="btn btn-sm"
+                                on:click=move |_| store.open_modal(Modal::SaveColorScheme)>
+                                "Save Theme"
+                            </button>
+                            <div class="w-full">
+                                <button type="button" class="btn btn-primary w-full flex justify-between items-center"
+                                    aria-expanded=move || load_open.get().to_string()
+                                    on:click=move |_| load_open.update(|open| *open = !*open)>
+                                    <span>"Load Theme"</span>
+                                    <LucideIcon icon=Icon::ChevronDown size=14 />
+                                </button>
+                                {move || if load_open.get() {
+                                    Some(view! {
+                                        <ul class="menu p-1 shadow bg-base-100 rounded-box w-full mt-1"
+                                            style="max-height: 220px; overflow-y: auto;">
+                                            {store.data.with(|data| {
+                                                let mut entries = Vec::new();
+                                                if let Some(colors) = data.state.web_colors.get("Light") {
+                                                    entries.push(("Light".to_owned(), colors.clone()));
+                                                }
+                                                if let Some(colors) = data.state.web_colors.get("Dark") {
+                                                    entries.push(("Dark".to_owned(), colors.clone()));
+                                                }
+                                                for (name, colors) in &data.state.web_colors {
+                                                    if name != "Light" && name != "Dark" {
+                                                        entries.push((name.clone(), colors.clone()));
+                                                    }
+                                                }
+                                                entries
+                                            }).into_iter().map(|(name, colors)| {
+                                                let name_load = name.clone();
+                                                let name_delete = name.clone();
+                                                let locked = name == "Light" || name == "Dark";
+                                                let background = colors.background.clone();
+                                                view! {
+                                                    <li>
+                                                        <div class="flex items-center gap-2 px-2 py-1">
+                                                            <button type="button"
+                                                                class="btn btn-sm flex-1 justify-start"
+                                                                style=format!("background-color: {background}; color: {};", contrast_text(&background))
+                                                                on:click=move |_| {
+                                                                    store.load_color_scheme(&name_load);
+                                                                    sync_from_store.run(());
+                                                                    load_open.set(false);
+                                                                }>
+                                                                {name.clone()}
+                                                            </button>
+                                                            <button type="button" class="btn btn-xs btn-error" disabled=locked
+                                                                title="Delete color scheme"
+                                                                on:click=move |_| store.delete_color_scheme(name_delete.clone())>
+                                                                <LucideIcon icon=Icon::Trash size=12 />
+                                                            </button>
+                                                        </div>
+                                                    </li>
+                                                }
+                                            }).collect_view()}
+                                        </ul>
+                                    })
+                                } else { None }}
+                            </div>
+                        </div>
                     </div>
-                    <div class="flex flex-col gap-2" style="flex: 1 1 220px; min-width: 200px;">
+                    <div class="flex flex-col gap-2" style="flex: 1 1 200px; min-width: 180px;">
                         {swatch("odd", "Odd")}
                         {swatch("even", "Even")}
                         {swatch("inactive", "Inactive")}
                         {swatch("background", "Background")}
+                        <hr class="my-1" />
                         <button type="button" class="btn w-full"
                             on:click=move |_| {
                                 store.set_default_card_colors();
                                 sync_from_store.run(());
                             }>"Default"</button>
-                        <hr class="my-1" />
-                        <input class="input input-bordered w-full" type="text" placeholder="Scheme name"
-                            prop:value=move || scheme_name.get()
-                            on:input=move |ev| scheme_name.set(input_value(&ev)) />
-                        {move || {
-                            let info = name_info();
-                            if info.is_empty() { None } else {
-                                Some(view! { <p class="text-error text-xs">{info}</p> })
-                            }
-                        }}
-                        <button class=move || if name_exists() { "btn btn-sm w-full btn-error" } else { "btn btn-sm w-full btn-success" }
-                            disabled=move || !save_valid()
-                            on:click=move |_| {
-                                let name = scheme_name.get().trim().to_owned();
-                                if save_valid() {
-                                    store.save_color_scheme(name);
-                                    scheme_name.set(String::new());
-                                }
-                            }>
-                            {move || if name_exists() { "Overwrite" } else { "Save Theme" }}
-                        </button>
-                    </div>
-                </div>
-                <div class="mt-4">
-                    <div class="text-sm font-semibold mb-1">"Load Theme"</div>
-                    <div class="flex flex-col gap-1">
-                        {move || {
-                            store.data.with(|data| {
-                                data.state.web_colors.iter().map(|(name, colors)| (name.clone(), colors.clone())).collect::<Vec<_>>()
-                            }).into_iter().map(|(name, colors)| {
-                                let name_load = name.clone();
-                                let name_delete = name.clone();
-                                let locked = name == "Light" || name == "Dark";
-                                let background = colors.background.clone();
-                                view! {
-                                    <div class="flex items-center gap-2">
-                                        <button type="button" class="btn btn-sm flex-1 justify-start"
-                                            style=format!("background-color: {background}; color: {};", contrast_text(&background))
-                                            on:click=move |_| {
-                                                store.load_color_scheme(&name_load);
-                                                sync_from_store.run(());
-                                            }>
-                                            {name.clone()}
-                                        </button>
-                                        <button type="button" class="btn btn-xs btn-error" disabled=locked
-                                            title="Delete color scheme"
-                                            on:click=move |_| store.delete_color_scheme(name_delete.clone())>
-                                            <LucideIcon icon=Icon::Trash size=12 />
-                                        </button>
-                                    </div>
-                                }
-                            }).collect_view()
-                        }}
                     </div>
                 </div>
             </div>
             <div class="modal-backdrop" on:click=move |_| close()></div>
+        </div>
+    }
+}
+
+#[component]
+fn SaveColorSchemeModal() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let scheme_name = RwSignal::new(String::new());
+    let back_to_colors = move || {
+        store.close_modal();
+        store.open_modal(Modal::AlarmColors);
+    };
+    let save_valid = move || {
+        let name = scheme_name.get();
+        let trimmed = name.trim();
+        !trimmed.is_empty()
+            && trimmed != "Light"
+            && trimmed != "Dark"
+            && trimmed.chars().count() < 20
+    };
+    let name_exists = move || {
+        let name = scheme_name.get();
+        let trimmed = name.trim().to_owned();
+        store
+            .data
+            .with(|data| data.state.web_colors.contains_key(&trimmed))
+    };
+    let name_info = move || {
+        let name = scheme_name.get();
+        let trimmed = name.trim();
+        if trimmed.chars().count() >= 20 {
+            "Name must be less than 20 characters".to_owned()
+        } else if name_exists() {
+            "This will overwrite the existing color scheme".to_owned()
+        } else if trimmed == "Light" || trimmed == "Dark" {
+            "This name is reserved".to_owned()
+        } else {
+            String::new()
+        }
+    };
+    view! {
+        <div class="modal modal-open" style="z-index: 1020;">
+            <div class="modal-box max-w-sm">
+                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| back_to_colors()>
+                    <LucideIcon icon=Icon::Close size=16 />
+                </button>
+                <h3 class="font-bold text-lg mb-4">"Save Color Scheme"</h3>
+                <div class="form-control">
+                    <input class="input input-bordered w-full" type="text" placeholder="Scheme name"
+                        prop:value=move || scheme_name.get()
+                        on:input=move |ev| scheme_name.set(input_value(&ev)) />
+                </div>
+                {move || {
+                    let info = name_info();
+                    if info.is_empty() { None } else {
+                        Some(view! { <p class="text-error text-sm mt-1">{info}</p> })
+                    }
+                }}
+                <div class="modal-action">
+                    <button class="btn btn-outline" on:click=move |_| back_to_colors()>"Cancel"</button>
+                    <button class=move || if name_exists() { "btn btn-error" } else { "btn btn-success" }
+                        disabled=move || !save_valid()
+                        on:click=move |_| {
+                            let name = scheme_name.get().trim().to_owned();
+                            if save_valid() {
+                                store.save_color_scheme(name);
+                                back_to_colors();
+                            }
+                        }>
+                        {move || if name_exists() { "Overwrite" } else { "Save" }}
+                    </button>
+                </div>
+            </div>
+            <div class="modal-backdrop" on:click=move |_| back_to_colors()></div>
         </div>
     }
 }

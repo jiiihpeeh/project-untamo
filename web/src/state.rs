@@ -75,6 +75,7 @@ pub enum Modal {
     DeleteAlarm(String),
     Settings,
     AlarmColors,
+    SaveColorScheme,
     ClearSettings,
     About,
     ServerLocation,

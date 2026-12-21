@@ -329,3 +329,26 @@ body.dark {
   height: 40px;
   font-size: 1rem;
 }
+
+.time-input {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 170px;
+  height: 70px;
+  padding: 0;
+  border: 5px solid var(--untamo-input-border, #d1d5db);
+  border-radius: 6px;
+  background-color: var(--untamo-input-bg, #ffffff);
+  color: var(--untamo-input-text, #111827);
+  font-size: 50px;
+  font-weight: 400;
+  line-height: 1;
+  text-shadow: 1px 2px gray;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+}
+.time-input:hover {
+  border-color: var(--color-primary);
+}
