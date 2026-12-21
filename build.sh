@@ -12,16 +12,31 @@ ARM64LINUX="untamoserver-arm64_linux"
 
 echo "Building the project..."
 
-# Build web frontend in ./front
-cd "$FRONT" || exit
-npm install
-npm run build
+# Build the Leptos/WASM web frontend in ./web
+cd "$SCRIPT_DIR/web" || exit
+PROFILE=release ./build.sh || exit 1
 
-# Copy the built frontend into the Rust backend's public directory
+# Copy the built frontend into the Rust backend's public directory while
+# preserving the static emoji dataset used by the egui build.
 cd "$BACK" || exit
-mkdir -p public
+mkdir -p public/assets
+EMOJI_BACKUP=""
+if [ -f public/assets/emoji-data.json ]; then
+    EMOJI_BACKUP=$(mktemp)
+    cp public/assets/emoji-data.json "$EMOJI_BACKUP"
+fi
 rm -rf "$BACK/public"/*
-cp -r "$FRONT/dist/"* "$BACK/public/"
+mkdir -p public/assets
+if [ -n "$EMOJI_BACKUP" ]; then
+    cp "$EMOJI_BACKUP" public/assets/emoji-data.json
+    chmod 0644 public/assets/emoji-data.json
+    rm -f "$EMOJI_BACKUP"
+fi
+cp -r "$SCRIPT_DIR/web/dist/"* "$BACK/public/"
+if command -v brotli >/dev/null 2>&1 && [ -f public/assets/emoji-data.json ]; then
+    brotli -f -q 11 -w 24 -n -o public/assets/emoji-data.json.br public/assets/emoji-data.json
+    chmod 0644 public/assets/emoji-data.json.br
+fi
 
 # Build the Rust backend (Laravel for Rust / Axum)
 if command -v cargo >/dev/null 2>&1; then
@@ -43,9 +58,9 @@ if command -v cargo >/dev/null 2>&1; then
             ;;
     esac
 
+    rm -rf "$BUILD/$NAME"
     mkdir -p "$BUILD/$NAME"
     cp "$BACK/$BINARY" "$BUILD/$NAME/$NAME"
-    cp -r "$BACK/public" "$BUILD/$NAME/public"
     cp "$BACK/.env.example" "$BUILD/$NAME/.env.example"
     if command -v strip >/dev/null 2>&1 && [ "${HOST_TRIPLE#*windows}" = "$HOST_TRIPLE" ]; then
         strip "$BUILD/$NAME/$NAME"

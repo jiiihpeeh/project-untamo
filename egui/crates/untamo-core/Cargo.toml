@@ -5,15 +5,31 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+default = ["native"]
+native = [
+  "dep:futures-util",
+  "dep:getrandom",
+  "dep:reqwest",
+  "dep:thiserror",
+  "dep:tokio",
+  "dep:tokio-tungstenite",
+  "dep:tracing",
+]
+web = []
+
 [dependencies]
 chrono = { version = "0.4", features = ["clock", "serde"] }
-futures-util.workspace = true
-getrandom = "0.3"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde.workspace = true
 serde_json.workspace = true
 ciborium = "0.2"
-thiserror.workspace = true
-tokio.workspace = true
-tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
-tracing.workspace = true
+futures-util = { workspace = true, optional = true }
+getrandom = { version = "0.3", optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"], optional = true }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"], optional = true }
+tracing = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4", features = ["clock", "serde", "wasmbind"] }

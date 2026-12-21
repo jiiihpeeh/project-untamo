@@ -25,6 +25,7 @@ pub fn routes(route: &mut Router) {
         route.get(path, assets::index);
     }
     route.get("/ping", assets::ping);
+    route.get("/assets/emoji-data.cbor", assets::emoji_data_cbor);
 
     route.post("/login", auth::login);
     route.post("/logout", auth::logout);

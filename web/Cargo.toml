@@ -1,0 +1,45 @@
+[package]
+name = "untamo-web"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+untamo-core = { path = "../egui/crates/untamo-core", default-features = false, features = ["web"] }
+leptos = { version = "=0.8.23", default-features = false, features = ["csr"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+js-sys = "=0.3.107"
+web-sys = { version = "=0.3.107", features = [
+  "Window", "Document", "Element", "HtmlElement", "Node", "Event", "EventTarget",
+  "MouseEvent", "KeyboardEvent", "InputEvent", "HtmlInputElement", "HtmlTextAreaElement",
+  "HtmlSelectElement", "HtmlButtonElement", "HtmlCanvasElement", "CanvasRenderingContext2d",
+  "Location", "History", "Storage", "Navigator", "console", "HtmlImageElement",
+  "HtmlAudioElement", "Blob", "BlobPropertyBag", "Url", "Headers", "Request", "RequestInit",
+  "RequestMode", "Response", "AbortController", "AbortSignal", "DomRect", "CssStyleDeclaration",
+  "WebSocket", "MessageEvent", "CloseEvent", "BinaryType", "MediaQueryList",
+  "HtmlOptionElement", "EventSource", "CustomEvent", "HtmlMediaElement",
+  "HtmlVideoElement", "MediaStream", "MediaStreamTrack", "MediaDevices",
+  "MediaStreamConstraints", "Notification", "NotificationOptions",
+  "NotificationPermission", "TouchEvent",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ciborium = "0.2"
+futures-channel = "0.3"
+gloo-timers = { version = "0.3", features = ["futures"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["clock", "serde", "wasmbind"] }
+sha2 = "0.10"
+hex = "0.4"
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

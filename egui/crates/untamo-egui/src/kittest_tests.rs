@@ -610,6 +610,7 @@ fn owner_page_renders_on_narrow_screen() {
                     activate_email: false,
                     session_length: 31_536_000_000,
                     database_path: "/tmp/untamo.sqlite".to_owned(),
+                    database_type: "sqlite".to_owned(),
                 }),
                 error: None,
                 timing: OwnerTiming::from_ms(31_536_000_000),

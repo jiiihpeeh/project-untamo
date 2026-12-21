@@ -14,7 +14,7 @@ Mobile
 
 Backend: Rust using [Laravel for Rust](https://laravel.com/rust/docs) (Axum) with SQLite and Argon2id password hashing, in `back_rust/`. Legacy Go backend (Gin) is kept in `back_go/` for reference.
 
-Web: TypeScript + React
+Web: Leptos 0.8 CSR (Rust/WASM) in `web/` with CBOR preferred and JSON fallback; legacy TypeScript/Preact reference frontend remains in `front/`
 
 Mobile: TODO. Possibly Tauri. Not compatible with API anymore.  TypeScript + React Native (currently uses expo)
 
@@ -28,7 +28,9 @@ cp .env.example .env   # fill APP_KEY and, optionally, Untamo/email settings
 cargo run
 ```
 
-The server listens on `SERVER_HOST:SERVER_PORT` (default `0.0.0.0:3001`), applies pending database migrations on startup, and serves the web frontend from `back_rust/public/`. Run `cargo test` from `back_rust/` for the backend test suite. Debug builds of `back_rust` and the native egui client emit `wire HTTP ...` / `wire WS ...` info logs (tracing target `untamo_wire`) with the route, selected encoding (`cbor` or `json`), status, response content type, and byte sizes; release builds omit them.
+The server listens on `SERVER_HOST:SERVER_PORT` (default `0.0.0.0:3001`), applies pending database migrations on startup, and serves the web frontend embedded into the binary (built from `back_rust/public/` at compile time, including precompressed Brotli/zstd sidecars; audio assets are embedded as well, so the release binary is self-contained like the Go backend). Run `cargo test` from `back_rust/` for the backend test suite. Debug builds of `back_rust` and the native egui client emit `wire HTTP ...` / `wire WS ...` info logs (tracing target `untamo_wire`) with the route, selected encoding (`cbor` or `json`), status, response content type, and byte sizes; release builds omit them.
+
+The web frontend is now a Leptos 0.8 CSR Rust/WASM SPA in `web/`. Build it directly with `cd web && ./build.sh` (or `PROFILE=release ./build.sh`), or run the root `./build.sh` to build both the release web bundle and the backend and copy `web/dist/` into `back_rust/public/`. Release builds optimize and strip the WASM with `opt-level = "z"`, LTO, and `wasm-opt -Oz` (~1.37 MB), and emit precompressed Brotli sidecars (`brotli -q 11 -w 24`) served with `Content-Encoding: br` (~369 KB WASM, ~400 KB initial payload). Emoji CBOR also gets an extreme zstd sidecar (`zstd --ultra -22 --no-check`, ~69 KB) negotiated via `Accept-Encoding` when Brotli is not preferred. The web client prefers CBOR (`application/cbor` / `untamo.cbor` WebSocket, plus `/assets/emoji-data.cbor` with JSON fallback) and logs `[wire] ...` details to the browser console in debug builds. The UI uses inline lucide SVG icons and keeps the existing Tailwind/DaisyUI styling with a dark-mode input palette. The legacy TypeScript/Preact frontend in `front/` remains for reference captures/comparison until the remaining parity items in `LEPTOS_FRONTEND_TODO.md` are finished.
 
 Existing SQLite databases from the Go backend can be reused by pointing `DATABASE_URL` in `back_rust/.env` at the file (for example `sqlite://../back_go/untamo.db?mode=rwc`). Existing Argon2id password hashes remain valid.
 

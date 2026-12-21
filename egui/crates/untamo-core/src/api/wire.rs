@@ -256,6 +256,7 @@ mod tests {
             activate_email: true,
             session_length: 60_000,
             database_path: "db".to_owned(),
+            database_type: "sqlite".to_owned(),
         };
         let owner_expected = serde_json::to_value(&owner).unwrap();
         let decoded_owner: OwnerConfig = decode_cbor(&encode_cbor(&owner).unwrap()).unwrap();

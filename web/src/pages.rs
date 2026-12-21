@@ -1,0 +1,1135 @@
+use std::cell::RefCell;
+
+use base64::Engine as _;
+use gloo_timers::callback::Timeout;
+use leptos::prelude::*;
+use sha2::{Digest, Sha512};
+use untamo_core::models::*;
+use wasm_bindgen_futures::spawn_local;
+
+use crate::icons::{DeviceIcon, Icon, LucideIcon};
+use crate::state::{
+    Modal, Route, Store, ToastKind, alarm_time_label, alarm_weekday_label, format_countdown,
+    map_devices, sorted_visible_alarms,
+};
+use crate::ui::{input_checked, input_value};
+
+thread_local! {
+    static REGISTER_CHECK_TIMER: RefCell<Option<Timeout>> = const { RefCell::new(None) };
+}
+
+fn submit_button_class(light: bool) -> &'static str {
+    if light {
+        "btn btn-neutral"
+    } else {
+        "btn btn-primary"
+    }
+}
+
+#[component]
+pub fn LoginPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let email = RwSignal::new(String::new());
+    let password = RwSignal::new(String::new());
+    let can_submit = move || {
+        let email = email.get();
+        email.contains('@') && email.len() > 3 && password.get().len() > 5
+    };
+    let light = move || store.data.with(|data| data.state.is_light);
+
+    view! {
+        <div>
+            <form on:submit=move |ev| { ev.prevent_default(); }>
+                <div
+                    class=move || if light() { "UserForm" } else { "UserFormDark" }
+                    style="width: min(500px, 90vw); margin: 35% auto 0 auto;"
+                >
+                    <div style="width: 95%; margin: 15% auto 0 auto; padding-bottom: 16px;">
+                        <div class="form-control">
+                            <label class="label" for="email">
+                                <span class="label-text">"Email"</span>
+                            </label>
+                            <input
+                                class="input input-bordered w-full"
+                                type="email"
+                                id="email"
+                                prop:value=move || email.get()
+                                on:input=move |ev| email.set(input_value(&ev))
+                            />
+                        </div>
+                        <div class="form-control">
+                            <label class="label" for="password">
+                                <span class="label-text">"Password"</span>
+                            </label>
+                            <input
+                                class="input input-bordered w-full"
+                                type="password"
+                                id="password"
+                                prop:value=move || password.get()
+                                on:input=move |ev| password.set(input_value(&ev))
+                            />
+                        </div>
+                        <div class="divider my-1"></div>
+                        <button
+                            type="button"
+                            id="submit"
+                            class=move || format!("btn {}", submit_button_class(light()))
+                            style="margin-top: 1%; margin-bottom: 1%;"
+                            disabled=move || !can_submit()
+                            on:click=move |_| {
+                                if can_submit() {
+                                    store.login(email.get(), password.get());
+                                }
+                            }
+                        >
+                            "Log In"
+                        </button>
+                    </div>
+                </div>
+            </form>
+            <div class="flex items-center justify-center">
+                <div class="flex flex-col gap-3">
+                    <div class="flex items-center gap-2" style="margin-top: 50px;">
+                        <button
+                            class=move || format!("btn btn-xs {}", submit_button_class(light()))
+                            on:click=move |_| store.open_modal(Modal::ForgotPassword)
+                        >
+                            "Forgot Password?"
+                        </button>
+                        <div class="flex-1"></div>
+                        <button
+                            class="btn btn-xs btn-warning"
+                            style="margin-left: 10px;"
+                            on:click=move |_| store.navigate(Route::ResetPassword)
+                        >
+                            "Reset Password"
+                        </button>
+                    </div>
+                    <button
+                        class="btn btn-xs btn-success"
+                        on:click=move |_| store.open_modal(Modal::ResendActivation)
+                    >
+                        "Didn't receive an activation email?"
+                    </button>
+                </div>
+            </div>
+            <div class="flex items-center justify-center" style="margin: 10px 0;">
+                <button
+                    class=move || format!("btn btn-lg btn-square {}", submit_button_class(light()))
+                    aria-label="Scan QR code"
+                    on:click=move |_| store.open_modal(Modal::QrLogin)
+                >
+                    <LucideIcon icon=Icon::QrCode size=32 />
+                </button>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+pub fn RegisterPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let first_name = RwSignal::new(String::new());
+    let last_name = RwSignal::new(String::new());
+    let email = RwSignal::new(String::new());
+    let password = RwSignal::new(String::new());
+    let confirm = RwSignal::new(String::new());
+    let question = RwSignal::new(String::new());
+    let form_pass = RwSignal::new(None::<bool>);
+    let light = move || store.data.with(|data| data.state.is_light);
+    let match_ok = move || password.get().len() > 5 && password.get() == confirm.get();
+
+    Effect::new(move |_| {
+        let email_value = email.get();
+        let password_value = password.get();
+        let first_value = first_name.get();
+        let last_value = last_name.get();
+        let question_value = question.get();
+        REGISTER_CHECK_TIMER.with(|slot| {
+            if let Some(timer) = slot.borrow_mut().take() {
+                timer.cancel();
+            }
+        });
+        form_pass.set(None);
+        if password_value.len() > 4 && email_value.len() > 3 {
+            let timer = Timeout::new(250, move || {
+                spawn_local(async move {
+                    let request = RegisterRequest {
+                        email: email_value,
+                        password: password_value,
+                        first_name: first_value,
+                        last_name: last_value,
+                        question: question_value,
+                    };
+                    match store.check_password(&request).await {
+                        Ok(pass) => form_pass.set(Some(pass)),
+                        Err(_) => form_pass.set(None),
+                    }
+                });
+            });
+            REGISTER_CHECK_TIMER.with(|slot| *slot.borrow_mut() = Some(timer));
+        }
+    });
+
+    on_cleanup(move || {
+        REGISTER_CHECK_TIMER.with(|slot| {
+            if let Some(timer) = slot.borrow_mut().take() {
+                timer.cancel();
+            }
+        });
+    });
+
+    let submit = move |_| {
+        if !match_ok() {
+            return;
+        }
+        let request = RegisterRequest {
+            email: email.get(),
+            password: password.get(),
+            first_name: first_name.get(),
+            last_name: last_name.get(),
+            question: question.get(),
+        };
+        if form_pass.get_untracked() == Some(true) {
+            store.register(request);
+            return;
+        }
+        spawn_local(async move {
+            match store.check_password(&request).await {
+                Ok(true) => store.register(request),
+                Ok(false) => store.toast(ToastKind::Error, "Registration", "Password is too weak"),
+                Err(error) => store.toast(ToastKind::Error, "Registration", error.message),
+            }
+        });
+    };
+
+    view! {
+        <div
+            class=move || if light() { "UserForm" } else { "UserFormDark" }
+            style="width: min(500px, 90vw); margin: 30% auto 0 auto;"
+        >
+            <div style="width: 95%; margin: 0 auto; padding: 16px 0;">
+                <div class="form-control">
+                    <label class="label" for="firstName"><span class="label-text">"First name (Optional)"</span></label>
+                    <input class="input input-bordered w-full" id="firstName" type="text"
+                        prop:value=move || first_name.get()
+                        on:input=move |ev| first_name.set(input_value(&ev)) />
+                </div>
+                <div class="form-control">
+                    <label class="label" for="lastName"><span class="label-text">"Last name (Optional)"</span></label>
+                    <input class="input input-bordered w-full" id="lastName" type="text"
+                        prop:value=move || last_name.get()
+                        on:input=move |ev| last_name.set(input_value(&ev)) />
+                </div>
+                <div class="form-control">
+                    <label class="label" for="registerEmail"><span class="label-text">"Email (Required)"</span></label>
+                    <input class="input input-bordered w-full" id="registerEmail" type="email"
+                        prop:value=move || email.get()
+                        on:input=move |ev| email.set(input_value(&ev)) />
+                </div>
+                <div class="form-control">
+                    <label class="label" for="registerPassword"><span class="label-text">"Password"</span></label>
+                    <div class="flex items-center gap-0">
+                        <input class="input input-bordered flex-1" id="registerPassword" type="password"
+                            prop:value=move || password.get()
+                            on:input=move |ev| password.set(input_value(&ev)) />
+                        <span class="input input-bordered flex items-center justify-center px-3">
+                            {move || if password.get().len() > 5 && form_pass.get() == Some(true) {
+                                view! { <span class="text-success"><LucideIcon icon=Icon::CheckCircle size=16 /></span> }.into_any()
+                            } else {
+                                view! { <span class="text-warning"><LucideIcon icon=Icon::AlertTriangle size=16 /></span> }.into_any()
+                            }}
+                        </span>
+                    </div>
+                </div>
+                <div class="form-control">
+                    <label class="label" for="confirmPassword"><span class="label-text">"Confirm Password"</span></label>
+                    <div class="flex items-center gap-0">
+                        <input class="input input-bordered flex-1" id="confirmPassword" type="password"
+                            prop:value=move || confirm.get()
+                            on:input=move |ev| confirm.set(input_value(&ev)) />
+                        <span class="input input-bordered flex items-center justify-center px-3">
+                            {move || if match_ok() {
+                                view! { <span class="text-success"><LucideIcon icon=Icon::CheckCircle size=16 /></span> }.into_any()
+                            } else {
+                                view! { <span class="text-error"><LucideIcon icon=Icon::Ban size=16 /></span> }.into_any()
+                            }}
+                        </span>
+                    </div>
+                </div>
+                <div style="display:none;">
+                    <label for="question">"What is 2+7?"</label>
+                    <input id="question" type="text"
+                        prop:value=move || question.get()
+                        on:input=move |ev| question.set(input_value(&ev)) />
+                </div>
+                <button
+                    class="btn btn-primary"
+                    style="margin: 5px;"
+                    disabled=move || !match_ok() || form_pass.get() == Some(false)
+                    on:click=submit
+                >
+                    "Register"
+                </button>
+                <button
+                    class="btn btn-ghost"
+                    on:click=move |_| store.navigate(Route::Login)
+                >
+                    "Back to Log In"
+                </button>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+pub fn ActivatePage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let verification = RwSignal::new(String::new());
+    let captcha_answer = RwSignal::new(String::new());
+    let captcha_image = RwSignal::new(String::new());
+
+    Effect::new(move |_| {
+        let client = store.client();
+        spawn_local(async move {
+            if let Ok(bytes) = client.activation_captcha().await {
+                let digest = hex::encode(Sha512::digest(&bytes));
+                let answer = digest.get(5..9).unwrap_or_default().to_owned();
+                let image = format!(
+                    "data:image/png;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(bytes)
+                );
+                captcha_answer.set(answer);
+                captcha_image.set(image);
+            }
+        });
+    });
+
+    view! {
+        <div class="flex flex-col items-center gap-4 p-5">
+            <h1 class="text-2xl font-bold">"Activate"</h1>
+            <form class="flex flex-col gap-3 w-full max-w-sm" on:submit=move |ev| ev.prevent_default()>
+                <div class="form-control">
+                    <label class="label"><span class="label-text">"Enter Activation Code"</span></label>
+                    <input class="input input-bordered w-full" type="text"
+                        prop:value=move || verification.get()
+                        on:input=move |ev| verification.set(input_value(&ev)) />
+                </div>
+                {move || {
+                    let image = captcha_image.get();
+                    if image.is_empty() {
+                        None
+                    } else {
+                        Some(view! { <img src=image alt="Captcha" style="max-width: 100%;" /> })
+                    }
+                }}
+                <button
+                    type="button"
+                    class="btn btn-primary"
+                    on:click=move |_| {
+                        store.activate(verification.get(), captcha_answer.get(), true);
+                    }
+                >
+                    "Activate"
+                </button>
+            </form>
+        </div>
+    }
+}
+
+#[component]
+pub fn ResetPasswordPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let email = RwSignal::new(String::new());
+    let password = RwSignal::new(String::new());
+    let confirm = RwSignal::new(String::new());
+    let token = RwSignal::new(String::new());
+    let light = move || store.data.with(|data| data.state.is_light);
+    let can_submit = move || {
+        email.get().contains('@')
+            && password.get().len() > 5
+            && password.get() == confirm.get()
+            && token.get().len() > 5
+    };
+
+    view! {
+        <form on:submit=move |ev| ev.prevent_default()>
+            <div
+                class=move || if light() { "UserForm" } else { "UserFormDark" }
+                style="width: min(500px, 90vw); margin: 35% auto 0 auto;"
+            >
+                <div style="width: 95%; margin: 0 auto; padding: 16px 0;">
+                    <div class="form-control">
+                        <label class="label" for="resetEmail"><span class="label-text">"Email"</span></label>
+                        <input class="input input-bordered w-full" id="resetEmail" type="email"
+                            prop:value=move || email.get()
+                            on:input=move |ev| email.set(input_value(&ev)) />
+                    </div>
+                    <div class="form-control">
+                        <label class="label" for="resetPassword"><span class="label-text">"Password"</span></label>
+                        <input class="input input-bordered w-full" id="resetPassword" type="password"
+                            prop:value=move || password.get()
+                            on:input=move |ev| password.set(input_value(&ev)) />
+                    </div>
+                    <div class="divider my-1"></div>
+                    <div class="form-control">
+                        <label class="label" for="resetConfirm"><span class="label-text">"Confirm Password"</span></label>
+                        <input class="input input-bordered w-full" id="resetConfirm" type="password"
+                            prop:value=move || confirm.get()
+                            on:input=move |ev| confirm.set(input_value(&ev)) />
+                    </div>
+                    <div class="form-control">
+                        <label class="label" for="resetToken"><span class="label-text">"Password Reset Token"</span></label>
+                        <input class="input input-bordered w-full" id="resetToken" type="password"
+                            prop:value=move || token.get()
+                            on:input=move |ev| token.set(input_value(&ev)) />
+                    </div>
+                    <div class="divider my-1"></div>
+                    <button
+                        type="button"
+                        class=move || format!("btn {}", submit_button_class(light()))
+                        disabled=move || !can_submit()
+                        on:click=move |_| {
+                            if can_submit() {
+                                store.reset_password(ResetPasswordRequest {
+                                    email: email.get(),
+                                    password: password.get(),
+                                    confirm_password: confirm.get(),
+                                    password_reset_token: token.get(),
+                                });
+                            }
+                        }
+                    >
+                        "Reset Password"
+                    </button>
+                    <button
+                        type="button"
+                        class=move || format!("btn {}", submit_button_class(light()))
+                        on:click=move |_| store.navigate(Route::Login)
+                    >
+                        "Back to LogIn"
+                    </button>
+                </div>
+            </div>
+        </form>
+    }
+}
+
+#[component]
+pub fn WelcomePage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let device_menu_open = RwSignal::new(false);
+    let screen_name = move || store.data.with(|data| data.state.user.screen_name.clone());
+    let clock24 = move || store.data.with(|data| data.state.clock24);
+
+    view! {
+        <div class="flex flex-col items-center">
+            <h2 class="text-lg font-bold" style="margin: 2%;">
+                {move || {
+                    let name = screen_name();
+                    if name.is_empty() {
+                        "Welcome!".to_owned()
+                    } else {
+                        format!("Welcome, {name}!")
+                    }
+                }}
+            </h2>
+            <div class="divider my-1"></div>
+            <div style="margin: 20px;">
+                <b>"Time Format"</b>
+                <div class="flex flex-col gap-3">
+                    <div class="flex items-center justify-center gap-4">
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="radio" class="radio radio-primary" name="timeFormat"
+                                checked=clock24
+                                on:change=move |_| store.set_clock24(true) />
+                            <span>"24 h"</span>
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="radio" class="radio radio-primary" name="timeFormat"
+                                checked=move || !clock24()
+                                on:change=move |_| store.set_clock24(false) />
+                            <span>"12 h"</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+            <div class="divider my-1"></div>
+            <div class="flex flex-col items-center gap-3" style="margin: 20px;">
+                {move || {
+                    let devices = store.data.with(|data| data.state.devices.clone());
+                    let current = store.data.with(|data| data.state.current_device.clone());
+                    if devices.is_empty() {
+                        view! {
+                            <button id="add-device-button" class="btn btn-success" style="width: min(300px, 60vw);"
+                                on:click=move |_| store.open_modal(Modal::AddDevice)>
+                                "Add a device"
+                            </button>
+                        }.into_any()
+                    } else {
+                        let devices_for_label = devices.clone();
+                        let devices_for_list = devices.clone();
+                        view! {
+                            <div class="dropdown" style="width: min(500px, 80vw);">
+                                <button class="btn btn-outline w-full flex justify-between items-center"
+                                    on:click=move |_| device_menu_open.update(|open| *open = !*open)>
+                                    <span>
+                                        {move || {
+                                            let current = current.clone();
+                                            devices_for_label.iter().find(|d| Some(&d.id) == current.as_ref())
+                                                .map(|d| d.device_name.clone())
+                                                .unwrap_or_else(|| "Select a Device".to_owned())
+                                        }}
+                                    </span>
+                                    <LucideIcon icon=Icon::ChevronDown size=16 />
+                                </button>
+                                {move || if device_menu_open.get() {
+                                    Some(view! {
+                                        <ul class="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-full">
+                                            {devices_for_list.iter().map(|device| {
+                                                let id = device.id.clone();
+                                                let name = device.device_name.clone();
+                                                let device_type = device.device_type;
+                                                view! {
+                                                    <li>
+                                                        <a on:click=move |ev| {
+                                                            ev.prevent_default();
+                                                            store.set_current_device(id.clone());
+                                                            device_menu_open.set(false);
+                                                        }>
+                                                            <span class="text-center">{name}</span>
+                                                            <DeviceIcon device=device_type size=16 />
+                                                        </a>
+                                                    </li>
+                                                }
+                                            }).collect_view()}
+                                        </ul>
+                                    })
+                                } else {
+                                    None
+                                }}
+                            </div>
+                            <span>"or"</span>
+                            <button id="add-device-button" class="btn btn-success" style="width: min(360px, 70vw);"
+                                on:click=move |_| store.open_modal(Modal::AddDevice)>
+                                "Add a device"
+                            </button>
+                        }.into_any()
+                    }
+                }}
+            </div>
+        </div>
+    }
+}
+
+#[component]
+pub fn AlarmsPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+
+    view! {
+        <div>
+            {move || {
+                let has_current = store.data.with(|data| data.state.current_device.is_some());
+                if !has_current {
+                    return view! {
+                        <div class="flex flex-col items-center gap-3 p-6">
+                            <p>"No device selected."</p>
+                            <button class="btn btn-primary" on:click=move |_| store.navigate(Route::Welcome)>
+                                "Choose a device"
+                            </button>
+                        </div>
+                    }.into_any();
+                }
+                let data = store.data.get();
+                let alarms = sorted_visible_alarms(&data.state);
+                let card_colors = data.state.card_colors.clone();
+                let clock24 = data.state.clock24;
+                let now = data.now;
+                let devices = data.state.devices.clone();
+                let items = alarms.into_iter().enumerate().map(|(index, alarm)| {
+                    let id_toggle = alarm.id.clone();
+                    let id_edit = alarm.id.clone();
+                    let id_delete = alarm.id.clone();
+                    let bg = if !alarm.active {
+                        card_colors.inactive.clone()
+                    } else if index % 2 == 0 {
+                        card_colors.odd.clone()
+                    } else {
+                        card_colors.even.clone()
+                    };
+                    let countdown = untamo_core::domain::alarm_time::time_for_next_alarm(&alarm)
+                        .map(|time| format_countdown(time.timestamp_millis(), now))
+                        .unwrap_or_default();
+                    let occurrence = format!(
+                        "{}: ",
+                        untamo_core::domain::formatting::capitalize(alarm.occurrence.as_str())
+                    );
+                    let label = alarm.label.clone();
+                    let time_label = alarm_time_label(&alarm, clock24);
+                    let device_names = map_devices(&devices, &alarm.devices);
+                    let weekday = alarm_weekday_label(&alarm);
+                    let weekday_title = if alarm.occurrence == AlarmCases::Weekly
+                        || alarm.occurrence == AlarmCases::Daily
+                    {
+                        "Weekdays"
+                    } else {
+                        "Date"
+                    };
+                    let active = alarm.active;
+                    view! {
+                        <div class="card shadow-sm mb-1" id=format!("alarmCardContainer-{index}")
+                            style=format!("background-color: {bg}; margin-bottom: 8px;")>
+                            <div class="card-body p-2">
+                                <div class="text-sm">
+                                    {occurrence} <strong>{label}</strong>
+                                    <span class="text-xs ml-1 opacity-70">{format!(" ({countdown})")}</span>
+                                </div>
+                                <div class="flex items-center justify-around gap-2 flex-wrap">
+                                    <div class="text-2xl font-bold uppercase">{time_label}</div>
+                                    <div>
+                                        <div class="text-xs font-semibold uppercase">"Devices"</div>
+                                        <div class="text-sm pt-1">{device_names}</div>
+                                    </div>
+                                    <div>
+                                        <div class="text-xs font-semibold uppercase">{weekday_title}</div>
+                                        <div class="text-sm pt-1">{weekday}</div>
+                                    </div>
+                                </div>
+                                <div class="flex items-center justify-around mt-2 pt-2 border-t border-black/10">
+                                    <div class="flex flex-col items-center gap-1">
+                                        <span class="text-xs font-semibold uppercase">"Edit"</span>
+                                        <button class="btn btn-xs btn-warning" aria-label="Edit alarm" title="Edit alarm"
+                                            on:click=move |_| store.open_edit_alarm(id_edit.clone())>
+                                            <LucideIcon icon=Icon::Pencil size=12 />
+                                        </button>
+                                    </div>
+                                    <div class="flex flex-col items-center gap-1">
+                                        <span class="text-xs font-semibold uppercase">"Active"</span>
+                                        <input type="checkbox" class="toggle toggle-sm"
+                                            prop:checked=active
+                                            on:change=move |_| store.toggle_alarm(id_toggle.clone()) />
+                                    </div>
+                                    <div class="flex flex-col items-center gap-1">
+                                        <span class="text-xs font-semibold uppercase">"Delete"</span>
+                                        <button class="btn btn-xs btn-error" aria-label="Delete alarm" title="Delete alarm"
+                                            on:click=move |_| store.open_modal(Modal::DeleteAlarm(id_delete.clone()))>
+                                            <LucideIcon icon=Icon::Trash size=12 />
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                }).collect_view();
+                view! {
+                    <div class="mx-auto w-full max-w-[80%] px-4" style="padding-bottom: 80px;">
+                        {items}
+                    </div>
+                    <button
+                        class=move || format!("btn btn-circle btn-lg shadow-lg fixed z-40 {}", if store.data.with(|d| d.state.is_light) { "btn-success" } else { "btn-primary" })
+                        style="right: 24px; bottom: 80px; width: 50px; height: 50px; min-height: 50px;"
+                        aria-label="Add alarm" title="Add alarm"
+                        on:click=move |_| store.open_add_alarm()
+                    >
+                        <span class="text-white"><LucideIcon icon=Icon::Plus size=24 /></span>
+                    </button>
+                }.into_any()
+            }}
+        </div>
+    }
+}
+
+#[component]
+pub fn PlayAlarmPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let turn_off = RwSignal::new(false);
+    let press_start = RwSignal::new(None::<f64>);
+    let threshold = store.data.with_untracked(|data| data.state.snooze_press) as f64;
+
+    let start_press = move |ev: web_sys::MouseEvent| {
+        ev.prevent_default();
+        press_start.set(Some(js_sys::Date::now()));
+    };
+    let stop_press = move |ev: web_sys::MouseEvent| {
+        ev.prevent_default();
+        if let Some(start) = press_start.get_untracked() {
+            press_start.set(None);
+            if js_sys::Date::now() - start >= threshold {
+                store.snooze_alarm();
+            }
+        }
+    };
+    let start_touch = move |ev: web_sys::TouchEvent| {
+        ev.prevent_default();
+        press_start.set(Some(js_sys::Date::now()));
+    };
+    let stop_touch = move |ev: web_sys::TouchEvent| {
+        ev.prevent_default();
+        if let Some(start) = press_start.get_untracked() {
+            press_start.set(None);
+            if js_sys::Date::now() - start >= threshold {
+                store.snooze_alarm();
+            }
+        }
+    };
+
+    view! {
+        <div class="flex flex-col items-center gap-4 pt-20">
+            {move || {
+                let alarm = store.data.with(|data| data.ringing_alarm.clone());
+                if let Some(alarm) = alarm {
+                    let time = alarm_time_label(&alarm, true);
+                    view! {
+                        <h1 class="text-5xl font-bold text-red-500 AlarmMessage" style="text-shadow: 2px 4px #ff0000;">
+                            {alarm.label.clone()}
+                            <span class="text-sm ml-2" style="text-shadow: 1px 1px #ff0000;">
+                                {format!("({time})")}
+                            </span>
+                        </h1>
+                        <h3 class="text-lg font-medium">"Snooze the Alarm by clicking the clock below"</h3>
+                        <button
+                            id="Snooze-Button"
+                            class="AlarmClock btn btn-circle p-2"
+                            title="Press and hold to snooze"
+                            style="width: 220px; height: 220px; min-height: 220px; border-radius: 50%; background: radial-gradient(circle, rgba(145,201,179,1) 0%, rgba(9,9,121,1) 0%, rgba(108,27,160,0.79) 0%, rgba(136,32,171,1) 30%, rgba(16,23,135,1) 73%, rgba(50,96,210,1) 99%);"
+                            on:mousedown=start_press
+                            on:mouseup=stop_press
+                            on:mouseleave=move |_| press_start.set(None)
+                            on:touchstart=start_touch
+                            on:touchend=stop_touch
+                        >
+                            <img src="/logo.svg" alt="Alarm clock"
+                                style="width: 60%; pointer-events: none;" draggable=false />
+                        </button>
+                        <div class="flex flex-col items-center gap-2 mt-4">
+                            <label class="font-bold">"Turn alarm OFF"</label>
+                            <input type="checkbox" class="toggle toggle-lg"
+                                prop:checked=move || turn_off.get()
+                                on:change=move |ev| {
+                                    let checked = input_checked(&ev);
+                                    turn_off.set(false);
+                                    if checked {
+                                        store.attempt_turn_off_alarm();
+                                    }
+                                } />
+                        </div>
+                    }.into_any()
+                } else {
+                    view! {
+                        <div class="flex flex-col items-center gap-3">
+                            <p>"No alarm is ringing."</p>
+                            <button class="btn btn-primary" on:click=move |_| store.navigate(Route::Alarms)>"Back to Alarms"</button>
+                        </div>
+                    }.into_any()
+                }
+            }}
+        </div>
+    }
+}
+
+#[component]
+pub fn AdminPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    Effect::new(move |_| {
+        let active = store.data.with_untracked(|data| {
+            !data.admin_token.is_empty() && data.admin_expire > js_sys::Date::now() as i64
+        });
+        if !active {
+            store.navigate(Route::Alarms);
+        } else {
+            store.admin_refresh_users();
+        }
+    });
+    let is_owner = move || store.data.with(|data| data.state.user.owner);
+    view! {
+        <div class="flex flex-col items-center py-8 px-4">
+            <div class="flex flex-col gap-3 mb-6">
+                <button class="btn btn-primary" on:click=move |_| store.admin_refresh_users()>
+                    "Update User List"
+                </button>
+                <button class="btn" disabled=move || !is_owner()
+                    on:click=move |_| store.navigate(Route::Owner)>
+                    "Server Configuration (Owner Only)"
+                </button>
+            </div>
+            <div class="w-full max-w-2xl">
+                {move || {
+                    let users = store.data.with(|data| data.admin_users.clone());
+                    let current_email = store.data.with(|data| data.state.user.email.clone());
+                    users.into_iter().map(|user| {
+                        let user_activity = user.clone();
+                        let user_admin = user.clone();
+                        let user_delete = user.clone();
+                        let is_current = user.email == current_email;
+                        let disabled = user.owner || is_current;
+                        view! {
+                            <div class="card bg-base-200 shadow-sm mb-3 p-4">
+                                <div class="flex flex-col gap-2">
+                                    <div class="flex items-center gap-4 flex-wrap">
+                                        <span><strong>"ID: "</strong>{user.user.clone()}</span>
+                                        <span><strong>"Email: "</strong>{user.email.clone()}</span>
+                                    </div>
+                                    <div class="flex items-center gap-4 flex-wrap">
+                                        <label class="flex items-center gap-2">
+                                            <strong>"Active:"</strong>
+                                            <input type="checkbox" class="toggle toggle-sm"
+                                                prop:checked=user.active
+                                                disabled=disabled
+                                                on:change=move |_| store.open_modal(Modal::AdminConfirm(
+                                                    crate::state::AdminAction::Activity,
+                                                    user_activity.clone()
+                                                )) />
+                                        </label>
+                                        <label class="flex items-center gap-2">
+                                            <strong>"Admin:"</strong>
+                                            <input type="checkbox" class="toggle toggle-sm"
+                                                prop:checked=user.admin
+                                                disabled=disabled
+                                                on:change=move |_| store.open_modal(Modal::AdminConfirm(
+                                                    crate::state::AdminAction::Admin,
+                                                    user_admin.clone()
+                                                )) />
+                                        </label>
+                                        <label class="flex items-center gap-2">
+                                            <strong>"Delete:"</strong>
+                                            <button class="btn btn-sm btn-error"
+                                                disabled=disabled
+                                                on:click=move |_| store.open_modal(Modal::AdminConfirm(
+                                                    crate::state::AdminAction::Delete,
+                                                    user_delete.clone()
+                                                ))>
+                                                <LucideIcon icon=Icon::Trash size=14 />
+                                            </button>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    }).collect_view()
+                }}
+            </div>
+        </div>
+    }
+}
+
+const YEAR_MS: i64 = 31_536_000_000;
+const MONTH_MS: i64 = 2_592_000_000;
+const DAY_MS: i64 = 86_400_000;
+const HOUR_MS: i64 = 3_600_000;
+const MINUTE_MS: i64 = 60_000;
+
+fn timing_to_ms(years: i64, months: i64, days: i64, hours: i64, minutes: i64) -> i64 {
+    years * YEAR_MS + months * MONTH_MS + days * DAY_MS + hours * HOUR_MS + minutes * MINUTE_MS
+}
+
+#[component]
+fn TimingField(
+    label: &'static str,
+    value: RwSignal<i64>,
+    min: i64,
+    max: i64,
+    on_change: Callback<()>,
+) -> impl IntoView {
+    view! {
+        <div class="flex flex-col items-center gap-1">
+            <span class="text-xs">{label}</span>
+            <div class="flex items-center gap-0.5">
+                <button type="button" class="btn btn-xs btn-square"
+                    on:click=move |_| {
+                        value.update(|current| *current = (*current - 1).max(min));
+                        on_change.run(());
+                    }>"-"</button>
+                <input class="input input-bordered input-xs w-14 text-center" type="number"
+                    min=min max=max
+                    prop:value=move || value.get().to_string()
+                    on:input=move |ev| {
+                        let parsed = input_value(&ev).parse::<i64>().unwrap_or(min);
+                        value.set(parsed.clamp(min, max));
+                        on_change.run(());
+                    } />
+                <button type="button" class="btn btn-xs btn-square"
+                    on:click=move |_| {
+                        value.update(|current| *current = (*current + 1).min(max));
+                        on_change.run(());
+                    }>"+"</button>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+pub fn OwnerPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    let initialized = RwSignal::new(false);
+    let years = RwSignal::new(0i64);
+    let months = RwSignal::new(0i64);
+    let days = RwSignal::new(0i64);
+    let hours = RwSignal::new(0i64);
+    let minutes = RwSignal::new(0i64);
+    let show_owner_id = RwSignal::new(false);
+    let show_custom_uri = RwSignal::new(false);
+    let show_password_db = RwSignal::new(false);
+    let show_password_email = RwSignal::new(false);
+
+    Effect::new(move |_| {
+        if initialized.get_untracked() {
+            return;
+        }
+        let ms = store.data.with(|data| {
+            data.owner_config
+                .as_ref()
+                .map(|config| config.session_length)
+        });
+        if let Some(ms) = ms {
+            let ms = ms.max(0);
+            years.set(ms / YEAR_MS);
+            months.set((ms % YEAR_MS) / MONTH_MS);
+            days.set(((ms % YEAR_MS) % MONTH_MS) / DAY_MS);
+            hours.set((((ms % YEAR_MS) % MONTH_MS) % DAY_MS) / HOUR_MS);
+            minutes.set(((((ms % YEAR_MS) % MONTH_MS) % DAY_MS) % HOUR_MS) / MINUTE_MS);
+            initialized.set(true);
+        }
+    });
+
+    Effect::new(move |_| {
+        let is_owner = store.data.with_untracked(|data| data.state.user.owner);
+        if !is_owner {
+            store.navigate(Route::Admin);
+        } else {
+            store.owner_refresh();
+        }
+    });
+
+    let sync_timing = Callback::new(move |_: ()| {
+        let ms = timing_to_ms(
+            years.get(),
+            months.get(),
+            days.get(),
+            hours.get(),
+            minutes.get(),
+        );
+        store.data.update(|data| {
+            if let Some(config) = data.owner_config.as_mut() {
+                config.session_length = ms;
+            }
+        });
+    });
+
+    let field = move |update: fn(&mut OwnerConfig, String)| {
+        move |ev| {
+            let value = input_value(&ev);
+            store.data.update(|data| {
+                if let Some(config) = data.owner_config.as_mut() {
+                    update(config, value);
+                }
+            });
+        }
+    };
+
+    view! {
+        <div class="p-4 flex flex-col gap-4 max-w-2xl mx-auto">
+            {move || {
+                let Some(config) = store.data.with(|data| data.owner_config.clone()) else {
+                    return view! {
+                        <div class="flex justify-center py-8">
+                            <div class="loading loading-spinner"></div>
+                        </div>
+                    }.into_any();
+                };
+                let password_type = if show_owner_id.get() { "text" } else { "password" };
+                let custom_uri_type = if show_custom_uri.get() { "text" } else { "password" };
+                let db_password_type = if show_password_db.get() { "text" } else { "password" };
+                let email_password_type = if show_password_email.get() { "text" } else { "password" };
+                view! {
+                    <h2 class="text-xl font-bold">"Database Type: " {config.database_type.clone()}</h2>
+                    <div class="card bg-base-200 p-4 flex flex-col gap-3">
+                        <div class="form-control">
+                            <label class="label"><span class="label-text font-medium">"Owner ID"</span></label>
+                            <div class="flex gap-2">
+                                <input class="input input-bordered w-full" type=password_type
+                                    prop:value=config.owner_id.clone()
+                                    on:input=field(|c, v| c.owner_id = v) />
+                                <button class="btn btn-sm" on:click=move |_| show_owner_id.update(|v| *v = !*v)>
+                                    {move || if show_owner_id.get() { "Hide" } else { "Show" }}
+                                </button>
+                            </div>
+                        </div>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="checkbox" class="checkbox" prop:checked=config.use_custom_uri
+                                on:change=move |ev| {
+                                    let checked = input_checked(&ev);
+                                    store.data.update(|data| {
+                                        if let Some(config) = data.owner_config.as_mut() {
+                                            config.use_custom_uri = checked;
+                                        }
+                                    });
+                                } />
+                            <span>"Use Custom URI"</span>
+                        </label>
+                        {if config.use_custom_uri {
+                            view! {
+                                <div class="form-control">
+                                    <label class="label"><span class="label-text font-medium">"Custom URI"</span></label>
+                                    <div class="flex gap-2">
+                                        <input class="input input-bordered w-full" type=custom_uri_type
+                                            prop:value=config.custom_uri.clone()
+                                            on:input=field(|c, v| c.custom_uri = v) />
+                                        <button class="btn btn-sm" on:click=move |_| show_custom_uri.update(|v| *v = !*v)>
+                                            {move || if show_custom_uri.get() { "Hide" } else { "Show" }}
+                                        </button>
+                                    </div>
+                                </div>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <div class="flex flex-col gap-3">
+                                    <div class="form-control">
+                                        <label class="label"><span class="label-text font-medium">"DB base URI"</span></label>
+                                        <input class="input input-bordered w-full" type="text"
+                                            prop:value=config.url_db.clone()
+                                            on:input=field(|c, v| c.url_db = v) />
+                                    </div>
+                                    <div class="form-control">
+                                        <label class="label"><span class="label-text font-medium">"User for DB"</span></label>
+                                        <input class="input input-bordered w-full" type="text"
+                                            prop:value=config.user_db.clone()
+                                            on:input=field(|c, v| c.user_db = v) />
+                                    </div>
+                                    <div class="form-control">
+                                        <label class="label"><span class="label-text font-medium">"Password"</span></label>
+                                        <div class="flex gap-2">
+                                            <input class="input input-bordered w-full" type=db_password_type
+                                                prop:value=config.password_db.clone()
+                                                on:input=field(|c, v| c.password_db = v) />
+                                            <button class="btn btn-sm" on:click=move |_| show_password_db.update(|v| *v = !*v)>
+                                                {move || if show_password_db.get() { "Hide" } else { "Show" }}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            }.into_any()
+                        }}
+                        <p class="text-sm opacity-60">"DB configuration"</p>
+                    </div>
+                    <div class="card bg-base-200 p-4 flex flex-col gap-3">
+                        <div class="form-control">
+                            <label class="label"><span class="label-text font-medium">"Email Address"</span></label>
+                            <input class="input input-bordered w-full" type="text"
+                                prop:value=config.email.clone()
+                                on:input=field(|c, v| c.email = v) />
+                        </div>
+                        <div class="form-control">
+                            <label class="label"><span class="label-text font-medium">"Identity"</span></label>
+                            <input class="input input-bordered w-full" type="text"
+                                prop:value=config.email_identity.clone()
+                                on:input=field(|c, v| c.email_identity = v) />
+                        </div>
+                        <div class="flex gap-4 flex-wrap">
+                            <div class="form-control flex-1">
+                                <label class="label"><span class="label-text font-medium">"Server"</span></label>
+                                <input class="input input-bordered w-full" type="text"
+                                    prop:value=config.email_server.clone()
+                                    on:input=field(|c, v| c.email_server = v) />
+                            </div>
+                            <div class="form-control w-32">
+                                <label class="label"><span class="label-text font-medium">"Port"</span></label>
+                                <input class="input input-bordered w-full" type="number" min="0" max="9000"
+                                    prop:value=config.email_port.to_string()
+                                    on:input=move |ev| {
+                                        let value = input_value(&ev).parse::<u16>().unwrap_or(0);
+                                        store.data.update(|data| {
+                                            if let Some(config) = data.owner_config.as_mut() {
+                                                config.email_port = value;
+                                            }
+                                        });
+                                    } />
+                            </div>
+                        </div>
+                        <div class="form-control">
+                            <label class="label"><span class="label-text font-medium">"Email Password"</span></label>
+                            <div class="flex gap-2">
+                                <input class="input input-bordered w-full" type=email_password_type
+                                    prop:value=config.password.clone()
+                                    on:input=field(|c, v| c.password = v) />
+                                <button class="btn btn-sm" on:click=move |_| show_password_email.update(|v| *v = !*v)>
+                                    {move || if show_password_email.get() { "Hide" } else { "Show" }}
+                                </button>
+                            </div>
+                        </div>
+                        <div class="flex gap-6 flex-wrap mt-2">
+                            <label class="flex flex-col items-center gap-1 cursor-pointer">
+                                <span class="text-sm">"PlainAuth"</span>
+                                <input type="checkbox" class="toggle" prop:checked=config.email_plain_auth
+                                    on:change=move |ev| {
+                                        let checked = input_checked(&ev);
+                                        store.data.update(|data| {
+                                            if let Some(config) = data.owner_config.as_mut() {
+                                                config.email_plain_auth = checked;
+                                            }
+                                        });
+                                    } />
+                            </label>
+                            <label class="flex flex-col items-center gap-1 cursor-pointer">
+                                <span class="text-sm">"Activate Automatically"</span>
+                                <input type="checkbox" class="toggle" prop:checked=config.activate_auto
+                                    on:change=move |ev| {
+                                        let checked = input_checked(&ev);
+                                        store.data.update(|data| {
+                                            if let Some(config) = data.owner_config.as_mut() {
+                                                config.activate_auto = checked;
+                                            }
+                                        });
+                                    } />
+                            </label>
+                            <label class="flex flex-col items-center gap-1 cursor-pointer">
+                                <span class="text-sm">"Email Activation"</span>
+                                <input type="checkbox" class="toggle" prop:checked=config.activate_email
+                                    disabled=config.activate_auto
+                                    on:change=move |ev| {
+                                        let checked = input_checked(&ev);
+                                        store.data.update(|data| {
+                                            if let Some(config) = data.owner_config.as_mut() {
+                                                config.activate_email = checked;
+                                            }
+                                        });
+                                    } />
+                            </label>
+                        </div>
+                        <p class="text-sm opacity-60">"SMTP configuration"</p>
+                    </div>
+                    <div class="card bg-base-200 p-4">
+                        <label class="label"><span class="label-text font-medium">"Session Length"</span></label>
+                        <div class="flex gap-3 flex-wrap mt-2">
+                            <TimingField label="Years" value=years min=0 max=100 on_change=sync_timing />
+                            <TimingField label="Months" value=months min=0 max=11 on_change=sync_timing />
+                            <TimingField label="Days" value=days min=0 max=30 on_change=sync_timing />
+                            <TimingField label="Hours" value=hours min=0 max=23 on_change=sync_timing />
+                            <TimingField label="Minutes" value=minutes min=0 max=59 on_change=sync_timing />
+                        </div>
+                    </div>
+                    <div class="flex gap-3">
+                        <button class="btn btn-primary" on:click=move |_| {
+                            let config = store.data.with(|data| data.owner_config.clone());
+                            if let Some(config) = config {
+                                store.owner_save(config);
+                                store.navigate(Route::Admin);
+                            }
+                        }>"Apply"</button>
+                        <button class="btn btn-outline" on:click=move |_| store.navigate(Route::Admin)>"Cancel"</button>
+                    </div>
+                }.into_any()
+            }}
+        </div>
+    }
+}
+
+#[component]
+pub fn CluelessPage() -> impl IntoView {
+    let store = expect_context::<Store>();
+    view! {
+        <div class="p-8 text-center">
+            <h1 class="text-2xl font-bold mb-4">"Clueless"</h1>
+            <button class="btn btn-primary" on:click=move |_| store.navigate(Route::Login)>"Back to Log In"</button>
+        </div>
+    }
+}

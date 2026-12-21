@@ -1,5 +1,6 @@
 mod app;
 pub mod config;
+mod embedded_assets;
 pub mod http;
 pub mod models;
 pub mod routes;

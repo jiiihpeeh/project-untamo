@@ -1,3 +1,5 @@
+use axum::body::{Body, Bytes};
+use axum::http::{StatusCode, header};
 use laravel::prelude::*;
 use serde::Deserialize;
 
@@ -64,13 +66,29 @@ pub async fn audio_resource(Params(param): Params<FileNameParam>, request: Reque
     wire::negotiated_bytes_response(&request, bytes.to_vec(), content_type)
 }
 
+pub async fn emoji_data_cbor(_request: Request) -> Response {
+    let Some(bytes) = crate::embedded_assets::asset("/assets/emoji-data.cbor") else {
+        return message(404, "Not found");
+    };
+    Response::from_http(
+        axum::http::Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/cbor")
+            .header(header::VARY, "Accept, Content-Type")
+            .body(Body::from(Bytes::from_static(bytes)))
+            .unwrap_or_else(|_| axum::http::Response::new(Body::empty())),
+    )
+}
+
 pub async fn ping(request: Request) -> Response {
     wire::ping_response(&request)
 }
 
 pub async fn index(request: Request) -> Response {
-    let path = laravel::config().app.public_path("index.html");
-    let Ok(mut html) = std::fs::read_to_string(path) else {
+    let Some(bytes) = crate::embedded_assets::asset("/index.html") else {
+        return message(500, "Failed to read index.html");
+    };
+    let Ok(mut html) = String::from_utf8(bytes.to_vec()) else {
         return message(500, "Failed to read index.html");
     };
 

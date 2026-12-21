@@ -1,0 +1,121 @@
+/* Compatibility and layout helpers for the Leptos views. */
+
+/* DaisyUI v5-compatible form classes still used by the app markup. */
+.form-control {
+  display: flex;
+  flex-direction: column;
+}
+.form-control > .label {
+  padding: 0.25rem 0;
+}
+.label-text {
+  font-size: 0.875rem;
+  color: var(--color-base-content);
+}
+.input-bordered,
+.select-bordered,
+.textarea-bordered {
+  border: 1px solid var(--color-base-300);
+}
+.textarea {
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-field);
+  background-color: var(--color-base-100);
+  color: var(--color-base-content);
+  font: inherit;
+  line-height: 1.4;
+  resize: vertical;
+}
+.textarea:focus,
+.input:focus,
+.select:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+.radio-primary {
+  accent-color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+/* Utility classes used by the Leptos markup but not present in the legacy bundle. */
+.w-20 { width: calc(var(--spacing) * 20); }
+.w-3\/5 { width: 60%; }
+.h-12 { height: calc(var(--spacing) * 12); }
+.p-6 { padding: calc(var(--spacing) * 6); }
+.p-8 { padding: calc(var(--spacing) * 8); }
+.mb-2 { margin-bottom: calc(var(--spacing) * 2); }
+.my-2 { margin-block: calc(var(--spacing) * 2); }
+.justify-start { justify-content: flex-start; }
+.text-warning { color: var(--color-warning); }
+.top-7 { top: calc(var(--spacing) * 7); }
+.-top-7 { top: calc(var(--spacing) * -7); }
+.border-black\/10 { border-color: rgb(0 0 0 / 0.1); }
+.max-h-56 { max-height: calc(var(--spacing) * 56); }
+.input-sm { height: 2rem; font-size: 0.875rem; padding-inline: 0.75rem; }
+.input-xs { height: 1.5rem; font-size: 0.75rem; padding-inline: 0.5rem; }
+.min-w-40 { min-width: calc(var(--spacing) * 40); }
+.min-w-52 { min-width: calc(var(--spacing) * 52); }
+
+/* Explicit light/dark form palette (DaisyUI themes are selected via data-theme). */
+[data-theme="light"] {
+  --untamo-input-bg: #ffffff;
+  --untamo-input-border: #cbd5e1;
+  --untamo-input-text: #111827;
+}
+[data-theme="dark"], .dark {
+  --untamo-input-bg: #1f2937;
+  --untamo-input-border: #4b5563;
+  --untamo-input-text: #f9fafb;
+  --color-base-100: oklch(25.33% .016 252.42);
+  --color-base-200: oklch(23.26% .014 253.1);
+  --color-base-300: oklch(21.15% .012 254.09);
+  --color-base-content: oklch(97.807% .029 256.847);
+  color-scheme: dark;
+}
+[data-theme="dark"] body,
+body.dark {
+  color: var(--color-base-content);
+}
+[data-theme="dark"] .input,
+[data-theme="dark"] .select,
+[data-theme="dark"] .textarea,
+.dark .input,
+.dark .select,
+.dark .textarea {
+  background-color: var(--untamo-input-bg);
+  border-color: var(--untamo-input-border);
+  color: var(--untamo-input-text);
+}
+[data-theme="dark"] .input::placeholder,
+[data-theme="dark"] .textarea::placeholder,
+.dark .input::placeholder,
+.dark .textarea::placeholder {
+  color: #9ca3af;
+}
+[data-theme="dark"] .label-text,
+[data-theme="dark"] .form-label,
+[data-theme="dark"] .label,
+.dark .label-text,
+.dark .form-label,
+.dark .label {
+  color: var(--color-base-content);
+}
+[data-theme="dark"] .UserFormDark,
+.dark .UserFormDark {
+  color: #f3f4f6;
+}
+[data-theme="dark"] .UserFormDark .label-text,
+.dark .UserFormDark .label-text {
+  color: #f3f4f6;
+}
+[data-theme="dark"] .select option,
+.dark .select option {
+  background-color: var(--color-base-100);
+  color: var(--color-base-content);
+}
+
+@media (min-width: 640px) {
+  .sm\:inline { display: inline; }
+}

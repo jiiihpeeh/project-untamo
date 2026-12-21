@@ -587,6 +587,7 @@ pub struct OwnerConfig {
     pub activate_email: bool,
     pub session_length: i64,
     pub database_path: String,
+    pub database_type: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

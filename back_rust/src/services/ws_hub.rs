@@ -216,6 +216,13 @@ impl WsHub {
         while let Some(message) = stream.next().await {
             match message {
                 Ok(Message::Text(text)) => {
+                    if text.as_str() == ws_pair && cfg!(debug_assertions) {
+                        tracing::info!(
+                            target: "untamo_wire",
+                            "wire WS /action paired format={}",
+                            format.as_str(),
+                        );
+                    }
                     self.mark_paired(&token, &ws_pair, text.as_str());
                 }
                 Ok(Message::Ping(data)) => {

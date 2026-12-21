@@ -1,1 +1,0 @@
-import{a as i,E as c,ad as n,av as s,b8 as u,b9 as l}from"./index-nYNCSvGb.js";function m({options:e,selectedOption:r,setOption:d,capitalizeOption:o=!0,sizeKey:t="md"}){return i(l,{value:u(e,r),onChange:a=>d(e[a]),children:i(c,{direction:"row",children:Object.keys(e).map(a=>i(n,{value:a,size:t,children:o?s(a):a},a))})})}export{m as O};

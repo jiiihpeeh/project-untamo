@@ -1,0 +1,2338 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use chrono::{Local, NaiveDate, TimeZone};
+use gloo_timers::callback::{Interval, Timeout};
+use js_sys::{ArrayBuffer, Uint8Array};
+use leptos::prelude::*;
+use serde::{Deserialize, Serialize};
+use untamo_core::domain::alarm_time::time_for_next_alarm;
+use untamo_core::models::*;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{BinaryType, HtmlAudioElement, MessageEvent, WebSocket, window};
+
+use crate::api::{
+    ApiError, CBOR_WS_SUBPROTOCOL, WebClient, check_password_strength, websocket_url,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Login,
+    Register,
+    Activate,
+    ResetPassword,
+    Welcome,
+    Alarms,
+    Admin,
+    Owner,
+    PlayAlarm,
+    Clueless,
+}
+
+impl Route {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Login => "/login",
+            Self::Register => "/register",
+            Self::Activate => "/activate",
+            Self::ResetPassword => "/reset-password",
+            Self::Welcome => "/welcome",
+            Self::Alarms => "/alarms",
+            Self::Admin => "/admin",
+            Self::Owner => "/owner",
+            Self::PlayAlarm => "/play-alarm",
+            Self::Clueless => "/clueless",
+        }
+    }
+
+    pub fn from_path(path: &str) -> Self {
+        match path.trim_matches('/') {
+            "" | "login" => Self::Login,
+            "register" => Self::Register,
+            "activate" => Self::Activate,
+            "reset-password" => Self::ResetPassword,
+            "welcome" => Self::Welcome,
+            "alarms" => Self::Alarms,
+            "admin" => Self::Admin,
+            "owner" => Self::Owner,
+            "play-alarm" => Self::PlayAlarm,
+            "clueless" => Self::Clueless,
+            _ => Self::Login,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Modal {
+    AddDevice,
+    EditDevice(Device),
+    DeleteDevice(Device),
+    DeviceMenu,
+    AddAlarm,
+    EditAlarm,
+    DeleteAlarm(String),
+    Settings,
+    AlarmColors,
+    ClearSettings,
+    About,
+    ServerLocation,
+    Profile,
+    AdminLogin,
+    UserMenu,
+    AdminConfirm(AdminAction, AdminUser),
+    ForgotPassword,
+    ResendActivation,
+    QrLogin,
+    QrPairing,
+    Task,
+    AdminPop,
+    ChangeAlarmColors,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdminAction {
+    Activity,
+    Admin,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Success,
+    Error,
+    Warning,
+    Info,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Toast {
+    pub id: u64,
+    pub kind: ToastKind,
+    pub title: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct AlarmEditor {
+    pub id: Option<String>,
+    pub occurrence: AlarmCases,
+    pub time: [u8; 2],
+    pub date: [u16; 3],
+    pub label: String,
+    pub devices: Vec<String>,
+    pub weekdays: u8,
+    pub snooze: Vec<i64>,
+    pub tune: String,
+    pub active: bool,
+    pub modified: i64,
+    pub fingerprint: String,
+    pub close_task: bool,
+    pub offline: bool,
+}
+
+impl AlarmEditor {
+    pub fn from_alarm(alarm: &Alarm) -> Self {
+        Self {
+            id: (!alarm.id.is_empty()).then(|| alarm.id.clone()),
+            occurrence: alarm.occurrence,
+            time: alarm.time,
+            date: alarm.date,
+            label: alarm.label.clone(),
+            devices: alarm.devices.clone(),
+            weekdays: alarm.weekdays,
+            snooze: alarm.snooze.clone(),
+            tune: alarm.tune.clone(),
+            active: alarm.active,
+            modified: alarm.modified,
+            fingerprint: alarm.fingerprint.clone(),
+            close_task: alarm.close_task,
+            offline: alarm.offline,
+        }
+    }
+
+    pub fn to_alarm(&self) -> Alarm {
+        let mut alarm = Alarm {
+            id: self.id.clone().unwrap_or_default(),
+            occurrence: self.occurrence,
+            time: self.time,
+            weekdays: self.weekdays,
+            date: self.date,
+            label: self.label.clone(),
+            devices: self.devices.clone(),
+            snooze: self.snooze.clone(),
+            tune: self.tune.clone(),
+            active: self.active,
+            modified: self.modified,
+            fingerprint: self.fingerprint.clone(),
+            close_task: self.close_task,
+            offline: self.offline,
+        };
+        alarm.normalize_for_save();
+        alarm
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct WebState {
+    pub alarms: Vec<Alarm>,
+    pub devices: Vec<Device>,
+    pub viewable_devices: Vec<String>,
+    pub current_device: Option<String>,
+    pub ws_token: String,
+    pub token: String,
+    pub signed_in: i64,
+    pub user: UserInfo,
+    pub expire: i64,
+    pub token_time: i64,
+    pub ws_pair: String,
+    pub fingerprint: String,
+    pub nav_bar_top: bool,
+    pub mt: i64,
+    pub mb: i64,
+    pub height: i64,
+    pub card_colors: CardColors,
+    pub clock24: bool,
+    pub close_task: CloseTask,
+    pub snooze_press: i64,
+    pub is_light: bool,
+    pub volume: f64,
+    pub notification_type: NotificationType,
+    pub color_mode: ColorMode,
+    pub web_colors: UserColors,
+    pub address: String,
+    pub ws_address: String,
+    pub ws_action: String,
+    pub ws_register: String,
+}
+
+impl Default for WebState {
+    fn default() -> Self {
+        let address = default_address();
+        let ws_address = websocket_base(&address);
+        Self {
+            alarms: Vec::new(),
+            devices: Vec::new(),
+            viewable_devices: Vec::new(),
+            current_device: None,
+            ws_token: String::new(),
+            token: String::new(),
+            signed_in: -1,
+            user: UserInfo::default(),
+            expire: -1,
+            token_time: -1,
+            ws_pair: String::new(),
+            fingerprint: generate_fingerprint(),
+            nav_bar_top: true,
+            mt: 56,
+            mb: 0,
+            height: 56,
+            card_colors: default_card_light(),
+            clock24: true,
+            close_task: CloseTask::Obey,
+            snooze_press: 200,
+            is_light: true,
+            volume: 0.9,
+            notification_type: NotificationType::Desktop,
+            color_mode: ColorMode::Light,
+            web_colors: default_web_colors(),
+            address: address.clone(),
+            ws_address: ws_address.clone(),
+            ws_action: format!("{ws_address}/action"),
+            ws_register: format!("{ws_address}/register-check"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct StoredEnvelope {
+    #[serde(default)]
+    state: WebState,
+    #[serde(default)]
+    version: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct AppData {
+    pub state: WebState,
+    pub session_status: SessionStatus,
+    pub toasts: Vec<Toast>,
+    pub editor: AlarmEditor,
+    pub admin_token: String,
+    pub admin_expire: i64,
+    pub admin_users: Vec<AdminUser>,
+    pub owner_config: Option<OwnerConfig>,
+    pub audio_tracks: Vec<String>,
+    pub ringing_alarm: Option<Alarm>,
+    pub now: i64,
+    pub toast_seq: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Store {
+    pub data: RwSignal<AppData>,
+    pub route: RwSignal<Route>,
+    pub modal: RwSignal<Option<Modal>>,
+}
+
+fn now_ms() -> i64 {
+    js_sys::Date::now() as i64
+}
+
+fn random_alnum(len: usize) -> String {
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    (0..len)
+        .map(|_| {
+            let idx = (js_sys::Math::random() * CHARS.len() as f64) as usize % CHARS.len();
+            CHARS[idx] as char
+        })
+        .collect()
+}
+
+fn generate_fingerprint() -> String {
+    format!("{}{}", random_alnum(24), now_ms())
+}
+
+fn websocket_base(server: &str) -> String {
+    let server = server.trim().trim_end_matches('/');
+    if let Some(rest) = server.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = server.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        server.to_owned()
+    }
+}
+
+fn default_address() -> String {
+    if let Some(document) = window().and_then(|w| w.document()) {
+        if let Ok(Some(meta)) = document.query_selector("meta[property~=server]")
+            && let Some(value) = meta.get_attribute("address")
+            && !value.is_empty()
+        {
+            return value.trim_end_matches('/').to_owned();
+        }
+        if let Ok(location) = window().unwrap().location().origin()
+            && location.starts_with("http")
+            && !location.contains(":5173")
+        {
+            return location.trim_end_matches('/').to_owned();
+        }
+    }
+    "http://localhost:3001".to_owned()
+}
+
+fn default_editor(state: &WebState) -> AlarmEditor {
+    let draft = Alarm::new_draft(state.current_device.as_deref(), Local::now());
+    AlarmEditor::from_alarm(&draft)
+}
+
+fn storage() -> Option<web_sys::Storage> {
+    window()?.local_storage().ok().flatten()
+}
+
+fn load_state() -> WebState {
+    let Some(storage) = storage() else {
+        return WebState::default();
+    };
+    let Ok(Some(raw)) = storage.get_item("store") else {
+        return WebState::default();
+    };
+    let mut state = serde_json::from_str::<StoredEnvelope>(&raw)
+        .map(|envelope| envelope.state)
+        .unwrap_or_default();
+    if let Ok(Some(theme)) = storage.get_item("ui-theme")
+        && let Some(mode) = match theme.as_str() {
+            "light" => Some(ColorMode::Light),
+            "dark" => Some(ColorMode::Dark),
+            "system" => Some(ColorMode::System),
+            _ => None,
+        }
+    {
+        state.color_mode = mode;
+    }
+    state.is_light = resolve_light(&state.color_mode);
+    state
+}
+
+fn resolve_light(mode: &ColorMode) -> bool {
+    match mode {
+        ColorMode::Light => true,
+        ColorMode::Dark => false,
+        ColorMode::System => window()
+            .and_then(|w| w.match_media("(prefers-color-scheme: dark)").ok())
+            .flatten()
+            .map(|mq| !mq.matches())
+            .unwrap_or(true),
+    }
+}
+
+fn apply_theme(state: &WebState) {
+    let Some(document) = window().and_then(|w| w.document()) else {
+        return;
+    };
+    let dark = !resolve_light(&state.color_mode);
+    if let Some(root) = document.document_element() {
+        let _ = root.class_list().toggle_with_force("dark", dark);
+        let _ = root.set_attribute("data-theme", if dark { "dark" } else { "light" });
+    }
+    if let Some(body) = document.body() {
+        let _ = body.class_list().toggle_with_force("dark", dark);
+        let _ = body
+            .style()
+            .set_property("background-color", &state.card_colors.background);
+    }
+}
+
+fn persist(store: Store) {
+    let state = store.data.with_untracked(|data| data.state.clone());
+    if let Some(storage) = storage() {
+        let envelope = StoredEnvelope {
+            state: state.clone(),
+            version: 0,
+        };
+        if let Ok(raw) = serde_json::to_string(&envelope) {
+            let _ = storage.set_item("store", &raw);
+        }
+        let theme = match state.color_mode {
+            ColorMode::Light => "light",
+            ColorMode::Dark => "dark",
+            ColorMode::System => "system",
+        };
+        let _ = storage.set_item("ui-theme", theme);
+    }
+    apply_theme(&state);
+}
+
+fn merge_web_colors(colors: UserColors) -> UserColors {
+    let mut merged = default_web_colors();
+    for (key, value) in colors {
+        merged.insert(key, value);
+    }
+    merged
+}
+
+thread_local! {
+    static ACTION_SOCKET: RefCell<Option<WebSocket>> = const { RefCell::new(None) };
+    static AUDIO: RefCell<Option<HtmlAudioElement>> = const { RefCell::new(None) };
+    static REFRESHING: RefCell<bool> = const { RefCell::new(false) };
+    static ACTION_JSON_FALLBACK: RefCell<bool> = const { RefCell::new(false) };
+}
+
+fn secure_notifications(address: &str) -> bool {
+    address.trim().starts_with("https://")
+}
+
+fn spawn_browser_notification(title: String, description: String) {
+    use wasm_bindgen::JsValue;
+    use web_sys::{Notification, NotificationOptions, NotificationPermission};
+
+    let options = NotificationOptions::new();
+    options.set_body(&description);
+    options.set_icon("/logo.svg");
+    match Notification::permission() {
+        NotificationPermission::Granted => {
+            let _ = Notification::new_with_options(&title, &options);
+        }
+        NotificationPermission::Denied => {}
+        NotificationPermission::Default => {
+            if let Ok(promise) = Notification::request_permission() {
+                spawn_local(async move {
+                    let granted = wasm_bindgen_futures::JsFuture::from(promise)
+                        .await
+                        .ok()
+                        .and_then(|value| value.as_string())
+                        .is_some_and(|value| value == "granted");
+                    if granted {
+                        let _ = Notification::new_with_options(&title, &options);
+                    }
+                });
+            }
+        }
+        _ => {}
+    }
+    let _ = JsValue::NULL;
+}
+
+fn audio_cache_key(name: &str) -> String {
+    format!("untamo-audio:{name}")
+}
+
+fn cached_audio_bytes(name: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let storage = storage()?;
+    let raw = storage.get_item(&audio_cache_key(name)).ok().flatten()?;
+    base64::engine::general_purpose::STANDARD.decode(raw).ok()
+}
+
+fn cache_audio_bytes(name: &str, bytes: &[u8]) {
+    use base64::Engine as _;
+    if let Some(storage) = storage() {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let _ = storage.set_item(&audio_cache_key(name), &encoded);
+    }
+}
+
+async fn load_audio_bytes(client: &WebClient, name: &str) -> Vec<u8> {
+    if let Some(bytes) = cached_audio_bytes(name) {
+        return bytes;
+    }
+    match client.audio_file_wav(name).await {
+        Ok(bytes) => {
+            cache_audio_bytes(name, &bytes);
+            bytes
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
+fn next_due_ms(alarm: &Alarm, now: i64) -> Option<i64> {
+    let snoozer = if alarm.snooze.is_empty() {
+        None
+    } else {
+        let min_snooze = *alarm.snooze.iter().min().unwrap_or(&0);
+        let max_snooze = *alarm.snooze.iter().max().unwrap_or(&0);
+        if max_snooze < min_snooze + 30 * 60 * 1000 && min_snooze > now - 30 * 60 * 1000 {
+            let snoozer = max_snooze + 5 * 60 * 1000;
+            (snoozer >= now - 60_000).then_some(snoozer)
+        } else {
+            None
+        }
+    };
+    let base = if alarm.occurrence == AlarmCases::Once {
+        let naive = NaiveDate::from_ymd_opt(
+            alarm.date[0] as i32,
+            alarm.date[1] as u32,
+            alarm.date[2] as u32,
+        )
+        .and_then(|date| date.and_hms_opt(alarm.time[0] as u32, alarm.time[1] as u32, 0))?;
+        let target = match Local.from_local_datetime(&naive) {
+            chrono::LocalResult::Single(dt) => dt.timestamp_millis(),
+            chrono::LocalResult::Ambiguous(first, _) => first.timestamp_millis(),
+            chrono::LocalResult::None => return snoozer,
+        };
+        if target > now || (target >= now - 60_000 && snoozer.is_none()) {
+            Some(target)
+        } else {
+            None
+        }
+    } else {
+        time_for_next_alarm(alarm).map(|time| time.timestamp_millis())
+    };
+    match (base, snoozer) {
+        (Some(base), Some(snoozer)) => Some(base.min(snoozer)),
+        (Some(base), None) => Some(base),
+        (None, Some(snoozer)) => Some(snoozer),
+        (None, None) => None,
+    }
+}
+
+impl Store {
+    pub fn new() -> Self {
+        let state = load_state();
+        apply_theme(&state);
+        let route = window()
+            .and_then(|w| w.location().pathname().ok())
+            .map(|path| Route::from_path(&path))
+            .unwrap_or(Route::Login);
+        let session_status = if state.token.is_empty() {
+            SessionStatus::NotValid
+        } else {
+            SessionStatus::Validating
+        };
+        let editor = default_editor(&state);
+        let data = RwSignal::new(AppData {
+            state,
+            session_status,
+            toasts: Vec::new(),
+            editor,
+            admin_token: String::new(),
+            admin_expire: 0,
+            admin_users: Vec::new(),
+            owner_config: None,
+            audio_tracks: Vec::new(),
+            ringing_alarm: None,
+            now: now_ms(),
+            toast_seq: 0,
+        });
+        let store = Self {
+            data,
+            route: RwSignal::new(route),
+            modal: RwSignal::new(None),
+        };
+        store.start();
+        store
+    }
+
+    pub fn client(&self) -> WebClient {
+        let (base, token, admin_token) = self.data.with_untracked(|data| {
+            (
+                data.state.address.clone(),
+                data.state.token.clone(),
+                data.admin_token.clone(),
+            )
+        });
+        WebClient {
+            base,
+            token,
+            admin_token,
+        }
+    }
+
+    fn start(&self) {
+        let store = *self;
+        spawn_local(async move {
+            store.boot_async().await;
+        });
+        let tick_store = *self;
+        Interval::new(1000, move || {
+            tick_store.tick();
+        })
+        .forget();
+        let resize_store = *self;
+        if let Some(window) = window() {
+            let callback = Closure::<dyn FnMut()>::new(move || {
+                resize_store.data.update(|data| data.now = now_ms());
+            });
+            let _ = window
+                .add_event_listener_with_callback("resize", callback.as_ref().unchecked_ref());
+            callback.forget();
+            if let Ok(Some(query)) = window.match_media("(prefers-color-scheme: dark)") {
+                let media_store = *self;
+                let listener = Closure::<dyn FnMut()>::new(move || {
+                    let is_system = media_store
+                        .data
+                        .with_untracked(|data| data.state.color_mode == ColorMode::System);
+                    if is_system {
+                        media_store.data.update(|data| {
+                            data.state.is_light = resolve_light(&ColorMode::System);
+                        });
+                        persist(media_store);
+                    }
+                });
+                let _ = query
+                    .add_event_listener_with_callback("change", listener.as_ref().unchecked_ref());
+                listener.forget();
+            }
+        }
+    }
+
+    async fn boot_async(&self) {
+        if self.data.with_untracked(|data| data.state.token.is_empty()) {
+            self.data
+                .update(|data| data.session_status = SessionStatus::NotValid);
+            if self.route.get_untracked() == Route::Alarms {
+                self.navigate(Route::Login);
+            }
+            return;
+        }
+        let client = self.client();
+        match client.is_session_valid().await {
+            Ok(_) => {
+                self.data
+                    .update(|data| data.session_status = SessionStatus::Valid);
+                self.refresh_data().await;
+                if matches!(self.route.get_untracked(), Route::Login | Route::Register) {
+                    let has_device = self.data.with_untracked(|data| {
+                        !data.state.devices.is_empty() && data.state.current_device.is_some()
+                    });
+                    self.navigate(if has_device {
+                        Route::Alarms
+                    } else {
+                        Route::Welcome
+                    });
+                }
+                self.connect_action_socket();
+            }
+            Err(error) if error.is_unauthorized() => {
+                self.clear_session();
+                self.toast(ToastKind::Error, "Session", "Session invalid.");
+                self.navigate(Route::Login);
+            }
+            Err(_) => {
+                self.data
+                    .update(|data| data.session_status = SessionStatus::NotValid);
+                self.toast(ToastKind::Warning, "Session", "Can not contact server.");
+                self.navigate(Route::Login);
+            }
+        }
+    }
+
+    pub fn navigate(&self, route: Route) {
+        if let Some(window) = window()
+            && let Ok(history) = window.history()
+        {
+            let _ =
+                history.push_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(route.path()));
+        }
+        self.route.set(route);
+    }
+
+    pub fn open_modal(&self, modal: Modal) {
+        self.modal.set(Some(modal));
+    }
+
+    pub fn close_modal(&self) {
+        self.modal.set(None);
+    }
+
+    pub fn toast(&self, kind: ToastKind, title: impl Into<String>, description: impl Into<String>) {
+        let title = title.into();
+        let description = description.into();
+        let (notification_type, address) = self
+            .data
+            .with_untracked(|data| (data.state.notification_type, data.state.address.clone()));
+        if notification_type == NotificationType::None {
+            return;
+        }
+        let secure = secure_notifications(&address);
+        let wants_desktop = matches!(
+            notification_type,
+            NotificationType::Desktop | NotificationType::Both
+        );
+        let wants_toast = matches!(
+            notification_type,
+            NotificationType::Toast | NotificationType::Both
+        );
+        if secure && wants_desktop {
+            spawn_browser_notification(title.clone(), description.clone());
+        }
+        if !secure || wants_toast {
+            let mut id = 0u64;
+            self.data.update(|data| {
+                data.toast_seq += 1;
+                id = data.toast_seq;
+            });
+            let toast = Toast {
+                id,
+                kind,
+                title,
+                description,
+            };
+            self.data.update(|data| data.toasts.push(toast));
+            let store = *self;
+            Timeout::new(3500, move || {
+                store
+                    .data
+                    .update(|data| data.toasts.retain(|toast| toast.id != id));
+            })
+            .forget();
+        }
+    }
+
+    pub fn dismiss_toast(&self, id: u64) {
+        self.data
+            .update(|data| data.toasts.retain(|toast| toast.id != id));
+    }
+
+    pub fn set_address(&self, address: String) {
+        let address = address.trim().trim_end_matches('/').to_owned();
+        let ws = websocket_base(&address);
+        ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
+        self.data.update(|data| {
+            data.state.address = address.clone();
+            data.state.ws_address = ws.clone();
+            data.state.ws_action = format!("{ws}/action");
+            data.state.ws_register = format!("{ws}/register-check");
+        });
+        persist(*self);
+    }
+
+    pub fn update_state(&self, update: UpdateResponse) {
+        let previous_devices_empty = self
+            .data
+            .with_untracked(|data| data.state.devices.is_empty());
+        self.data.update(|data| {
+            data.state.user = update.user;
+            data.state.alarms = update.alarms;
+            data.state.devices = update.devices;
+            if previous_devices_empty {
+                data.state.viewable_devices =
+                    data.state.devices.iter().map(|d| d.id.clone()).collect();
+            }
+            let ids: Vec<String> = data.state.devices.iter().map(|d| d.id.clone()).collect();
+            data.state.viewable_devices.retain(|id| ids.contains(id));
+            if let Some(current) = data.state.current_device.clone()
+                && !ids.contains(&current)
+            {
+                data.state.current_device = None;
+            }
+        });
+        persist(*self);
+    }
+
+    pub async fn refresh_data(&self) {
+        let client = self.client();
+        self.flush_offline_alarms(&client).await;
+        match client.update().await {
+            Ok(update) => self.update_state(update),
+            Err(error) => {
+                if error.is_unauthorized() {
+                    self.clear_session();
+                    self.navigate(Route::Login);
+                } else {
+                    self.toast(ToastKind::Error, "Update", "Update failed");
+                }
+            }
+        }
+        if let Ok(colors) = client.get_web_colors().await {
+            self.data.update(|data| {
+                data.state.web_colors = merge_web_colors(colors);
+            });
+            persist(*self);
+        }
+        if let Ok(tracks) = client.audio_list().await {
+            self.data.update(|data| data.audio_tracks = tracks);
+        }
+    }
+
+    async fn flush_offline_alarms(&self, client: &WebClient) {
+        let offline = self.data.with_untracked(|data| {
+            data.state
+                .alarms
+                .iter()
+                .filter(|alarm| alarm.offline)
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        if offline.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for alarm in offline {
+            if alarm.id.ends_with("OFFLINE") {
+                let mut payload = alarm.clone();
+                payload.id.clear();
+                payload.offline = false;
+                if let Ok(saved) = client.create_alarm(&payload).await {
+                    self.data.update(|data| {
+                        data.state.alarms.retain(|item| item.id != alarm.id);
+                        data.state.alarms.push(saved.clone());
+                    });
+                    changed = true;
+                }
+            } else if let Ok(saved) = client.update_alarm(&alarm).await {
+                self.data.update(|data| {
+                    if let Some(existing) = data
+                        .state
+                        .alarms
+                        .iter_mut()
+                        .find(|item| item.id == saved.id)
+                    {
+                        *existing = saved.clone();
+                    }
+                });
+                changed = true;
+            }
+        }
+        if changed {
+            persist(*self);
+        }
+    }
+
+    pub fn clear_session(&self) {
+        self.disconnect_action_socket();
+        ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
+        self.data.update(|data| {
+            data.state.user = UserInfo::default();
+            data.state.token.clear();
+            data.state.ws_token.clear();
+            data.state.ws_pair.clear();
+            data.state.signed_in = -1;
+            data.state.expire = -1;
+            data.state.token_time = -1;
+            data.state.alarms.clear();
+            data.state.devices.clear();
+            data.state.viewable_devices.clear();
+            data.state.current_device = None;
+            data.session_status = SessionStatus::NotValid;
+            data.admin_token.clear();
+            data.admin_expire = 0;
+            data.admin_users.clear();
+            data.audio_tracks.clear();
+            data.ringing_alarm = None;
+        });
+        stop_audio();
+        persist(*self);
+    }
+
+    pub fn login(&self, email: String, password: String) {
+        let store = *self;
+        spawn_local(async move {
+            store
+                .data
+                .update(|data| data.session_status = SessionStatus::Validating);
+            let client = store.client();
+            match client.login(&email, &password).await {
+                Ok(response) => {
+                    let now = now_ms();
+                    store.data.update(|data| {
+                        data.state.user = UserInfo {
+                            user: String::new(),
+                            email: response.email.clone(),
+                            screen_name: response.screen_name.clone(),
+                            first_name: response.first_name.clone(),
+                            last_name: response.last_name.clone(),
+                            admin: response.admin,
+                            owner: response.owner,
+                            active: response.active,
+                        };
+                        data.state.token = response.token.clone();
+                        data.state.ws_token = response.ws_token.clone();
+                        data.state.ws_pair = response.ws_pair.clone();
+                        data.state.expire = response.time;
+                        data.state.signed_in = now;
+                        data.state.token_time = now;
+                        data.state.fingerprint = generate_fingerprint();
+                        data.session_status = if response.active {
+                            SessionStatus::Valid
+                        } else {
+                            SessionStatus::Activate
+                        };
+                    });
+                    persist(store);
+                    store.toast(ToastKind::Success, "Logged In", "Successfully logged in");
+                    if !response.active {
+                        store.navigate(Route::Activate);
+                        return;
+                    }
+                    store.refresh_data().await;
+                    let has_device = store.data.with_untracked(|data| {
+                        !data.state.devices.is_empty() && data.state.current_device.is_some()
+                    });
+                    store.navigate(if has_device {
+                        Route::Alarms
+                    } else {
+                        Route::Welcome
+                    });
+                    store.connect_action_socket();
+                }
+                Err(_) => {
+                    store
+                        .data
+                        .update(|data| data.session_status = SessionStatus::NotValid);
+                    store.toast(ToastKind::Error, "Log In", "Log In Failed");
+                }
+            }
+        });
+    }
+
+    pub fn login_with_qr(&self, server: String, token: String) {
+        let store = *self;
+        spawn_local(async move {
+            if !server.is_empty() {
+                store.set_address(server.clone());
+            }
+            let base = if server.is_empty() {
+                store.data.with_untracked(|data| data.state.address.clone())
+            } else {
+                server
+            };
+            match WebClient::new(&base).qr_login(&token).await {
+                Ok(response) => {
+                    let now = now_ms();
+                    store.data.update(|data| {
+                        data.state.user = response.user_info();
+                        data.state.token = response.token.clone();
+                        data.state.ws_token = response.ws_token.clone();
+                        data.state.ws_pair = response.ws_pair.clone();
+                        data.state.expire = response.time;
+                        data.state.signed_in = now;
+                        data.state.token_time = now;
+                        data.state.fingerprint = generate_fingerprint();
+                        data.session_status = if response.active {
+                            SessionStatus::Valid
+                        } else {
+                            SessionStatus::Activate
+                        };
+                    });
+                    persist(store);
+                    store.close_modal();
+                    store.toast(ToastKind::Success, "Logged In", "Successfully logged in");
+                    if !response.active {
+                        store.navigate(Route::Activate);
+                        return;
+                    }
+                    store.refresh_data().await;
+                    let has_device = store.data.with_untracked(|data| {
+                        !data.state.devices.is_empty() && data.state.current_device.is_some()
+                    });
+                    store.navigate(if has_device {
+                        Route::Alarms
+                    } else {
+                        Route::Welcome
+                    });
+                    store.connect_action_socket();
+                }
+                Err(error) => {
+                    store.toast(ToastKind::Error, "QR Login", error.message);
+                }
+            }
+        });
+    }
+
+    pub fn logout(&self) {
+        let store = *self;
+        spawn_local(async move {
+            let client = store.client();
+            let _ = client.logout().await;
+            store.clear_session();
+            store.toast(ToastKind::Info, "Logged out", "Logged out");
+            store.navigate(Route::Login);
+        });
+    }
+
+    pub fn clear_settings_logout(&self) {
+        let store = *self;
+        spawn_local(async move {
+            let client = store.client();
+            let _ = client.logout().await;
+            if let Some(storage) = storage() {
+                let _ = storage.remove_item("store");
+                let _ = storage.remove_item("ui-theme");
+            }
+            store.data.update(|data| {
+                let fingerprint = data.state.fingerprint.clone();
+                let address = data.state.address.clone();
+                data.state = WebState::default();
+                data.state.fingerprint = fingerprint;
+                data.state.address = address.clone();
+                data.state.ws_address = websocket_base(&address);
+                data.state.ws_action = format!("{}/action", data.state.ws_address);
+                data.state.ws_register = format!("{}/register-check", data.state.ws_address);
+                data.session_status = SessionStatus::NotValid;
+                data.ringing_alarm = None;
+            });
+            store.modal.set(None);
+            store.disconnect_action_socket();
+            stop_audio();
+            persist(store);
+            store.navigate(Route::Login);
+        });
+    }
+
+    pub fn register(&self, request: RegisterRequest) {
+        let store = *self;
+        spawn_local(async move {
+            let client = store.client();
+            match client.register(&request).await {
+                Ok(_) => {
+                    store.toast(ToastKind::Success, "Registration", "User was registered");
+                    store.navigate(Route::Login);
+                }
+                Err(error) => {
+                    store.toast(ToastKind::Error, "Registration", error.message);
+                }
+            }
+        });
+    }
+
+    pub async fn check_password(&self, request: &RegisterRequest) -> Result<bool, ApiError> {
+        let base = self.data.with_untracked(|data| data.state.address.clone());
+        check_password_strength(&base, request)
+            .await
+            .map(|response| response.form_pass)
+    }
+
+    pub fn activate(&self, verification: String, captcha: String, accepted: bool) {
+        let store = *self;
+        spawn_local(async move {
+            let client = store.client();
+            match client
+                .activate_account(&verification, &captcha, accepted)
+                .await
+            {
+                Ok(_) => {
+                    store.data.update(|data| {
+                        data.state.user.active = true;
+                        data.session_status = SessionStatus::Valid;
+                    });
+                    persist(store);
+                    store.toast(ToastKind::Info, "Activate", "Account activated");
+                    store.refresh_data().await;
+                    store.navigate(Route::Welcome);
+                    store.connect_action_socket();
+                }
+                Err(_) => store.toast(ToastKind::Error, "Activate", "Account activation failed"),
+            }
+        });
+    }
+
+    pub fn forgot_password(&self, email: String) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().forgot_password(&email).await {
+                Ok(_) => store.toast(
+                    ToastKind::Success,
+                    "Reset Password",
+                    "Reset code for password was sent to email address",
+                ),
+                Err(_) => store.toast(ToastKind::Error, "Reset Password", "Password reset failed"),
+            }
+        });
+    }
+
+    pub fn resend_activation(&self, email: String) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().resend_activation(&email).await {
+                Ok(_) => store.toast(
+                    ToastKind::Success,
+                    "Resend Activation",
+                    "Activation code was sent to email address",
+                ),
+                Err(_) => store.toast(
+                    ToastKind::Error,
+                    "Resend Activation",
+                    "Activation resend failed",
+                ),
+            }
+        });
+    }
+
+    pub fn reset_password(&self, request: ResetPasswordRequest) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().reset_password(&request).await {
+                Ok(_) => {
+                    store.toast(
+                        ToastKind::Success,
+                        "Reset Password",
+                        "Password reset successful",
+                    );
+                    store.navigate(Route::Login);
+                }
+                Err(error) => store.toast(
+                    ToastKind::Error,
+                    "Reset Password",
+                    format!("Password reset failed: {}", error.message),
+                ),
+            }
+        });
+    }
+
+    pub fn edit_profile(&self, request: EditUserRequest, change_password: bool) {
+        let store = *self;
+        spawn_local(async move {
+            let current_email = store
+                .data
+                .with_untracked(|data| data.state.user.email.clone());
+            let email = if current_email.is_empty() {
+                request.email.clone()
+            } else {
+                current_email
+            };
+            let mut request = request;
+            if !change_password {
+                request.change_password = None;
+            }
+            match store.client().edit_user(&email, &request).await {
+                Ok(_) => {
+                    store.data.update(|data| {
+                        data.state.user.email = request.email.clone();
+                        data.state.user.screen_name = request.screen_name.clone();
+                        data.state.user.first_name = request.first_name.clone();
+                        data.state.user.last_name = request.last_name.clone();
+                    });
+                    persist(store);
+                    store.toast(
+                        ToastKind::Success,
+                        "Edit Profile",
+                        "User information modified",
+                    );
+                }
+                Err(error) => store.toast(
+                    ToastKind::Error,
+                    "Edit Profile",
+                    format!("Profile save failed: {}", error.message),
+                ),
+            }
+        });
+    }
+
+    pub fn set_clock24(&self, value: bool) {
+        self.data.update(|data| data.state.clock24 = value);
+        persist(*self);
+    }
+
+    pub fn set_color_mode(&self, mode: ColorMode) {
+        let previous = self.data.with_untracked(|data| data.state.color_mode);
+        self.data.update(|data| {
+            data.state.color_mode = mode;
+            data.state.is_light = resolve_light(&mode);
+        });
+        persist(*self);
+        if previous != mode {
+            self.open_modal(Modal::ChangeAlarmColors);
+        }
+    }
+
+    pub fn set_nav_bar_top(&self, top: bool) {
+        self.data.update(|data| {
+            data.state.nav_bar_top = top;
+            if top {
+                data.state.mt = data.state.height;
+                data.state.mb = 0;
+            } else {
+                data.state.mt = 0;
+                data.state.mb = data.state.height;
+            }
+        });
+        persist(*self);
+    }
+
+    pub fn set_panel_size(&self, size: i64) {
+        let size = size.clamp(25, 80);
+        self.data.update(|data| {
+            data.state.height = size;
+            if data.state.mt > 0 {
+                data.state.mt = size;
+            }
+            if data.state.mb > 0 {
+                data.state.mb = size;
+            }
+        });
+        persist(*self);
+    }
+
+    pub fn set_card_colors(&self, colors: CardColors) {
+        self.data.update(|data| data.state.card_colors = colors);
+        persist(*self);
+    }
+
+    pub fn set_card_color_field(&self, field: &str, value: String) {
+        self.data.update(|data| match field {
+            "even" => data.state.card_colors.even = value,
+            "odd" => data.state.card_colors.odd = value,
+            "inactive" => data.state.card_colors.inactive = value,
+            _ => data.state.card_colors.background = value,
+        });
+        persist(*self);
+    }
+
+    pub fn set_default_card_colors(&self) {
+        let is_light = self.data.with_untracked(|data| data.state.is_light);
+        let colors = if is_light {
+            default_card_light()
+        } else {
+            default_card_dark()
+        };
+        self.set_card_colors(colors);
+    }
+
+    pub fn load_color_scheme(&self, name: &str) {
+        let colors = self
+            .data
+            .with_untracked(|data| data.state.web_colors.get(name).cloned());
+        if let Some(colors) = colors {
+            self.set_card_colors(colors);
+        }
+    }
+
+    pub fn delete_color_scheme(&self, name: String) {
+        if name == "Light" || name == "Dark" {
+            return;
+        }
+        self.data.update(|data| {
+            data.state.web_colors.remove(&name);
+        });
+        persist(*self);
+        let all = self
+            .data
+            .with_untracked(|data| data.state.web_colors.clone());
+        let store = *self;
+        spawn_local(async move {
+            match store.client().set_web_colors(&all).await {
+                Ok(_) => store.toast(ToastKind::Success, "Web Colors", "Color scheme deleted"),
+                Err(_) => store.toast(ToastKind::Error, "Web Colors", "Failed to save web colors"),
+            }
+        });
+    }
+
+    pub fn save_color_scheme(&self, name: String) {
+        let colors = self
+            .data
+            .with_untracked(|data| data.state.card_colors.clone());
+        self.data.update(|data| {
+            data.state.web_colors.insert(name, colors);
+        });
+        let all = self
+            .data
+            .with_untracked(|data| data.state.web_colors.clone());
+        let store = *self;
+        spawn_local(async move {
+            match store.client().set_web_colors(&all).await {
+                Ok(_) => store.toast(ToastKind::Success, "Web Colors", "Web colors saved"),
+                Err(_) => store.toast(ToastKind::Error, "Web Colors", "Failed to save web colors"),
+            }
+        });
+    }
+
+    pub fn set_volume(&self, value: f64) {
+        self.data.update(|data| data.state.volume = value);
+        persist(*self);
+    }
+
+    pub fn set_snooze_press(&self, value: i64) {
+        self.data.update(|data| data.state.snooze_press = value);
+        persist(*self);
+    }
+
+    pub fn set_close_task(&self, value: CloseTask) {
+        self.data.update(|data| data.state.close_task = value);
+        persist(*self);
+    }
+
+    pub fn set_notification_type(&self, value: NotificationType) {
+        self.data
+            .update(|data| data.state.notification_type = value);
+        persist(*self);
+    }
+
+    pub fn set_current_device(&self, id: String) {
+        self.data
+            .update(|data| data.state.current_device = Some(id));
+        persist(*self);
+        if self.route.get_untracked() != Route::Alarms {
+            self.navigate(Route::Alarms);
+        }
+    }
+
+    pub fn toggle_viewable_device(&self, id: &str) {
+        self.data.update(|data| {
+            if let Some(index) = data
+                .state
+                .viewable_devices
+                .iter()
+                .position(|item| item == id)
+            {
+                data.state.viewable_devices.remove(index);
+            } else {
+                data.state.viewable_devices.push(id.to_owned());
+            }
+        });
+        persist(*self);
+    }
+
+    pub fn add_device(&self, name: String, device_type: DeviceType) {
+        let store = *self;
+        spawn_local(async move {
+            let duplicate = store.data.with_untracked(|data| {
+                data.state
+                    .devices
+                    .iter()
+                    .any(|device| device.device_name == name)
+            });
+            if name.is_empty() || duplicate {
+                store.toast(ToastKind::Error, "Device", "Name taken or too short");
+                return;
+            }
+            match store.client().create_device(&name, device_type).await {
+                Ok(device) => {
+                    store.data.update(|data| {
+                        if data.state.devices.is_empty() {
+                            data.state.current_device = Some(device.id.clone());
+                        }
+                        data.state.devices.push(device.clone());
+                        if !data.state.viewable_devices.contains(&device.id) {
+                            data.state.viewable_devices.push(device.id.clone());
+                        }
+                    });
+                    persist(store);
+                    store.toast(ToastKind::Success, "Device", "A new device was added");
+                    store.close_modal();
+                    let has_current = store
+                        .data
+                        .with_untracked(|data| data.state.current_device.is_some());
+                    if has_current && store.route.get_untracked() != Route::Alarms {
+                        store.navigate(Route::Alarms);
+                    }
+                }
+                Err(_) => store.toast(ToastKind::Error, "Device", "Failed to add a device"),
+            }
+        });
+    }
+
+    pub fn edit_device(&self, device: Device) {
+        let store = *self;
+        spawn_local(async move {
+            if device.device_name.is_empty() {
+                store.toast(ToastKind::Error, "Device", "Name too short");
+                return;
+            }
+            match store.client().update_device(&device).await {
+                Ok(updated) => {
+                    store.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .devices
+                            .iter_mut()
+                            .find(|item| item.id == updated.id)
+                        {
+                            *existing = updated.clone();
+                        }
+                    });
+                    persist(store);
+                    store.toast(ToastKind::Success, "Device", "A device was updated");
+                    store.close_modal();
+                }
+                Err(_) => store.toast(ToastKind::Error, "Device", "Failed to update a device"),
+            }
+        });
+    }
+
+    pub fn delete_device(&self, id: String) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().delete_device(&id).await {
+                Ok(_) => {
+                    store.data.update(|data| {
+                        data.state.devices.retain(|device| device.id != id);
+                        data.state.viewable_devices.retain(|item| item != &id);
+                        if data.state.current_device.as_deref() == Some(id.as_str()) {
+                            data.state.current_device = None;
+                        }
+                    });
+                    persist(store);
+                    store.close_modal();
+                    if store
+                        .data
+                        .with_untracked(|data| data.state.current_device.is_none())
+                    {
+                        store.navigate(Route::Welcome);
+                    }
+                }
+                Err(_) => store.toast(ToastKind::Error, "Device", "Can not delete device"),
+            }
+        });
+    }
+
+    pub fn open_add_alarm(&self) {
+        let editor = default_editor(&self.data.with_untracked(|data| data.state.clone()));
+        self.data.update(|data| data.editor = editor);
+        self.modal.set(Some(Modal::AddAlarm));
+    }
+
+    pub fn open_edit_alarm(&self, id: String) {
+        let alarm = self
+            .data
+            .with_untracked(|data| data.state.alarms.iter().find(|a| a.id == id).cloned());
+        if let Some(alarm) = alarm {
+            self.data
+                .update(|data| data.editor = AlarmEditor::from_alarm(&alarm));
+            self.modal.set(Some(Modal::EditAlarm));
+        }
+    }
+
+    pub fn save_editor(&self) {
+        let editing_id = self.data.with_untracked(|data| data.editor.id.clone());
+        let state = self.data.with_untracked(|data| data.state.clone());
+        let mut alarm = self.data.with_untracked(|data| data.editor.to_alarm());
+        alarm.fingerprint = state.fingerprint.clone();
+        alarm.modified = now_ms();
+        if alarm.devices.is_empty() {
+            self.toast(ToastKind::Error, "Add alarm", "No devices set");
+            return;
+        }
+        if alarm.occurrence == AlarmCases::Weekly && alarm.weekdays == 0 {
+            self.toast(ToastKind::Error, "Add alarm", "No weekdays set");
+            return;
+        }
+        let store = *self;
+        spawn_local(async move {
+            if let Some(id) = editing_id {
+                alarm.id = id;
+                match store.client().update_alarm(&alarm).await {
+                    Ok(saved) => {
+                        store.data.update(|data| {
+                            if let Some(existing) = data
+                                .state
+                                .alarms
+                                .iter_mut()
+                                .find(|item| item.id == saved.id)
+                            {
+                                *existing = saved.clone();
+                            } else {
+                                data.state.alarms.push(saved.clone());
+                            }
+                        });
+                        store.toast(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                    }
+                    Err(_) => {
+                        alarm.offline = true;
+                        store.data.update(|data| {
+                            data.state.alarms.retain(|item| item.id != alarm.id);
+                            data.state.alarms.push(alarm.clone());
+                        });
+                        store.toast(
+                            ToastKind::Error,
+                            "Edit Alarm",
+                            "Alarm edit save failed (offline mode)",
+                        );
+                    }
+                }
+            } else {
+                match store.client().create_alarm(&alarm).await {
+                    Ok(saved) => {
+                        store.data.update(|data| data.state.alarms.push(saved));
+                        store.toast(ToastKind::Success, "Alarm", "Alarm inserted");
+                    }
+                    Err(_) => {
+                        let mut offline = alarm.clone();
+                        offline.id = format!("{}{}OFFLINE", random_alnum(10), now_ms());
+                        offline.offline = true;
+                        store.data.update(|data| data.state.alarms.push(offline));
+                        store.toast(
+                            ToastKind::Error,
+                            "Edit Alarm",
+                            "Alarm edit save failed (offline mode)",
+                        );
+                    }
+                }
+            }
+            persist(store);
+            store.close_modal();
+        });
+    }
+
+    pub fn toggle_alarm(&self, id: String) {
+        let store = *self;
+        spawn_local(async move {
+            let alarm = store.data.with_untracked(|data| {
+                data.state
+                    .alarms
+                    .iter()
+                    .find(|alarm| alarm.id == id)
+                    .cloned()
+            });
+            let Some(mut alarm) = alarm else {
+                return;
+            };
+            alarm.active = !alarm.active;
+            alarm.modified = now_ms();
+            alarm.fingerprint = store
+                .data
+                .with_untracked(|data| data.state.fingerprint.clone());
+            if id.ends_with("OFFLINE") {
+                alarm.offline = true;
+                store.data.update(|data| {
+                    if let Some(existing) = data
+                        .state
+                        .alarms
+                        .iter_mut()
+                        .find(|item| item.id == alarm.id)
+                    {
+                        *existing = alarm.clone();
+                    }
+                });
+                persist(store);
+                return;
+            }
+            match store.client().update_alarm(&alarm).await {
+                Ok(saved) => {
+                    store.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .alarms
+                            .iter_mut()
+                            .find(|item| item.id == saved.id)
+                        {
+                            *existing = saved.clone();
+                        }
+                    });
+                    store.toast(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                }
+                Err(_) => {
+                    alarm.offline = true;
+                    store.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .alarms
+                            .iter_mut()
+                            .find(|item| item.id == alarm.id)
+                        {
+                            *existing = alarm.clone();
+                        }
+                    });
+                    store.toast(
+                        ToastKind::Error,
+                        "Edit Alarm",
+                        "Alarm edit save failed (using offline)",
+                    );
+                }
+            }
+            persist(store);
+        });
+    }
+
+    pub fn delete_alarm(&self, id: String) {
+        let store = *self;
+        spawn_local(async move {
+            if id.ends_with("OFFLINE") {
+                store
+                    .data
+                    .update(|data| data.state.alarms.retain(|alarm| alarm.id != id));
+                persist(store);
+                store.close_modal();
+                return;
+            }
+            match store.client().delete_alarm(&id).await {
+                Ok(_) => {
+                    store
+                        .data
+                        .update(|data| data.state.alarms.retain(|alarm| alarm.id != id));
+                    persist(store);
+                    store.toast(ToastKind::Success, "Delete Alarm", "Alarm removed");
+                    store.close_modal();
+                }
+                Err(_) => store.toast(
+                    ToastKind::Error,
+                    "Delete alarm",
+                    "Delete alarm failed not supported offline",
+                ),
+            }
+        });
+    }
+
+    pub fn snooze_alarm(&self) {
+        self.modal.set(None);
+        let store = *self;
+        spawn_local(async move {
+            let alarm = store.data.with_untracked(|data| data.ringing_alarm.clone());
+            let Some(mut alarm) = alarm else {
+                return;
+            };
+            let now = now_ms();
+            alarm.snooze.retain(|stamp| *stamp > now - 3_600_000);
+            alarm.snooze.push(now);
+            alarm.modified = now;
+            alarm.fingerprint = store
+                .data
+                .with_untracked(|data| data.state.fingerprint.clone());
+            match store.client().update_alarm(&alarm).await {
+                Ok(saved) => {
+                    store.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .alarms
+                            .iter_mut()
+                            .find(|item| item.id == saved.id)
+                        {
+                            *existing = saved;
+                        }
+                        data.ringing_alarm = None;
+                    });
+                }
+                Err(_) => {
+                    alarm.offline = true;
+                    store.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .alarms
+                            .iter_mut()
+                            .find(|item| item.id == alarm.id)
+                        {
+                            *existing = alarm.clone();
+                        }
+                        data.ringing_alarm = None;
+                    });
+                }
+            }
+            stop_audio();
+            persist(store);
+            store.navigate(Route::Alarms);
+        });
+    }
+
+    pub fn attempt_turn_off_alarm(&self) {
+        let (setting, alarm) = self
+            .data
+            .with_untracked(|data| (data.state.close_task, data.ringing_alarm.clone()));
+        let needs_task = match setting {
+            CloseTask::Force => true,
+            CloseTask::Ignore => false,
+            CloseTask::Obey => alarm.is_some_and(|alarm| alarm.close_task),
+        };
+        if needs_task {
+            self.open_modal(Modal::Task);
+        } else {
+            self.turn_off_alarm();
+        }
+    }
+
+    pub fn turn_off_alarm(&self) {
+        let store = *self;
+        spawn_local(async move {
+            let alarm = store.data.with_untracked(|data| data.ringing_alarm.clone());
+            if let Some(mut alarm) = alarm {
+                alarm.snooze = vec![0];
+                if alarm.occurrence == AlarmCases::Once {
+                    alarm.active = false;
+                }
+                alarm.modified = now_ms();
+                alarm.fingerprint = store
+                    .data
+                    .with_untracked(|data| data.state.fingerprint.clone());
+                if !alarm.id.ends_with("OFFLINE") {
+                    match store.client().update_alarm(&alarm).await {
+                        Ok(saved) => {
+                            store.data.update(|data| {
+                                if let Some(existing) = data
+                                    .state
+                                    .alarms
+                                    .iter_mut()
+                                    .find(|item| item.id == saved.id)
+                                {
+                                    *existing = saved;
+                                }
+                            });
+                        }
+                        Err(_) => {
+                            alarm.offline = true;
+                            store.data.update(|data| {
+                                if let Some(existing) = data
+                                    .state
+                                    .alarms
+                                    .iter_mut()
+                                    .find(|item| item.id == alarm.id)
+                                {
+                                    *existing = alarm.clone();
+                                }
+                            });
+                        }
+                    }
+                    persist(store);
+                }
+            }
+            stop_audio();
+            store.modal.set(None);
+            store.data.update(|data| data.ringing_alarm = None);
+            store.navigate(Route::Alarms);
+        });
+    }
+
+    pub fn admin_end_session(&self) {
+        self.data.update(|data| {
+            data.admin_token.clear();
+            data.admin_expire = 0;
+            data.admin_users.clear();
+        });
+        self.close_modal();
+        if self.route.get_untracked() == Route::Admin {
+            self.navigate(Route::Alarms);
+        }
+    }
+
+    pub fn admin_login(&self, password: String) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().admin_login(&password).await {
+                Ok(response) => {
+                    let client = WebClient {
+                        base: store.data.with_untracked(|data| data.state.address.clone()),
+                        token: store.data.with_untracked(|data| data.state.token.clone()),
+                        admin_token: response.admin_token.clone(),
+                    };
+                    store.data.update(|data| {
+                        data.admin_token = response.admin_token.clone();
+                        data.admin_expire = response.time;
+                    });
+                    match client.admin_users().await {
+                        Ok(users) => {
+                            store.data.update(|data| data.admin_users = users);
+                            store.close_modal();
+                            store.toast(ToastKind::Success, "Admin", "Admin rights granted");
+                            store.navigate(Route::Admin);
+                        }
+                        Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+                    }
+                }
+                Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+            }
+        });
+    }
+
+    pub fn admin_refresh_users(&self) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().admin_users().await {
+                Ok(users) => store.data.update(|data| data.admin_users = users),
+                Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+            }
+        });
+    }
+
+    pub fn admin_update_user(&self, id: String, active: bool, admin: bool) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().admin_update_user(&id, active, admin).await {
+                Ok(users) => {
+                    store.data.update(|data| data.admin_users = users);
+                    store.close_modal();
+                    store.toast(ToastKind::Success, "Admin", format!("Changed user: {id}"));
+                }
+                Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+            }
+        });
+    }
+
+    pub fn admin_delete_user(&self, id: String) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().admin_delete_user(&id).await {
+                Ok(users) => {
+                    store.data.update(|data| data.admin_users = users);
+                    store.close_modal();
+                    store.toast(ToastKind::Success, "Admin", format!("Deleted user: {id}"));
+                }
+                Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+            }
+        });
+    }
+
+    pub fn owner_refresh(&self) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().owner_settings().await {
+                Ok(config) => store.data.update(|data| data.owner_config = Some(config)),
+                Err(error) => store.toast(ToastKind::Error, "Owner", error.message),
+            }
+        });
+    }
+
+    pub fn owner_save(&self, config: OwnerConfig) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().set_owner_settings(&config).await {
+                Ok(saved) => {
+                    store.data.update(|data| data.owner_config = Some(saved));
+                    store.toast(ToastKind::Success, "Owner", "Settings saved");
+                }
+                Err(error) => store.toast(ToastKind::Error, "Owner", error.message),
+            }
+        });
+    }
+
+    fn connect_action_socket(&self) {
+        self.disconnect_action_socket();
+        let (base, ws_token, ws_pair, token) = self.data.with_untracked(|data| {
+            (
+                data.state.address.clone(),
+                data.state.ws_token.clone(),
+                data.state.ws_pair.clone(),
+                data.state.token.clone(),
+            )
+        });
+        if token.len() < 10 || ws_token.len() < 10 || ws_pair.is_empty() {
+            return;
+        }
+        let use_json = ACTION_JSON_FALLBACK.with(|flag| *flag.borrow());
+        let url = websocket_url(&base, &format!("/action/{ws_token}"));
+        let ws = if use_json {
+            WebSocket::new(&url)
+        } else {
+            WebSocket::new_with_str(&url, CBOR_WS_SUBPROTOCOL)
+        };
+        let Ok(ws) = ws else {
+            return;
+        };
+        ws.set_binary_type(BinaryType::Arraybuffer);
+        let store = *self;
+        let opened = Rc::new(Cell::new(false));
+
+        let ws_open = ws.clone();
+        let pair = ws_pair.clone();
+        let opened_open = opened.clone();
+        let on_open = Closure::<dyn FnMut()>::new(move || {
+            opened_open.set(true);
+            let use_cbor = ws_open.protocol() == CBOR_WS_SUBPROTOCOL;
+            if cfg!(debug_assertions) {
+                web_sys::console::log_1(
+                    &format!(
+                        "[wire] WS connect route=/action format={} subprotocol={}",
+                        if use_cbor { "cbor" } else { "json" },
+                        if use_cbor {
+                            CBOR_WS_SUBPROTOCOL
+                        } else {
+                            "none"
+                        }
+                    )
+                    .into(),
+                );
+            }
+            let ws_send = ws_open.clone();
+            let pair = pair.clone();
+            Timeout::new(1000, move || {
+                if cfg!(debug_assertions) {
+                    web_sys::console::log_1(
+                        &format!("[wire] WS /action send=pair bytes={}", pair.len()).into(),
+                    );
+                }
+                let _ = ws_send.send_with_str(&pair);
+                store.data.update(|data| data.now = now_ms());
+            })
+            .forget();
+        });
+        ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+        on_open.forget();
+
+        let ws_msg = ws.clone();
+        let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+            let data = event.data();
+            let envelope = if let Some(text) = data.as_string() {
+                if cfg!(debug_assertions) {
+                    web_sys::console::log_1(
+                        &format!("[wire] WS /action recv=json bytes={}", text.len()).into(),
+                    );
+                }
+                serde_json::from_str::<ActionEnvelope>(&text).ok()
+            } else if let Ok(buffer) = data.dyn_into::<ArrayBuffer>() {
+                let bytes = Uint8Array::new(&buffer).to_vec();
+                let use_cbor = ws_msg.protocol() == CBOR_WS_SUBPROTOCOL;
+                let decoded = if use_cbor {
+                    ciborium::from_reader::<ActionEnvelope, _>(bytes.as_slice()).ok()
+                } else {
+                    serde_json::from_slice::<ActionEnvelope>(&bytes)
+                        .ok()
+                        .or_else(|| {
+                            ciborium::from_reader::<ActionEnvelope, _>(bytes.as_slice()).ok()
+                        })
+                };
+                if cfg!(debug_assertions)
+                    && let Some(envelope) = &decoded
+                {
+                    web_sys::console::log_1(
+                        &format!(
+                            "[wire] WS /action recv={} type={} bytes={}",
+                            if use_cbor { "cbor" } else { "json-binary" },
+                            envelope.kind,
+                            bytes.len()
+                        )
+                        .into(),
+                    );
+                }
+                decoded
+            } else {
+                None
+            };
+            let _ = ws_msg.send_with_str(".");
+            if let Some(envelope) = envelope {
+                store.handle_envelope(envelope);
+            }
+        });
+        ws.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+        on_message.forget();
+
+        let store_close = *self;
+        let ws_close = ws.clone();
+        let opened_close = opened.clone();
+        let on_close = Closure::<dyn FnMut()>::new(move || {
+            let _ = ws_close;
+            ACTION_SOCKET.with(|slot| {
+                *slot.borrow_mut() = None;
+            });
+            let token = store_close
+                .data
+                .with_untracked(|data| data.state.token.clone());
+            if token.is_empty() {
+                return;
+            }
+            if !opened_close.get() && !ACTION_JSON_FALLBACK.with(|flag| *flag.borrow()) {
+                ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = true);
+                if cfg!(debug_assertions) {
+                    web_sys::console::log_1(&JsValue::from_str(
+                        "[wire] WS /action cbor handshake failed; falling back to json",
+                    ));
+                }
+                Timeout::new(100, move || {
+                    if !store_close
+                        .data
+                        .with_untracked(|data| data.state.token.is_empty())
+                    {
+                        store_close.connect_action_socket();
+                    }
+                })
+                .forget();
+                return;
+            }
+            Timeout::new(15000, move || {
+                if !store_close
+                    .data
+                    .with_untracked(|data| data.state.token.is_empty())
+                {
+                    store_close.connect_action_socket();
+                }
+            })
+            .forget();
+        });
+        ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
+        on_close.forget();
+
+        let ws_err = ws.clone();
+        let on_error = Closure::<dyn FnMut()>::new(move || {
+            let _ = ws_err.close();
+        });
+        ws.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+        on_error.forget();
+
+        ACTION_SOCKET.with(|slot| {
+            *slot.borrow_mut() = Some(ws);
+        });
+    }
+
+    fn disconnect_action_socket(&self) {
+        ACTION_SOCKET.with(|slot| {
+            if let Some(ws) = slot.borrow_mut().take() {
+                let _ = ws.close();
+            }
+        });
+    }
+
+    fn handle_envelope(&self, envelope: ActionEnvelope) {
+        match envelope.kind.as_str() {
+            "alarmAdd" | "alarmEdit" => {
+                if let Ok(alarm) = serde_json::from_value::<Alarm>(envelope.data) {
+                    let ringing = self
+                        .data
+                        .with_untracked(|data| data.ringing_alarm.as_ref().map(|a| a.id.clone()));
+                    if ringing.as_deref() == Some(alarm.id.as_str()) {
+                        self.stop_ringing();
+                    }
+                    self.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .alarms
+                            .iter_mut()
+                            .find(|item| item.id == alarm.id)
+                        {
+                            *existing = alarm.clone();
+                        } else {
+                            data.state.alarms.push(alarm.clone());
+                        }
+                    });
+                    persist(*self);
+                }
+            }
+            "alarmDelete" => {
+                if let Ok(id) = serde_json::from_value::<String>(envelope.data) {
+                    if self.data.with_untracked(|data| {
+                        data.ringing_alarm.as_ref().is_some_and(|a| a.id == id)
+                    }) {
+                        self.stop_ringing();
+                    }
+                    self.data
+                        .update(|data| data.state.alarms.retain(|alarm| alarm.id != id));
+                    persist(*self);
+                }
+            }
+            "deviceAdd" | "deviceEdit" => {
+                if let Ok(device) = serde_json::from_value::<Device>(envelope.data) {
+                    self.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .devices
+                            .iter_mut()
+                            .find(|item| item.id == device.id)
+                        {
+                            *existing = device.clone();
+                        } else {
+                            data.state.devices.push(device.clone());
+                            data.state.viewable_devices.push(device.id.clone());
+                        }
+                    });
+                    persist(*self);
+                }
+            }
+            "deviceDelete" => {
+                if let Ok(id) = serde_json::from_value::<String>(envelope.data) {
+                    self.data.update(|data| {
+                        data.state.devices.retain(|device| device.id != id);
+                        data.state.viewable_devices.retain(|item| item != &id);
+                        if data.state.current_device.as_deref() == Some(id.as_str()) {
+                            data.state.current_device = None;
+                        }
+                    });
+                    persist(*self);
+                }
+            }
+            "userEdit" => {
+                if let Ok(user) = serde_json::from_value::<UserInfo>(envelope.data) {
+                    self.data.update(|data| data.state.user = user);
+                    persist(*self);
+                }
+            }
+            "webColors" => {
+                if let Ok(colors) = serde_json::from_value::<UserColors>(envelope.data) {
+                    self.data
+                        .update(|data| data.state.web_colors = merge_web_colors(colors));
+                    persist(*self);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn tick(&self) {
+        let now = now_ms();
+        self.data.update(|data| data.now = now);
+        let needs_refresh = self.data.with_untracked(|data| {
+            data.session_status == SessionStatus::Valid
+                && !data.state.token.is_empty()
+                && data.state.token_time > 0
+                && now - data.state.token_time >= 2 * 60 * 60 * 1000
+        });
+        if needs_refresh {
+            self.refresh_session(false);
+        }
+        let admin_expired = self.data.with_untracked(|data| {
+            !data.admin_token.is_empty() && data.admin_expire > 0 && data.admin_expire <= now
+        });
+        if admin_expired {
+            self.admin_end_session();
+            self.toast(ToastKind::Info, "Admin", "Admin session expired");
+        }
+        let ringing = self.data.with_untracked(|data| data.ringing_alarm.clone());
+        if ringing.is_some() {
+            return;
+        }
+        let candidate = self.data.with_untracked(|data| {
+            let viewable = &data.state.viewable_devices;
+            let current = data.state.current_device.as_deref();
+            data.state
+                .alarms
+                .iter()
+                .filter(|alarm| alarm.active && !alarm.id.ends_with("OFFLINE"))
+                .filter(|alarm| {
+                    if let Some(current) = current {
+                        alarm.devices.contains(&current.to_owned())
+                    } else {
+                        alarm.devices.iter().any(|id| viewable.contains(id))
+                    }
+                })
+                .filter_map(|alarm| next_due_ms(alarm, now).map(|time| (time, alarm.clone())))
+                .filter(|(time, _)| *time <= now + 500 && *time >= now - 60_000)
+                .min_by_key(|(time, _)| *time)
+                .map(|(_, alarm)| alarm)
+        });
+        if let Some(alarm) = candidate {
+            let store = *self;
+            let tune = alarm.tune.clone();
+            let label = alarm.label.clone();
+            let volume = self.data.with_untracked(|data| data.state.volume);
+            self.data.update(|data| data.ringing_alarm = Some(alarm));
+            self.navigate(Route::PlayAlarm);
+            self.toast(ToastKind::Info, label, "Alarm ringing");
+            spawn_local(async move {
+                let client = store.client();
+                let bytes = load_audio_bytes(&client, &tune).await;
+                if !bytes.is_empty() {
+                    play_audio(&bytes, volume);
+                }
+            });
+        }
+    }
+
+    pub fn stop_ringing(&self) {
+        stop_audio();
+        self.data.update(|data| data.ringing_alarm = None);
+    }
+
+    pub fn preview_tune(&self, name: String) {
+        let store = *self;
+        spawn_local(async move {
+            let bytes = store.audio_bytes(&name).await;
+            if !bytes.is_empty() {
+                let volume = store.data.with_untracked(|data| data.state.volume);
+                play_audio(&bytes, volume);
+            }
+        });
+    }
+
+    pub fn stop_audio(&self) {
+        stop_audio();
+    }
+
+    pub async fn audio_bytes(&self, name: &str) -> Vec<u8> {
+        let client = self.client();
+        load_audio_bytes(&client, name).await
+    }
+
+    pub fn refresh_audio_tracks(&self) {
+        let store = *self;
+        spawn_local(async move {
+            if let Ok(tracks) = store.client().audio_list().await {
+                store.data.update(|data| data.audio_tracks = tracks);
+            }
+        });
+    }
+
+    pub fn refresh_session(&self, notify: bool) {
+        if REFRESHING.with(|flag| *flag.borrow()) {
+            return;
+        }
+        REFRESHING.with(|flag| *flag.borrow_mut() = true);
+        let store = *self;
+        spawn_local(async move {
+            let result = store.client().refresh_token().await;
+            REFRESHING.with(|flag| *flag.borrow_mut() = false);
+            match result {
+                Ok(response) => {
+                    store.data.update(|data| {
+                        data.state.token = response.token;
+                        data.state.expire = response.time;
+                        data.state.token_time = now_ms();
+                        if !response.ws_token.is_empty() {
+                            data.state.ws_token = response.ws_token;
+                        }
+                        if !response.ws_pair.is_empty() {
+                            data.state.ws_pair = response.ws_pair;
+                        }
+                    });
+                    persist(store);
+                    store.refresh_data().await;
+                    store.connect_action_socket();
+                    if notify {
+                        store.toast(ToastKind::Success, "Session", "Session refreshed");
+                    }
+                }
+                Err(error) => {
+                    if error.is_unauthorized() {
+                        store.clear_session();
+                        store.toast(ToastKind::Error, "Session", "Session invalid.");
+                        store.navigate(Route::Login);
+                    } else if notify {
+                        store.toast(
+                            ToastKind::Warning,
+                            "Session",
+                            format!("Failed to update token: {}", error.message),
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn force_update(&self) {
+        self.refresh_session(true);
+    }
+}
+
+fn play_audio(bytes: &[u8], volume: f64) {
+    use base64::Engine as _;
+    stop_audio();
+    let Ok(audio) = HtmlAudioElement::new() else {
+        return;
+    };
+    let src = format!(
+        "data:audio/wav;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    );
+    audio.set_src(&src);
+    audio.set_loop(true);
+    audio.set_volume(volume.clamp(0.0, 1.0));
+    let _ = audio.play();
+    AUDIO.with(|slot| *slot.borrow_mut() = Some(audio));
+}
+
+fn stop_audio() {
+    AUDIO.with(|slot| {
+        if let Some(audio) = slot.borrow_mut().take() {
+            let _ = audio.pause();
+            audio.set_src("");
+        }
+    });
+}
+
+pub fn map_devices(devices: &[Device], ids: &[String]) -> String {
+    devices
+        .iter()
+        .filter(|device| ids.contains(&device.id))
+        .map(|device| device.device_name.clone())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn alarm_weekday_label(alarm: &Alarm) -> String {
+    use untamo_core::domain::alarm_time::weekday_display;
+    if alarm.occurrence == AlarmCases::Weekly || alarm.occurrence == AlarmCases::Daily {
+        let days = if alarm.occurrence == AlarmCases::Daily {
+            127
+        } else {
+            alarm.weekdays
+        };
+        let formatted = weekday_display(days, alarm.date);
+        if formatted.is_empty() {
+            "—".to_owned()
+        } else {
+            formatted
+        }
+    } else {
+        let date = format!(
+            "{:04}-{:02}-{:02}",
+            alarm.date[0], alarm.date[1], alarm.date[2]
+        );
+        let weekday = weekday_display(0, alarm.date);
+        if weekday.is_empty() {
+            date
+        } else {
+            format!("{date} {weekday}")
+        }
+    }
+}
+
+pub fn alarm_time_label(alarm: &Alarm, clock24: bool) -> String {
+    if clock24 {
+        format!("{:02}:{:02}", alarm.time[0], alarm.time[1])
+    } else {
+        let (time, suffix) = untamo_core::domain::formatting::time24h_to_time12h(alarm.time);
+        format!("{:02}:{:02} {}", time[0], time[1], suffix)
+    }
+}
+
+pub fn sorted_visible_alarms(state: &WebState) -> Vec<Alarm> {
+    let mut alarms: Vec<Alarm> = state
+        .alarms
+        .iter()
+        .filter(|alarm| {
+            alarm
+                .devices
+                .iter()
+                .any(|device| state.viewable_devices.contains(device))
+        })
+        .cloned()
+        .collect();
+    alarms.sort_by_key(|alarm| {
+        time_for_next_alarm(alarm)
+            .map(|time| time.timestamp_millis())
+            .unwrap_or(i64::MAX)
+    });
+    alarms
+}
+
+pub fn format_countdown(target_ms: i64, now: i64) -> String {
+    let remaining = (target_ms - now).max(0) / 1000;
+    let days = remaining / 86400;
+    let hours = (remaining % 86400) / 3600;
+    let minutes = (remaining % 3600) / 60;
+    let seconds = remaining % 60;
+    if days > 0 {
+        format!("{days}d {hours:02}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{hours:02}:{minutes:02}:{seconds:02}")
+    }
+}
+
+pub fn init_browser_navigation(store: Store) {
+    if let Some(win) = window() {
+        let callback = Closure::<dyn FnMut()>::new(move || {
+            let path = window()
+                .and_then(|w| w.location().pathname().ok())
+                .unwrap_or_default();
+            store.route.set(Route::from_path(&path));
+        });
+        let _ = win.add_event_listener_with_callback("popstate", callback.as_ref().unchecked_ref());
+        callback.forget();
+    }
+}

@@ -1,4 +1,4 @@
-use axum::body::{Body, HttpBody as _, to_bytes};
+use axum::body::{Body, Bytes, HttpBody as _, to_bytes};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::IntoResponse as _;
 use laravel::http::{Middleware, Next, Request, Response};
@@ -301,8 +301,132 @@ async fn transcode_json_response(response: Response) -> Response {
     restore_response(parts, Body::from(encoded))
 }
 
+fn request_encoding_qualities(request: &Request) -> (Option<f32>, Option<f32>) {
+    let Some(header_value) = request.header(header::ACCEPT_ENCODING) else {
+        return (None, None);
+    };
+    let mut br_quality: Option<f32> = None;
+    let mut zstd_quality: Option<f32> = None;
+    let mut wildcard_quality: Option<f32> = None;
+    for part in header_value.split(',') {
+        let mut segments = part.split(';');
+        let coding = segments.next().unwrap_or_default().trim();
+        let mut quality = 1.0f32;
+        for parameter in segments {
+            if let Some((name, value)) = parameter.trim().split_once('=')
+                && name.trim().eq_ignore_ascii_case("q")
+            {
+                quality = value.trim().parse::<f32>().unwrap_or(0.0);
+            }
+        }
+        if coding.eq_ignore_ascii_case("br") {
+            br_quality = Some(br_quality.map_or(quality, |current| current.max(quality)));
+        } else if coding.eq_ignore_ascii_case("zstd") {
+            zstd_quality = Some(zstd_quality.map_or(quality, |current| current.max(quality)));
+        } else if coding == "*" {
+            wildcard_quality = Some(wildcard_quality.map_or(quality, |current| current.max(quality)));
+        }
+    }
+    let br = br_quality.or(wildcard_quality);
+    let zstd = zstd_quality.or(wildcard_quality);
+    (
+        br.filter(|quality| *quality > 0.0),
+        zstd.filter(|quality| *quality > 0.0),
+    )
+}
+
+fn static_content_type(path: &str) -> &'static str {
+    let extension = path.rsplit('.').next().unwrap_or_default();
+    match extension.to_ascii_lowercase().as_str() {
+        "wasm" => "application/wasm",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "cbor" => "application/cbor",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "html" => "text/html; charset=utf-8",
+        "woff2" => "font/woff2",
+        "png" => "image/png",
+        _ => "application/octet-stream",
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PrecompressedEncoding {
+    Brotli,
+    Zstd,
+}
+
+impl PrecompressedEncoding {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Brotli => "br",
+            Self::Zstd => "zst",
+        }
+    }
+
+    fn header_value(self) -> &'static str {
+        match self {
+            Self::Brotli => "br",
+            Self::Zstd => "zstd",
+        }
+    }
+}
+
+fn embedded_response(
+    bytes: &'static [u8],
+    content_type: &'static str,
+    content_encoding: Option<&'static str>,
+    method: &str,
+) -> Option<Response> {
+    let length = bytes.len();
+    let body = if method == "HEAD" {
+        Body::empty()
+    } else {
+        Body::from(Bytes::from_static(bytes))
+    };
+    let mut builder = axum::http::Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::VARY, "Accept-Encoding")
+        .header(header::CONTENT_LENGTH, length);
+    if let Some(encoding) = content_encoding {
+        builder = builder.header(header::CONTENT_ENCODING, encoding);
+    }
+    builder.body(body).ok().map(Response::from_http)
+}
+
+/// Serve a frontend asset embedded into the binary. Precompressed `*.br` / `*.zst`
+/// sidecars are selected from `Accept-Encoding` (highest q-value wins; ties prefer
+/// Brotli), falling back to the uncompressed embedded asset.
+fn embedded_asset_response(request: &Request, method: &str) -> Option<Response> {
+    let path = request.path();
+    if path.contains("..") || path.contains('\\') || path.contains('\0') {
+        return None;
+    }
+    let (br_quality, zstd_quality) = request_encoding_qualities(request);
+    let mut candidates: Vec<(f32, PrecompressedEncoding)> = Vec::new();
+    if let Some(quality) = br_quality {
+        candidates.push((quality, PrecompressedEncoding::Brotli));
+    }
+    if let Some(quality) = zstd_quality {
+        candidates.push((quality, PrecompressedEncoding::Zstd));
+    }
+    candidates.sort_by(|left, right| right.0.partial_cmp(&left.0).unwrap_or(std::cmp::Ordering::Equal));
+    let content_type = static_content_type(path);
+    for (_, encoding) in candidates {
+        let sidecar = format!("{path}.{}", encoding.extension());
+        if let Some(bytes) = crate::embedded_assets::asset(&sidecar) {
+            return embedded_response(bytes, content_type, Some(encoding.header_value()), method);
+        }
+    }
+    let bytes = crate::embedded_assets::asset(path)?;
+    embedded_response(bytes, content_type, None, method)
+}
+
 /// Global response negotiation: transcode JSON REST responses to CBOR when the request
-/// asks for it. HTML, static assets, raw media, WebSocket upgrades, and already-CBOR
+/// asks for it, and serve embedded frontend assets (with precompressed Brotli/zstd
+/// sidecars when accepted). HTML, raw media, WebSocket upgrades, and already-CBOR
 /// responses are left untouched.
 pub struct Negotiate;
 
@@ -318,11 +442,20 @@ impl Middleware for Negotiate {
         };
         let request_content_type = request.header(header::CONTENT_TYPE).unwrap_or("-").to_owned();
         let accept = request.header(header::ACCEPT).unwrap_or("-").to_owned();
-        let response = next.run(request).await;
-        let response = if wants_cbor {
-            transcode_json_response(response).await
+        let embedded = if method == "GET" || method == "HEAD" {
+            embedded_asset_response(&request, &method)
         } else {
+            None
+        };
+        let response = if let Some(response) = embedded {
             response
+        } else {
+            let response = next.run(request).await;
+            if wants_cbor {
+                transcode_json_response(response).await
+            } else {
+                response
+            }
         };
         if cfg!(debug_assertions) {
             let response_content_type = response
@@ -330,7 +463,16 @@ impl Middleware for Negotiate {
                 .get(header::CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or("-");
-            let response_format = if has_cbor_content_type(response.headers()) {
+            let response_encoding = response
+                .headers()
+                .get(header::CONTENT_ENCODING)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("-");
+            let response_format = if response_encoding.eq_ignore_ascii_case("br") {
+                "br"
+            } else if response_encoding.eq_ignore_ascii_case("zstd") {
+                "zstd"
+            } else if has_cbor_content_type(response.headers()) {
                 "cbor"
             } else if has_json_content_type(response.headers()) {
                 "json"

@@ -112,6 +112,14 @@ Date: 2026-12-19
       WebSocket), with JSON/CBOR mixed unit/integration tests. Details:
       `egui/CBOR_PLAN.md`.
 
+- [ ] **In progress — Leptos web frontend migration:** the TypeScript/Preact
+      frontend in `front/` is being replaced by a Leptos 0.8 CSR Rust/WASM SPA
+      in `web/` using CBOR by default with JSON fallback. Initial app shell,
+      auth, devices, alarms/editor/watcher, settings/profile/admin/owner and
+      live CBOR WebSocket sync are working; `back_rust/public/` now serves the
+      Leptos release bundle. Remaining parity items and checklist:
+      `LEPTOS_FRONTEND_TODO.md`.
+
 Goal: build an alternative native frontend in `egui/` that reproduces the live
 TypeScript frontend in `front/` **1:1 in looks and behaviour**, and ships as a
 native **Android** app with the same UI plus the platform integrations a
