@@ -46,5 +46,5 @@ logs/
 *.apk
 *.aab
 
-# Local back_rust + egui test environment
+# Local backend + egui test environment
 .untamo-dev/

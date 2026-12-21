@@ -1,0 +1,9 @@
+# Documentation
+
+- [`PARITY.md`](PARITY.md) — egui desktop/Android parity ledger and intentional differences from the archived TypeScript reference.
+- [`CBOR_PLAN.md`](CBOR_PLAN.md) — native CBOR HTTP/WebSocket transport plan and verification status.
+- [`EGUI_AND_ANDROID_TODO.md`](EGUI_AND_ANDROID_TODO.md) — desktop/Android implementation checklist, push design, and remaining verification items.
+- [`LEPTOS_FRONTEND_TODO.md`](LEPTOS_FRONTEND_TODO.md) — Leptos web frontend parity status and remaining polish notes.
+
+Platform-specific build notes live in [`../android/README.md`](../android/README.md)
+and [`../web/README.md`](../web/README.md).

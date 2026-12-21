@@ -9,13 +9,13 @@ AMD64GNUWIN="x86_64-pc-windows-gnu"
 
 
 cd $SCRIPTDIR
-AUDIOPLAYDIR="$SCRIPTDIR/desktop/AudioPlay/untamo_audio_play"
+AUDIOPLAYDIR="$SCRIPTDIR/desktop-tauri/AudioPlay/untamo_audio_play"
 AUDIOPLAYBUILDLINUX="$AUDIOPLAYDIR/target/$AMD64LINUX/release/untamo_audio_play"
 AUDIOPLAYBUILDWIN="$AUDIOPLAYDIR/target/$AMD64GNUWIN/release/untamo_audio_play.exe"
 AUDIOPLAYLINUXBUNDLE=$EXTBINDIR/untamo_audio_play-$AMD64LINUX
 AUDIOPLAYWINBUNDLE=$EXTBINDIR/untamo_audio_play-$AMD64WIN.exe
 
-UNTAMODIR="$SCRIPTDIR/desktop/Untamo"
+UNTAMODIR="$SCRIPTDIR/desktop-tauri/Untamo"
 EXTBINDIR="$UNTAMODIR/src-tauri/bins"
 
 cd $AUDIOPLAYDIR

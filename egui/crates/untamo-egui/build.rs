@@ -13,7 +13,7 @@ struct EmojiEntry {
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let source = manifest_dir.join("../../../back_rust/public/assets/emoji-data.json");
+    let source = manifest_dir.join("../../../backend/public/assets/emoji-data.json");
     let canonical = source.canonicalize().unwrap_or_else(|_| source.clone());
     println!("cargo:rerun-if-changed={}", canonical.display());
 

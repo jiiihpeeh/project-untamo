@@ -1,6 +1,6 @@
 # EGUI Parity Ledger
 
-Reference: `front/` (TypeScript + Preact + DaisyUI). Implementation:
+Reference: `old_experiments/front/` (TypeScript + Preact + DaisyUI). Implementation:
 `egui/crates/untamo-egui`. Update this file whenever user-visible behaviour
 intentionally differs from the reference.
 
@@ -127,7 +127,7 @@ Implemented in the first slice:
   buffers), with `untamo.desktop` + hicolor `untamo.png` under `$XDG_DATA_HOME`
   written as fallback when missing; Windows/macOS keep direct window icons.
 - User menu, edit profile, about modal, admin login/users/confirm flow, owner
-  settings form aligned to back_rust `OwnerSettings` (SQLite only).
+  settings form aligned to backend `OwnerSettings` (SQLite only).
 - Action WebSocket loop (connect, wsPair handshake, heartbeat, broadcast
   handling, reconnect).
 - QR pairing dialog (generated 228x228 QR, 15s refresh) and QR login modal
@@ -150,7 +150,7 @@ Implemented in the first slice:
   per idle frame into egui's font atlas so the first picker open does not pay a
   single-frame color-glyph rasterization spike.
 
-- Android host bring-up: Gradle/Kotlin GameActivity project (`egui/android/`),
+- Android host bring-up: Gradle/Kotlin GameActivity project (`android/`),
   Rust `android_main` with wgpu/Vulkan, edge-to-edge insets, IME text/selection
   bridge, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, Back
   handling, internal files-dir state storage, and emulator default server
@@ -171,7 +171,7 @@ Implemented in the first slice:
   Verified emulator fallback states; real Firebase/autopush-rs smoke pending.
 - TypeScript reference screenshot baseline under `egui/tests/reference/`
   (`capture.mjs`, 13 PNGs, `manifest.json`, `README.md`) captured from the
-  live `front/` against a seeded temporary `back_rust` server with
+  live `old_experiments/front/` against a seeded temporary `backend` server with
   animations disabled. Known reference differences are documented there
   (updated native logo, native responsive narrow modals/forms, Android-only
   settings rows, HTML/CSS vs egui painting). A comparison pass aligned alarm
@@ -204,20 +204,20 @@ Implemented in the first slice:
   with JNI/GameActivity/WorkManager/Room keep rules, optional env-configured
   release signing, per-ABI split APKs (`arm64-v8a` release default, `x86_64`
   emulator, optional `armeabi-v7a`) and AAB output via a reproducible
-  `--locked` `build-android.sh`. Verified signed release x86_64 install/launch
+  `--locked` `android/build.sh`. Verified signed release x86_64 install/launch
   on API 35 and arm64-v8a APK contents/signature statically.
 
-- Native CBOR wire transport: `back_rust` content-negotiates
+- Native CBOR wire transport: `backend` content-negotiates
   `application/cbor` on every REST endpoint (JSON APIs, `/v1/fcm/*`, error/404
   bodies, CBOR byte strings for captcha/audio, CBOR `null` for `/ping`) and on
   WebSockets via the `untamo.cbor` subprotocol (`WsHub` stores per-connection
   format and broadcasts JSON text or CBOR binary envelopes; `/register-check`
-  supports both), while JSON remains the default for the untouched `front/`
+  supports both), while JSON remains the default for the untouched `old_experiments/front/`
   web client and existing callers. `untamo-core` prefers CBOR HTTP/WS, decodes
   by response content type, retries legacy servers as JSON with a per-base
   cache, and prefers CBOR for the native `/v1/fcm/*` push bridge with automatic
   JSON fallback for external autopush-rs (Google FCM HTTP v1/OAuth stay JSON).
-  Verified with `back_rust` CBOR tests, `untamo-core` mock/live-server tests,
+  Verified with `backend` CBOR tests, `untamo-core` mock/live-server tests,
   desktop debug/release builds, and API 35 x86_64 emulator login/update/web
   colors/Opus audio download/`/action` WebSocket traffic. Known framework
   limitation: Laravel emits method-mismatch 405 HTML before route middleware, so
@@ -247,7 +247,7 @@ verification.
   rasterized/tinted for egui; button icon sizing follows egui layout rather
   than HTML SVG flow.
 - **Logo:** the native app uses the updated `kello.svg` logo for the navbar
-  and generated app/tray/launcher icons; the reference `front/` still renders
+  and generated app/tray/launcher icons; the reference `old_experiments/front/` still renders
   the older alarm-clock artwork.
 - **Device icons:** now use the imported Lucide SVGs via the shared icon helper.
 - **QR login camera:** live scanning uses the shared Rust `camera-rs` + `rqrr`
@@ -281,7 +281,7 @@ verification.
   consistently (today's weekday selected).
 - **Non-2xx handling:** registration/password reset now report HTTP failures
   instead of the TS `fetch` quirk that could show success on non-2xx.
-- **Owner screen:** back_rust is SQLite-only and does not expose Mongo
+- **Owner screen:** backend is SQLite-only and does not expose Mongo
   `databaseType`; UI shows `Database Type: SQLite` and only exposes fields
   supported by `OwnerSettings`.
 - **Desktop tray & window backend:** the Tauri reference uses a tray icon
@@ -350,8 +350,8 @@ verification.
   width inside 16px safe-area-aware margins. `winit 0.30.13` lacks GameActivity IME text events, so text is synced
   through the host bridge instead of winit.
 - **Push sync:** opt-in Android-only "Background sync" section in Settings
-  (hidden desktop). Uses `back_rust` `/api/push/config` +
-  `/api/push/subscription` and an autopush-compatible FCM bridge; `back_rust`
+  (hidden desktop). Uses `backend` `/api/push/config` +
+  `/api/push/subscription` and an autopush-compatible FCM bridge; `backend`
   now integrates that bridge directly when `AUTOPUSH_FCM_CREDENTIALS` is set
   (`/v1/fcm/{appId}/registration` + FCM HTTP v1 sender), while empty
   credentials preserve external autopush-rs bodyless VAPID delivery. Wake cues

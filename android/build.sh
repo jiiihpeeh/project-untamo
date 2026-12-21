@@ -2,8 +2,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-EGUI_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-ANDROID_DIR="$EGUI_DIR/android"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+EGUI_DIR="$REPO_ROOT/egui"
+ANDROID_DIR="$SCRIPT_DIR"
 
 ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then

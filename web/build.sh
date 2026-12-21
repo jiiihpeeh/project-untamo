@@ -29,8 +29,8 @@ if [ "$PROFILE" = "release" ]; then
   if command -v esbuild >/dev/null 2>&1; then
     esbuild "$JS_GLUE" --minify --legal-comments=none --target=es2020 --outfile="$JS_GLUE.min" >/dev/null
     mv "$JS_GLUE.min" "$JS_GLUE"
-  elif [ -x "../front/node_modules/.bin/esbuild" ]; then
-    ../front/node_modules/.bin/esbuild "$JS_GLUE" --minify --legal-comments=none --target=es2020 --outfile="$JS_GLUE.min" >/dev/null
+  elif [ -x "node_modules/.bin/esbuild" ]; then
+    node_modules/.bin/esbuild "$JS_GLUE" --minify --legal-comments=none --target=es2020 --outfile="$JS_GLUE.min" >/dev/null
     mv "$JS_GLUE.min" "$JS_GLUE"
   elif command -v terser >/dev/null 2>&1; then
     terser "$JS_GLUE" --compress --mangle --module -o "$JS_GLUE.min"

@@ -4,8 +4,7 @@
 #get script directory
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 BUILD=$SCRIPT_DIR/"build-project"
-FRONT=$SCRIPT_DIR/"front"
-BACK=$SCRIPT_DIR/"back_rust"
+BACK=$SCRIPT_DIR/"backend"
 AMD64LINUX="untamoserver-amd64_linux"
 AMD64WINDOWS="untamoserver-amd64_windows"
 ARM64LINUX="untamoserver-arm64_linux"

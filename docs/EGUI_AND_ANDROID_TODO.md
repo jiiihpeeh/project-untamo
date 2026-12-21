@@ -1,6 +1,6 @@
 # EGUI Frontend + Android — TODO / Implementation Plan
 
-Status: **In progress** (first desktop slice implemented; see `egui/PARITY.md`)  
+Status: **In progress** (first desktop slice implemented; see `docs/PARITY.md`)  
 Date: 2026-12-19
 
 ### Progress snapshot
@@ -8,17 +8,17 @@ Date: 2026-12-19
 - [x] Workspace scaffold: `egui/crates/untamo-core` (headless) + `egui/crates/untamo-egui` (eframe 0.38, wgpu).
 - [x] Inter font embedding, light/dark palette, custom widget kit, modal/toast framework.
 - [x] Core API client, models, domain alarm-time/formatting/validation, persistence, WebSocket action/register-check loops.
-- [x] Desktop flows verified against `back_rust`: login/session restore, register screen, activation/password reset UI, Welcome/devices, device CRUD, alarm list/editor/CRUD/toggle, settings/colors, user menu/profile, admin/owner screens.
+- [x] Desktop flows verified against `backend`: login/session restore, register screen, activation/password reset UI, Welcome/devices, device CRUD, alarm list/editor/CRUD/toggle, settings/colors, user menu/profile, admin/owner screens.
 - [x] Alarm execution: watcher, PlayAlarm screen, press-hold snooze, turn-off, Close Task modal, 5-minute auto-snooze, audio cache/playback and tune preview/refresh.
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
 - [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
-- [x] Android host bring-up (`egui/android/` + `egui/scripts/build-android.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
+- [x] Android host bring-up (`android/` + `android/build.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
 - [x] TypeScript frontend reference baseline: `egui/tests/reference/` now
       contains a reproducible Puppeteer capture script (`capture.mjs`), 13
       reference PNGs, `manifest.json`, and `README.md`. Captures cover login,
       alarms (light desktop/dark mobile), settings (light desktop/dark mobile),
       device options, alarm editor, alarm colors, about, user menu, profile,
-      add device, and register against a temporary seeded `back_rust` server
+      add device, and register against a temporary seeded `backend` server
       with animations disabled. Documented known differences (old TS logo,
       narrow Settings overflow in TS vs native responsive layout, dense TS Add
       Alarm grid vs native stacked form, Android-only settings rows); pixel
@@ -97,8 +97,8 @@ Date: 2026-12-19
       click/drag/wheel and unit tests.
 - [ ] Remaining items: dedicated reminder scheduling, reference visual
       comparison pass (baseline captures in place), real-device FCM smoke.
-- [!] Temporary UI simplifications are recorded in `egui/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
-- [x] **CBOR native wire transport:** `back_rust` negotiates CBOR
+- [!] Temporary UI simplifications are recorded in `docs/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
+- [x] **CBOR native wire transport:** `backend` negotiates CBOR
       (`application/cbor`) on **every REST endpoint** (JSON APIs, `/v1/fcm/*`,
       error bodies, 404 fallback, binary captcha/audio as CBOR byte strings, and
       `/ping` as CBOR `null`) and on WebSocket messaging (`untamo.cbor`
@@ -107,27 +107,27 @@ Date: 2026-12-19
       the web frontend and old clients. `untamo-core` prefers CBOR HTTP/WS and
       automatically falls back to JSON for legacy/external servers (including
       `/v1/fcm/*` push bridge; Google FCM/OAuth stay JSON). Verified live on a
-      temporary `back_rust` server and on the API 35 x86_64 emulator (CBOR
+      temporary `backend` server and on the API 35 x86_64 emulator (CBOR
       login, `/api/update`, web colors, Opus audio download, `/action`
       WebSocket), with JSON/CBOR mixed unit/integration tests. Details:
-      `egui/CBOR_PLAN.md`.
+      `docs/CBOR_PLAN.md`.
 
 - [ ] **In progress — Leptos web frontend migration:** the TypeScript/Preact
-      frontend in `front/` is being replaced by a Leptos 0.8 CSR Rust/WASM SPA
+      frontend in `old_experiments/front/` is being replaced by a Leptos 0.8 CSR Rust/WASM SPA
       in `web/` using CBOR by default with JSON fallback. Initial app shell,
       auth, devices, alarms/editor/watcher, settings/profile/admin/owner and
-      live CBOR WebSocket sync are working; `back_rust/public/` now serves the
+      live CBOR WebSocket sync are working; `backend/public/` now serves the
       Leptos release bundle. Remaining parity items and checklist:
       `LEPTOS_FRONTEND_TODO.md`.
 
 Goal: build an alternative native frontend in `egui/` that reproduces the live
-TypeScript frontend in `front/` **1:1 in looks and behaviour**, and ships as a
+TypeScript frontend in `old_experiments/front/` **1:1 in looks and behaviour**, and ships as a
 native **Android** app with the same UI plus the platform integrations a
 browser cannot provide (background alarms, native audio, notifications, camera
 QR scanning, and **opt-in push sync via self-hosted
 [mozilla-services/autopush-rs](https://github.com/mozilla-services/autopush-rs)**).
 
-Backend contract is the Rust/Laravel backend in `back_rust/`. Existing
+Backend contract is the Rust/Laravel backend in `backend/`. Existing
 frontend/API behaviour must stay unchanged. The only server additions are
 additive and opt-in: Web Push subscription/config endpoints and a push wake-up
 sender (disabled unless configured).
@@ -173,7 +173,7 @@ sender (disabled unless configured).
   - **Transport:** Android registers with autoendpoint through the **FCM
     bridge** (`/v1/fcm/{app_id}/registration`), receives FCM data messages via
     `FirebaseMessagingService`, and never relies on a background WebSocket.
-  - **back_rust is the Web Push Application Server:** it owns a VAPID P-256
+  - **backend is the Web Push Application Server:** it owns a VAPID P-256
     key pair and sends **content-free wake-up pushes** (empty body, `TTL`,
     `Topic: untamo-sync`, VAPID v2 authorization) to the subscription endpoint
     after state mutations. The push is only a hint; the app pulls canonical
@@ -190,16 +190,16 @@ sender (disabled unless configured).
 - **Android-only background reliability is an intentional superset** of the
   browser frontend (see §6).
 - **Scope:** new `egui/` workspace (headless core + egui app), new
-  `deploy/autopush/` stack, additive push support in `back_rust/`; `front/`
-  stays the web frontend, `back_go/` stays reference-only. Existing experiments
-  in `iced-gui/` and `dioxus/` may be used for API/idea lookup, not copied as
+  `deploy/autopush/` stack, additive push support in `backend/`; `old_experiments/front/`
+  stays the web frontend, `old_experiments/back_go/` stays reference-only. Existing experiments
+  in `old_experiments/iced-gui/` and `old_experiments/dioxus/` may be used for API/idea lookup, not copied as
   UI.
 
 ### Non-goals
 
 - No timer/stopwatch UI: `/api/timers` exists in the backend and in `iced-gui`,
-  but the TypeScript `front/` has no timer screen. Stay 1:1 with `front/`.
-- No MongoDB support (already dropped in `back_rust/`).
+  but the TypeScript `old_experiments/front/` has no timer screen. Stay 1:1 with `old_experiments/front/`.
+- No MongoDB support (already dropped in `backend/`).
 - No web/WASM egui build required.
 - No push for the web or desktop frontends; they keep their existing
   WebSocket sync. No APNs/iOS work. No use of Mozilla's hosted push
@@ -207,7 +207,7 @@ sender (disabled unless configured).
 - No support for Android devices without Google Play services for push sync;
   those devices use the local snapshot + WorkManager fallback (no FCM).
 - No push payload data/alarm contents in v1: wake-up cues only. Encrypted
-  Web Push deltas can be added later (would extend the `back_rust` subscription
+  Web Push deltas can be added later (would extend the `backend` subscription
   payload with client RFC 8291 keys; the autopush bridge registration shape is
   unchanged).
 - No redesign, new features, or new pages beyond Android platform affordances
@@ -222,7 +222,7 @@ sender (disabled unless configured).
 Capture these before writing UI code. The live TS app is the source of truth for
 layout, colours, sizes, copy, and state transitions.
 
-### Routes (`front/src/ui/Router.tsx`)
+### Routes (`old_experiments/front/src/ui/Router.tsx`)
 
 `/` and `/login` → LogIn; `/register`; `/welcome`; `/alarms`; `/activate`;
 `/admin`; `/owner`; `/reset-password`; `/play-alarm`; `/clueless`. Unknown
@@ -252,16 +252,16 @@ paths currently fall back to LogIn. Navigation is driven mostly by
   `AdminPop.tsx`, `Owner.tsx`, `adminStore.ts`.
 - **Misc:** `About.tsx`, `Clueless.tsx`.
 - **Unused in active `App.tsx`:** `AppAlert.tsx`, `AlarmNotification.tsx`,
-  legacy `components/ui.tsx` and `front/src/ui/*` except `Toast.tsx` and icons.
+  legacy `components/ui.tsx` and `old_experiments/front/src/ui/*` except `Toast.tsx` and icons.
   Do not port dead UI unless a real need appears.
 
 ### Assets to reuse or reproduce
 
-- `front/public/favicon.svg`, `front/src/stores/logo.svg` (alarm-clock nav
-  logo), `front/src/components/Alarms/logo.svg`, `front/public/fonts/Inter.woff2`.
-- All Lucide icons in `front/src/ui/icons.ts` plus the inline icons in
-  `front/src/ui/icons/index.tsx`, `ClockWindow.tsx`.
-- `front/src/stores/rooster.json` (offline fallback audio seed).
+- `old_experiments/front/public/favicon.svg`, `old_experiments/front/src/stores/logo.svg` (alarm-clock nav
+  logo), `old_experiments/front/src/components/Alarms/logo.svg`, `old_experiments/front/public/fonts/Inter.woff2`.
+- All Lucide icons in `old_experiments/front/src/ui/icons.ts` plus the inline icons in
+  `old_experiments/front/src/ui/icons/index.tsx`, `ClockWindow.tsx`.
+- `old_experiments/front/src/stores/rooster.json` (offline fallback audio seed).
 - Backend-served assets: `/assets/emoji-data.json`, `/audio-resources/*.opus`.
 - DaisyUI/Tailwind look: default light/dark theme, `.UserForm` /
   `.UserFormDark`, radial blue navbar gradient, alarm-card colours, modal,
@@ -325,7 +325,7 @@ egui/
                             # menus, popovers, confirms, QR modals, task, toasts
   android/                  # Gradle project (Kotlin host + services + scanner Activity
                             # + FirebaseMessagingService + PushSyncWorker)
-  scripts/                  # build-android.sh, run-desktop, fixture capture helpers
+  android/build.sh          # cargo-ndk + Gradle Android build
   tests/                    # egui_kittest UI tests, goldens, reference screenshots
 ```
 
@@ -339,9 +339,9 @@ Server/deployment additions outside `egui/`:
 
 ```text
 deploy/autopush/            # pinned autopush-rs compose + env template + reverse proxy notes
-back_rust/src/services/push.rs         # VAPID signing, endpoint POST, coalescing/retry worker
-back_rust/src/http/handlers/push.rs    # /api/push/config + subscription routes
-back_rust/database/migrations/...      # push_subscriptions table + cleanup
+backend/src/services/push.rs         # VAPID signing, endpoint POST, coalescing/retry worker
+backend/src/http/handlers/push.rs    # /api/push/config + subscription routes
+backend/database/migrations/...      # push_subscriptions table + cleanup
 ```
 
 ### Runtime model
@@ -386,7 +386,7 @@ back_rust/database/migrations/...      # push_subscriptions table + cleanup
   (`com.google.firebase:firebase-messaging`) + Google Services Gradle plugin.
 - `untamo-core`: `reqwest` (rustls), `tokio`, `tokio-tungstenite` (rustls),
   `serde`, `chrono`, `sha2`, `uuid`, `base64`; no eframe/egui dependency.
-- `back_rust` push sender: `p256`/`ecdsa` + `jsonwebtoken` (or equivalent
+- `backend` push sender: `p256`/`ecdsa` + `jsonwebtoken` (or equivalent
   ES256 implementation) for VAPID, existing `reqwest`/`tokio` for delivery.
 - Do **not** add `glow`, `eframe/glow`, or any OpenSSL dependency to the
   egui workspace (autopush-rs is a separate prebuilt service).
@@ -426,7 +426,7 @@ storage; never log them.
 ### Opt-in autopush-rs push architecture
 
 ```text
-Android app (opt-in)                     back_rust (Application Server)
+Android app (opt-in)                     backend (Application Server)
   │ 1. GET /api/push/config                │
   │ 2. FCM token via Firebase Messaging    │
   │ 3. POST autopush /v1/fcm/{app_id}/     │
@@ -481,16 +481,16 @@ Android app (opt-in)                     back_rust (Application Server)
   `priority: "high"` (upstream PR preferred) with MPL notice; still treat push
   as a hint, not a guaranteed real-time trigger.
 
-**back_rust additions (all disabled unless `AUTOPUSH_ENABLED=true`)**
+**backend additions (all disabled unless `AUTOPUSH_ENABLED=true`)**
 
-> **Status: implemented in `back_rust/` (integrated FCM push server + external
+> **Status: implemented in `backend/` (integrated FCM push server + external
 > autopush-rs compatibility).** The config/env validation,
 > `push_subscriptions` and `push_bridge_users`/`push_bridge_channels`
 > migrations/models, session/account cleanup, `/api/push/config` +
 > `/api/push/subscription` routes, VAPID ES256 config, coalescing debounce, and
 > push triggers after WS-broadcast state mutations (alarms, devices, timers,
 > user edits, web colors, active admin user edits) are in place.
-> When `AUTOPUSH_FCM_CREDENTIALS` is set, `back_rust` also hosts the
+> When `AUTOPUSH_FCM_CREDENTIALS` is set, `backend` also hosts the
 > autopush-compatible bridge endpoints
 > (`POST /v1/fcm/{app_id}/registration`,
 > `PUT/GET/DELETE /v1/fcm/{app_id}/registration/{uaid}`) and delivers FCM HTTP
@@ -555,7 +555,7 @@ Android app (opt-in)                     back_rust (Application Server)
 **Android client additions**
 
 > **Status: implemented in `egui/crates/untamo-core`, `untamo-egui` Android JNI
-> bridge, and `egui/android` Kotlin/WorkManager/FCM.** Opt-in UI, Keystore-backed
+> bridge, and `android` Kotlin/WorkManager/FCM.** Opt-in UI, Keystore-backed
 > bridge registration/update/keepalive/cleanup, bodyless receive validation,
 > headless `nativeSyncFromPush`, and fallback/unavailable/error states are in
 > place and compile/test on the emulator. Real FCM delivery + autopush-rs stack
@@ -569,11 +569,11 @@ Android app (opt-in)                     back_rust (Application Server)
 - FCM bridge registration: `POST {endpointBase}/v1/fcm/{appId}/registration`
   JSON `{"token": fcmToken, "key": vapidPublicKey}` → `{uaid, channelID,
   endpoint, secret}`. Store the response securely and register
-  `{endpoint, uaid, channelID}` with back_rust. If the back_rust registration
+  `{endpoint, uaid, channelID}` with backend. If the backend registration
   fails after autopush succeeded, best-effort `DELETE` the autopush UAID.
 - Token refresh (`onNewToken`): `PUT {endpointBase}/v1/fcm/{appId}/registration/{uaid}`
   with `Authorization: Bearer {secret}` and `{"token": newToken}`; on
-  404/410/401 re-register from scratch and update back_rust.
+  404/410/401 re-register from scratch and update backend.
 - Daily keepalive: WorkManager periodic (24h) `GET
   {endpointBase}/v1/fcm/{appId}/registration/{uaid}` with Bearer secret to
   reset autopush's 60-day router TTL; 404/410 triggers re-registration.
@@ -582,7 +582,7 @@ Android app (opt-in)                     back_rust (Application Server)
   present, ignore until payload support is designed). Enqueue unique
   WorkManager work (`untamo-push-sync`, network constraint, KEEP/REPLACE) that
   calls `nativeSyncFromPush()`; running UI is notified to refresh.
-- Disable/logout/clear-settings: remove back_rust subscription, best-effort
+- Disable/logout/clear-settings: remove backend subscription, best-effort
   `DELETE {endpointBase}/v1/fcm/{appId}/registration/{uaid}` with Bearer
   secret, cancel push workers, wipe stored push state; queue cleanup retry if
   offline.
@@ -597,7 +597,7 @@ Android app (opt-in)                     back_rust (Application Server)
 
 Each item must match TS labels, copy, colours, spacing, validation, toast
 text, routes, and disabled states. Record any deliberate divergence in
-`egui/PARITY.md`.
+`docs/PARITY.md`.
 
 ### App shell and navigation
 
@@ -913,10 +913,10 @@ Android when logged in (record in `PARITY.md`).
       (Enable button), `Enabling…` (registering), `On` (last synced time,
       Disable), `Error` (retry + message). Toggle is disabled while not logged
       in / session invalid.
-- [ ] Enabling performs the bridge registration + back_rust subscription
+- [ ] Enabling performs the bridge registration + backend subscription
       flow; failure cleans up partial autopush registration and leaves opt-in
       off with a clear error toast/message.
-- [ ] Disabling/unregistering confirms action, removes back_rust subscription
+- [ ] Disabling/unregistering confirms action, removes backend subscription
       and autopush UAID, wipes stored push state, stops push workers, and
       leaves local alarms/snapshot working.
 - [ ] Push-triggered headless sync updates alarms/devices/user/webColors and
@@ -952,7 +952,7 @@ Android when logged in (record in `PARITY.md`).
       Session Length (Years/Months/Days/Hours/Minutes with -/+ steppers and
       conversions), Apply POSTs settings then returns Admin, Cancel returns
       Admin; show-password toggles; success/failure toasts.
-- [ ] Owner DB presentation adapted to `back_rust`: SQLite only, no Mongo
+- [ ] Owner DB presentation adapted to `backend`: SQLite only, no Mongo
       `databaseType` in response; do not require/send Mongo-only fields that
       backend rejects. Preserve remaining layout/fields; note divergence in
       PARITY.md.
@@ -965,7 +965,7 @@ Android when logged in (record in `PARITY.md`).
 
 ### M0 — Baselines and risk spikes (do first)
 
-- [x] Run `front/` against a seeded `back_rust/` instance and capture a
+- [x] Run `old_experiments/front/` against a seeded `backend/` instance and capture a
       Puppeteer reference baseline under `egui/tests/reference/` with
       `capture.mjs`, `manifest.json`, and `README.md` (13 states: login,
       alarms, settings, device options, alarm editor, alarm colors, about,
@@ -1001,7 +1001,7 @@ Android when logged in (record in `PARITY.md`).
       SDK is under `~/Android/Sdk` (platforms 34–36, NDK 27–30, build-tools
       34–37); Android Rust targets are installed; set `ANDROID_HOME` /
       `ANDROID_NDK_ROOT` and choose a JDK compatible with the selected AGP.
-- [ ] Create `egui/PARITY.md` and log every intentional divergence (including
+- [ ] Create `docs/PARITY.md` and log every intentional divergence (including
       the Android-only push-sync controls).
 
 ### M1 — Crate, theme, widget kit, shell
@@ -1017,7 +1017,7 @@ Android when logged in (record in `PARITY.md`).
       coloured emoji on desktop + Android (egui 0.38 font system; test
       emoji picker and label rendering), icon glyphs or embedded SVG.
 - [ ] Asset embedding: clock logo, alarm clock, favicon, all Lucide icons
-      exported by `front/src/ui/icons.ts`, inline SVG icons, bundled rooster
+      exported by `old_experiments/front/src/ui/icons.ts`, inline SVG icons, bundled rooster
       audio.
 - [ ] Theme module matching extracted light/dark tokens; system theme
       detection; background/card colours; typography scale.
@@ -1034,7 +1034,7 @@ Android when logged in (record in `PARITY.md`).
 ### M2 — Data layer, state, auth/session flows
 
 - [ ] Core API client (reqwest/rustls) for every existing endpoint in
-      `back_rust` `routes/untamo.rs`; error model with status + message; no
+      `backend` `routes/untamo.rs`; error model with status + message; no
       blocking on UI thread.
 - [ ] Action and register-check WebSockets with reconnect/heartbeat/pairing;
       cross-session integration tests.
@@ -1064,7 +1064,7 @@ Android when logged in (record in `PARITY.md`).
       Save/Load/Delete schemes, web colour sync, all sliders/menus.
 - [ ] Edit Profile, User Menu, Logout, About, Clueless.
 - [ ] Admin login/countdown/popover/user actions; Owner settings screen aligned
-      to `back_rust` `OwnerSettings`.
+      to `backend` `OwnerSettings`.
 - [ ] WS broadcasts across two sessions for every message type; offline alarm
       create/edit/sync flows; clock-jump resync.
 - [ ] Desktop parity review against golden screenshots/test fixtures; fix all
@@ -1072,7 +1072,7 @@ Android when logged in (record in `PARITY.md`).
 
 ### M4 — Android host bring-up and UI
 
-- [x] Create `egui/android/` Gradle project: Kotlin `MainActivity :
+- [x] Create `android/` Gradle project: Kotlin `MainActivity :
       GameActivity` loading `libuntamo_egui.so`, manifest, themes, launcher
       icons, Gradle wrapper 9.3.1/AGP 9.1.0, `cargo-ndk` integration script.
 - [x] eframe Android entry (`android_main`) with `NativeOptions.android_app`,
@@ -1099,7 +1099,7 @@ Android when logged in (record in `PARITY.md`).
 - [x] Network config: INTERNET + ACCESS_NETWORK_STATE; cleartext HTTP enabled
       (`usesCleartextTraffic=true`) for LAN servers; default Android server is
       `http://10.0.2.2:3001` for emulator; verified login/update/WS against
-      host `back_rust`. [ ] Tighten to network security config + HTTPS warning.
+      host `backend`. [ ] Tighten to network security config + HTTPS warning.
 - [x] Storage bridge: `AndroidApp::internal_data_path` → `files/untamo-egui/`
       state + audio cache; persistence verified across force-stop/restart;
       [ ] optional Keystore encryption for token fields.
@@ -1109,7 +1109,7 @@ Android when logged in (record in `PARITY.md`).
       Camera2 preview, and stream release on emulator API 35; manual token/
       JSON fallback remains. [ ] QR payload scan end-to-end on emulator/camera.
 - [x] First Android internal build runs parity UI (except native audio/
-      background services) against `back_rust` on x86_64 API 35 emulator.
+      background services) against `backend` on x86_64 API 35 emulator.
 
 ### M5 — Android platform services (native superset)
 
@@ -1189,14 +1189,14 @@ Android when logged in (record in `PARITY.md`).
       shrinking with ProGuard keep rules for JNI/GameActivity/WorkManager/Room,
       per-ABI split APKs (`arm64-v8a` required, `armeabi-v7a` optional,
       `x86_64` for emulator), env-configured release signing, AAB output,
-      reproducible `--locked` `build-android.sh`, and `egui/android/README.md`
+      reproducible `--locked` `android/build.sh`, and `android/README.md`
       instructions. Verified release x86_64 install/launch on API 35 emulator
       and arm64-v8a release APK contents/signature/ELF statically.
 
 ### M6 — Opt-in autopush-rs push sync (Android background freshness)
 
 - [ ] **Deployment (`deploy/autopush/`):** optional external pinned autopush-rs
-      compose stack (the integrated `back_rust` FCM server now covers the
+      compose stack (the integrated `backend` FCM server now covers the
       common single-service deployment; keep this stack for parity/testing if
       desired):
       (`autoendpoint`, `autoconnect`, Redis/Valkey, `--no-default-features
@@ -1233,9 +1233,9 @@ Android when logged in (record in `PARITY.md`).
       placeholder Firebase → Error/Retry).
 - [x] **Android registration client (in `untamo-core` + JNI):** fetch config,
       obtain FCM token, POST `/v1/fcm/{appId}/registration` (served by
-      integrated `back_rust` when FCM credentials are configured, or external
+      integrated `backend` when FCM credentials are configured, or external
       autopush-rs) with FCM token + VAPID public key, register
-      endpoint/uaid/channelID with back_rust, store bridge secret securely
+      endpoint/uaid/channelID with backend, store bridge secret securely
       (Keystore AES-GCM), rollback on partial failure;
       FCM `onNewToken` → autopush PUT token (re-register on 404/410); daily
       WorkManager check-in GET; disable/logout/clear-settings cleanup via
@@ -1279,7 +1279,7 @@ Android when logged in (record in `PARITY.md`).
       (alarm-card width/centering and Log Out outline already aligned); document
       tolerance for font rasterisation/antialiasing; Android-only push rows
       tested separately.
-- [ ] Integration tests against a temp `back_rust` instance covering all REST
+- [ ] Integration tests against a temp `backend` instance covering all REST
       endpoints, auth/activation/reset/QR, offline alarms, two-session WS sync,
       audio downloads, admin/owner flows, and push config/subscription flows.
 - [ ] Android instrumentation/manual matrix: emulator API 35/36 x86_64 + at
@@ -1307,7 +1307,7 @@ Android when logged in (record in `PARITY.md`).
       supported, contrast check against tokens, test at font scale/large DPI.
 - [ ] Update top-level `README.md` with egui desktop/Android build/run
       instructions and opt-in push setup (autopush-rs deploy + Firebase +
-      back_rust env), keeping existing web/backend docs intact; add helper
+      backend env), keeping existing web/backend docs intact; add helper
       build scripts without breaking root `build.sh` web packaging.
 - [ ] Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
       `cargo test`, release desktop build, Android debug + release builds,
@@ -1480,12 +1480,12 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo run --release                      # desktop, wgpu
-./scripts/build-android.sh debug         # cargo-ndk + gradlew assembleDebug
-./scripts/build-android.sh release       # signed release APK/AAB
+./android/build.sh                # cargo-ndk + gradlew assembleDebug (debug)
+PROFILE=release ./android/build.sh # signed release APK/AAB
 
 # push server + backend (opt-in feature)
 cd ../deploy/autopush && docker compose up -d
-cd ../../back_rust && cargo test         # includes push unit/integration tests
+cd ../../backend && cargo test         # includes push unit/integration tests
 ```
 
 ### Test layers
@@ -1496,14 +1496,14 @@ cd ../../back_rust && cargo test         # includes push unit/integration tests
 2. **State/store tests:** reducer-like actions, offline alarm sync, token
    refresh, WS message handling, persistence round-trip/versioning/locking,
    shared sync engine, push registration state machine/cleanup.
-3. **API integration:** temporary `back_rust` server with temp DB; exercise
+3. **API integration:** temporary `backend` server with temp DB; exercise
    every route, auth headers, error shapes, file downloads, and two-session
    WS broadcasts (remember origin session is excluded by backend). Add push
    tests with a mock autoendpoint: config gating, subscription validation/
    SSRF, session exclusion, VAPID JWT/TTL/Topic headers, bodyless request,
    debounce/retry, 404/410 pruning, logout/session cleanup.
 4. **Push server integration:** run pinned `deploy/autopush/` compose locally;
-   verify back_rust can register (test script/client), send and observe
+   verify backend can register (test script/client), send and observe
    autoendpoint logs; use Firebase emulator/mock FCM URL in CI where real FCM
    is unavailable. On device test real FCM/Doze delivery separately.
 5. **UI tests:** `egui_kittest` with `snapshot` + `wgpu`; accessibility-driven
@@ -1526,7 +1526,7 @@ cd ../../back_rust && cargo test         # includes push unit/integration tests
   reference tokens/copy/layout at desktop and mobile sizes; only documented
   platform-native deviations (insets/title bars, touch behaviour, native
   notifications) differ. No default unstyled egui widgets remain.
-- **Functional:** every checkbox in §4 passes on desktop against `back_rust/`;
+- **Functional:** every checkbox in §4 passes on desktop against `backend/`;
   existing web frontend and backend tests remain untouched and passing.
 - **Android:** installable APK; login, device/alarm CRUD, settings and WS sync
   work; camera QR login works; audio plays/loops/stops; alarm fires reliably
@@ -1562,8 +1562,8 @@ cd ../../back_rust && cargo test         # includes push unit/integration tests
 | Autopush/FCM push delayed in Doze or normal priority | Background sync arrives late; user expects instant sync | Treat push as best-effort hint, never alarm trigger; local exact alarm still rings; M0 measures latency; minimal pinned `priority:"high"` patch/upstream PR if needed; resync on resume |
 | Self-hosted autopush-rs operations (VAPID/CRYPTO/AUTH/FCM secrets, Redis data, public TLS proxy, upstream churn) | Push stops working, subscriptions break, credential leak | `deploy/autopush/` pinned compose/env template + proxy/ops README; backup keys and Redis (or accept re-register after loss); health checks; secret env/files outside git; VAPID rotation documented (endpoints bound to key hash → re-register); MPL-2.0 notice for patches |
 | Google Play services / Firebase dependency and opt-in privacy | De-Googled devices can't use push; users wary of third-party wake service | Default-off explicit opt-in with disclosure; disable/logout unregisters and wipes state; no push calls while off; bodyless cues only; Play-services unavailable state + baseline fallback; self-hosted autopush, not Mozilla public service |
-| Push endpoint abuse / SSRF / secret exposure from client-supplied subscription | Backend tricked into POSTing to arbitrary URLs or leaking tokens | Restrict endpoint to configured autopush origin + `/wpush/v2/`, validate UUIDs, HTTPS only, no redirects; never store/log bridge secret in back_rust; Keystore-encrypted client storage; tests |
-| Push wake storms / mutation path blocking | API latency or DoS on back_rust/autopush | Async coalesced queue, exclude originating session, short TTL with `Topic: untamo-sync`, bounded retry/backoff, prune 404/410, failures never fail user mutations |
+| Push endpoint abuse / SSRF / secret exposure from client-supplied subscription | Backend tricked into POSTing to arbitrary URLs or leaking tokens | Restrict endpoint to configured autopush origin + `/wpush/v2/`, validate UUIDs, HTTPS only, no redirects; never store/log bridge secret in backend; Keystore-encrypted client storage; tests |
+| Push wake storms / mutation path blocking | API latency or DoS on backend/autopush | Async coalesced queue, exclude originating session, short TTL with `Topic: untamo-sync`, bounded retry/backoff, prune 404/410, failures never fail user mutations |
 | Headless worker races UI state file or initializes UI by accident | Corrupted state/data loss/crash in background | `untamo-core` has no egui/wgpu deps; JNI sync path only calls core; locked atomic snapshot writes; unique WorkManager work; idempotent sync tests; UI reloads snapshot |
 | WorkManager/headless core race/Native lib crash | Background sync crashes app process | Keep sync path minimal, catch panics, write failure markers, tests for process-death/lock contention; WorkManager backoff |
 | Build/repo footprint (Gradle, NDK, large lockfile/binaries) | Slower CI / big repo | Cache Gradle/cargo in CI; ignore `android/.gradle`, `build`, `local.properties`, jniLibs output; commit lockfiles for egui; no generated binaries in git |
@@ -1574,7 +1574,7 @@ cd ../../back_rust && cargo test         # includes push unit/integration tests
 
 - [ ] `egui/` builds as desktop binary and Android APK/AAB using wgpu only.
 - [ ] Every §4 parity item is checked off or explicitly documented as a
-      platform adaptation in `egui/PARITY.md`.
+      platform adaptation in `docs/PARITY.md`.
 - [ ] Golden/reference screenshot review passed for desktop and mobile layouts
       in light and dark mode.
 - [ ] Automated tests green (domain, API integration, WS, kittest/goldens,
@@ -1582,11 +1582,11 @@ cd ../../back_rust && cargo test         # includes push unit/integration tests
 - [ ] Android background alarm drill passed on physical devices (screen off,
       reboot, Doze, timezone change, offline snapshot, snooze/turn-off/task).
 - [ ] Opt-in autopush-rs push sync implemented end-to-end: `deploy/autopush/`
-      stack documented/pinned, additive `back_rust` push endpoints/sender/tests
+      stack documented/pinned, additive `backend` push endpoints/sender/tests
       passing, Android opt-in UI + FCM bridge registration + headless sync +
       cleanup verified, and opt-out/fallback verified unchanged.
 - [ ] `README.md` updated with desktop/Android build/run plus opt-in push
-      setup (autopush-rs deploy, Firebase project, back_rust env); existing web
+      setup (autopush-rs deploy, Firebase project, backend env); existing web
       frontend/backend workflow unaffected when push is disabled.
 
 ---
@@ -1594,33 +1594,33 @@ cd ../../back_rust && cargo test         # includes push unit/integration tests
 ## 10. CBOR native wire transport (implemented)
 
 Detailed protocol, compatibility matrix, and per-file checklist:
-`egui/CBOR_PLAN.md`. Summary (all complete):
+`docs/CBOR_PLAN.md`. Summary (all complete):
 
-- [x] Add `ciborium` to `back_rust` and `untamo-core`; add shared CBOR
+- [x] Add `ciborium` to `backend` and `untamo-core`; add shared CBOR
       encode/decode helpers and round-trip model/config/envelope tests.
-- [x] `back_rust` HTTP: `Accept`/`Content-Type` negotiation middleware on all
+- [x] `backend` HTTP: `Accept`/`Content-Type` negotiation middleware on all
       REST routes (including `/v1/fcm/*`, error bodies, 404 fallback, and
       `Vary`), content-type-aware request decoding at all 26 `parse_json`
       call sites, CBOR byte-string representations for captcha/audio endpoints
       and CBOR `null` for `/ping`, JSON default preserved, HTML/static routes
       unchanged; CBOR + regression tests.
-- [x] `back_rust` WebSocket: `untamo.cbor` subprotocol negotiation,
+- [x] `backend` WebSocket: `untamo.cbor` subprotocol negotiation,
       per-connection format in `WsHub`, binary CBOR `/action/{token}`
       broadcasts with identical envelopes, CBOR `/register-check`; mixed
       JSON/CBOR unit tests.
 - [x] `untamo-core` client: CBOR HTTP request/response encoding with
       response `Content-Type` decoding, CBOR byte-string binary responses, and
       legacy-server JSON retry fallback; preferred CBOR + JSON fallback in the
-      autopush/FCM push bridge client (`push.rs`) for `back_rust` `/v1/fcm/*`
+      autopush/FCM push bridge client (`push.rs`) for `backend` `/v1/fcm/*`
       (external upstream/Google FCM/OAuth stay JSON where required); CBOR WS
       handshake for `/action` and `/register-check` with JSON text fallback;
       mock-server tests and updated `sync_engine` mocks.
-- [x] Desktop/Android verification: live `back_rust` smoke test (CBOR
+- [x] Desktop/Android verification: live `backend` smoke test (CBOR
       register/login/CRUD/audio/bytes, register-check WS, two-session action WS
       broadcast), Android emulator login/session/audio/WS live check, `/v1/fcm/*`
       JSON+CBOR + push bridge fallback tests, legacy compatibility both ways,
       `/api/update` payload measurement (563 JSON vs 439 CBOR bytes), desktop +
       Android builds, fmt/clippy/workspace tests. Known framework limitation:
       router-generated 405 HTML pages remain HTML despite `Accept: cbor`.
-- [x] Docs: update `README.md`, `egui/PARITY.md`, and this TODO; `egui/Cargo.lock`
-      updated (back_rust lockfile is gitignored).
+- [x] Docs: update `README.md`, `docs/PARITY.md`, and this TODO; `egui/Cargo.lock`
+      updated (backend lockfile is gitignored).

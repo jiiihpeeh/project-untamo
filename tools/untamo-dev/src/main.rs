@@ -55,7 +55,7 @@ fn usage() -> &'static str {
     "Usage: cargo run [--release] [-- OPTIONS]
        cargo demo [--release]
 
-Builds and starts an isolated back_rust + egui test environment, then opens
+Builds and starts an isolated backend + egui test environment, then opens
 the egui app already logged in as demo@example.com.
 
 Options:
@@ -81,10 +81,10 @@ fn run() -> Result<(), String> {
         .map_err(|error| format!("failed to create {}: {error}", env_dir.display()))?;
 
     let profile = if options.release { "release" } else { "debug" };
-    println!("Building back_rust ({profile})...");
+    println!("Building backend ({profile})...");
     build_target(
         &root,
-        &root.join("back_rust").join("Cargo.toml"),
+        &root.join("backend").join("Cargo.toml"),
         &[],
         options.release,
     )?;
@@ -97,7 +97,7 @@ fn run() -> Result<(), String> {
     )?;
 
     let backend_bin = root
-        .join("back_rust")
+        .join("backend")
         .join("target")
         .join(profile)
         .join(format!("untamo_server{}", env::consts::EXE_SUFFIX));
@@ -135,7 +135,7 @@ fn run() -> Result<(), String> {
 
     let mut backend_command = Command::new(&backend_bin);
     backend_command
-        .current_dir(root.join("back_rust"))
+        .current_dir(root.join("backend"))
         .env("APP_NAME", "Untamo")
         .env("APP_ENV", "local")
         .env("APP_KEY", app_key(&root))
@@ -250,13 +250,13 @@ fn find_repo_root() -> Result<PathBuf, String> {
         return Ok(manifest_dir);
     }
     Err(
-        "cannot locate repository root (expected back_rust/Cargo.toml and egui/Cargo.toml)"
+        "cannot locate repository root (expected backend/Cargo.toml and egui/Cargo.toml)"
             .to_owned(),
     )
 }
 
 fn is_repo_root(path: &Path) -> bool {
-    path.join("back_rust").join("Cargo.toml").is_file()
+    path.join("backend").join("Cargo.toml").is_file()
         && path.join("egui").join("Cargo.toml").is_file()
 }
 
@@ -290,7 +290,7 @@ fn build_target(
 }
 
 fn app_key(root: &Path) -> String {
-    let env_path = root.join("back_rust").join(".env");
+    let env_path = root.join("backend").join(".env");
     if let Ok(contents) = fs::read_to_string(env_path) {
         for line in contents.lines() {
             if let Some(value) = line.strip_prefix("APP_KEY=") {

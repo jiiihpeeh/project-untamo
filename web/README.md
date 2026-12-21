@@ -1,7 +1,7 @@
 # Untamo Leptos Web Frontend
 
 Client-side rendered Leptos 0.8 SPA compiled to `wasm32-unknown-unknown` and
-served as static assets from `back_rust/public/`.
+served as static assets from `backend/public/`.
 
 ## Build
 
@@ -15,8 +15,8 @@ The build uses `wasm-bindgen` (matching the pinned `wasm-bindgen` crate
 version) and copies `index.html`, `style.css`, `extra.css`, fonts, logo/favicon,
 `assets/emoji-data.cbor`, and `pkg/untamo_web.js` + `pkg/untamo_web_bg.wasm` into
 `web/dist/`. The root `build.sh` builds this crate in release mode and copies
-`web/dist/` into `back_rust/public/` while preserving
-`back_rust/public/assets/emoji-data.json` for the egui build. `back_rust/build.rs`
+`web/dist/` into `backend/public/` while preserving
+`backend/public/assets/emoji-data.json` for the egui build. `backend/build.rs`
 then generates an embedded asset table, so the Rust server binary includes the
 frontend and its `.br`/`.zst` sidecars at compile time and no longer needs a
 `public/` directory next to the release executable.
@@ -24,7 +24,9 @@ frontend and its `.br`/`.zst` sidecars at compile time and no longer needs a
 Release builds use `opt-level = "z"`, fat LTO, `codegen-units = 1`, and
 `panic = "abort"`; `wasm-bindgen` strips name/producer sections and
 `wasm-opt -Oz` runs over the output when available (falling back to
-`wasm-strip`). This reduced the release WASM from ~7.6 MB to ~1.37 MB.
+`wasm-strip`). This reduced the release WASM from ~7.6 MB to ~1.37 MB. When
+`esbuild` (system install or `web/node_modules/.bin/esbuild`), `terser`, or
+`uglifyjs` is available, `untamo_web.js` is minified before sidecar generation.
 
 When `brotli` is installed, release builds also emit precompressed `.br`
 sidecars (`brotli -q 11 -w 24`) for the WASM, JS, CSS, CBOR/JSON emoji assets,
@@ -56,6 +58,6 @@ modal, admin/owner settings, color scheme management, dark input contrast, and
 session refresh. WebSocket transport also falls back to JSON when a legacy
 server does not negotiate `untamo.cbor`.
 
-See `../LEPTOS_FRONTEND_TODO.md` for remaining polish/verification items
+See `../docs/LEPTOS_FRONTEND_TODO.md` for remaining polish/verification items
 (reference screenshots, mobile layout pass, retiring the legacy TypeScript
-frontend in `../front/`).
+frontend archived in `../old_experiments/front/`).

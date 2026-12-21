@@ -1,12 +1,12 @@
 # TypeScript frontend reference screenshots
 
-Baseline screenshots of the live `front/` (TypeScript + Preact + DaisyUI) UI
+Baseline screenshots of the live `old_experiments/front/` (TypeScript + Preact + DaisyUI) UI
 captured with Puppeteer for visual comparison against the native `egui`
 goldens in `egui/crates/untamo-egui/tests/snapshots/`.
 
 ## Reproduce
 
-1. Start a temporary `back_rust` server on port 3002 using a copy of the test
+1. Start a temporary `backend` server on port 3002 using a copy of the test
    database with the seeded demo account and two `Once` alarms
    (`Morning alarm` 07:30 on 2099-01-01, `Evening alarm` 19:10 on 2099-01-02,
    devices `Desktop` + `Phone`).
@@ -35,7 +35,7 @@ captures.
   while `egui` paints widgets itself. Compare layout, copy, spacing, and colors
   manually; `threshold`-based comparisons would mostly measure font and icon
   rasterization differences.
-- **Logo:** `front/` still shows the older alarm-clock artwork; the native app
+- **Logo:** `old_experiments/front/` still shows the older alarm-clock artwork; the native app
   uses the updated `kello.svg` logo per a later request.
 - **Narrow Settings modal:** the TS modal keeps a wide two-column table and
   overflows/clips horizontally on a 390px viewport; the native app

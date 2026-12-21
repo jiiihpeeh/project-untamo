@@ -2804,7 +2804,7 @@ impl eframe::App for SharedAppWindow {
 fn find_repo_root() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         for dir in exe.ancestors() {
-            if dir.join("back_rust").join("Cargo.toml").is_file()
+            if dir.join("backend").join("Cargo.toml").is_file()
                 && dir.join("egui").join("Cargo.toml").is_file()
             {
                 return Some(dir.to_path_buf());
@@ -2813,7 +2813,7 @@ fn find_repo_root() -> Option<PathBuf> {
     }
     if let Ok(cwd) = std::env::current_dir() {
         for dir in cwd.ancestors() {
-            if dir.join("back_rust").join("Cargo.toml").is_file()
+            if dir.join("backend").join("Cargo.toml").is_file()
                 && dir.join("egui").join("Cargo.toml").is_file()
             {
                 return Some(dir.to_path_buf());

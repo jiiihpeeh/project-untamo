@@ -1,13 +1,4 @@
 /target
-/android/.gradle
-/android/build
-/android/app/build
-/android/local.properties
-/android/app/src/main/jniLibs/**/*.so
-*.keystore
-*.jks
-google-services.json
-.env
 !Cargo.lock
 crates/untamo-egui/tests/snapshots/**/*.diff.png
 crates/untamo-egui/tests/snapshots/**/*.new.png

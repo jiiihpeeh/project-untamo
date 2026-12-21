@@ -4,17 +4,17 @@ use tokio::sync::{mpsc, watch};
 use untamo_core::models::{DeviceType, RegisterRequest};
 use untamo_core::{ActionEvent, ApiClient, action_socket_loop, check_password_strength};
 
-/// Manual end-to-end smoke test against a running `back_rust` server:
+/// Manual end-to-end smoke test against a running `backend` server:
 ///
 /// ```sh
 /// UNTAMO_LIVE_SERVER=http://127.0.0.1:3001 \
 ///   cargo test --offline -p untamo-core --test live_backend -- --ignored --nocapture
 /// ```
 #[tokio::test]
-#[ignore = "requires UNTAMO_LIVE_SERVER pointing at a running back_rust instance"]
+#[ignore = "requires UNTAMO_LIVE_SERVER pointing at a running backend instance"]
 async fn live_backend_cbor_smoke() {
     let base = std::env::var("UNTAMO_LIVE_SERVER")
-        .expect("set UNTAMO_LIVE_SERVER to a running back_rust URL");
+        .expect("set UNTAMO_LIVE_SERVER to a running backend URL");
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

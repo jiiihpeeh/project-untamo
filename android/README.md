@@ -13,15 +13,15 @@ cargo install cargo-ndk --locked
 
 # From the repository root: builds split APKs for arm64-v8a, armeabi-v7a,
 # and x86_64 in one run.
-./egui/scripts/build-android.sh
-adb install -r egui/android/app/build/outputs/apk/debug/app-x86_64-debug.apk
+./android/build.sh
+adb install -r android/app/build/outputs/apk/debug/app-x86_64-debug.apk
 adb shell am start -n com.untamo.app/.MainActivity
 
 # Or build just one ABI (output: app-x86_64-debug.apk)
-./egui/scripts/build-android.sh x86_64
+./android/build.sh x86_64
 ```
 
-`build-android.sh` accepts Android ABI names (`arm64-v8a`, `arm64-v8a x86_64`,
+`android/build.sh` accepts Android ABI names (`arm64-v8a`, `arm64-v8a x86_64`,
 etc.). With no ABI arguments it builds all supported ABIs at once
 (`arm64-v8a armeabi-v7a x86_64`) and, with the default `ABI_SPLITS=1`, emits a
 separate installable APK per ABI. It runs `cargo-ndk --locked`, copies
@@ -35,24 +35,24 @@ separate installable APK per ABI. It runs `cargo-ndk --locked`, copies
 ```bash
 # Release split APKs for all supported ABIs in one run
 # (arm64-v8a, armeabi-v7a, x86_64; R8 minify + resource shrinking)
-PROFILE=release ./egui/scripts/build-android.sh
+PROFILE=release ./android/build.sh
 
 # Only specific ABIs
-PROFILE=release ./egui/scripts/build-android.sh arm64-v8a x86_64
+PROFILE=release ./android/build.sh arm64-v8a x86_64
 
 # Android App Bundle for Play (all built ABIs inside the bundle)
 PROFILE=release GRADLE_TARGET=bundleRelease \
-    ./egui/scripts/build-android.sh arm64-v8a
+    ./android/build.sh arm64-v8a
 ```
 
 Outputs:
 
-- `egui/android/app/build/outputs/apk/debug/app-<abi>-debug.apk`
+- `android/app/build/outputs/apk/debug/app-<abi>-debug.apk`
   (or `app-debug.apk` with `ABI_SPLITS=0`)
-- `egui/android/app/build/outputs/apk/release/app-<abi>-release.apk`
+- `android/app/build/outputs/apk/release/app-<abi>-release.apk`
   (or `app-<abi>-release-unsigned.apk` when no release keystore is configured;
   `app-release-unsigned.apk` with `ABI_SPLITS=0`)
-- `egui/android/app/build/outputs/bundle/release/app-release.aab`
+- `android/app/build/outputs/bundle/release/app-release.aab`
 
 Release builds use R8 (`isMinifyEnabled = true`, `isShrinkResources = true`)
 with `app/proguard-rules.pro` keeping JNI callback names, GameActivity,
@@ -68,7 +68,7 @@ export UNTAMO_KEYSTORE_PATH="$HOME/.android/untamo-release.jks"
 export UNTAMO_KEYSTORE_PASSWORD='...'
 export UNTAMO_KEY_ALIAS='untamo'
 export UNTAMO_KEY_PASSWORD='...'
-PROFILE=release ./egui/scripts/build-android.sh arm64-v8a
+PROFILE=release ./android/build.sh arm64-v8a
 ```
 
 If `UNTAMO_KEYSTORE_PATH` is unset or the file is missing, Gradle emits an
@@ -76,7 +76,7 @@ unsigned release APK/AAB. For local release testing you can point it at the
 debug keystore (`~/.android/debug.keystore`, alias `androiddebugkey`, password
 `android`), but production releases need a dedicated key.
 
-**Versioning:** `egui/android/version.properties` holds `VERSION_CODE` and
+**Versioning:** `android/version.properties` holds `VERSION_CODE` and
 `VERSION_NAME` (currently `1` / `0.1.0`). Override per build with
 `UNTAMO_VERSION_CODE` / `UNTAMO_VERSION_NAME` environment variables or
 `-PuntamoVersionCode=... -PuntamoVersionName=...`; bump `versionCode`
@@ -101,7 +101,7 @@ no ABI arguments the script builds all three at once.
 ## CBOR wire transport
 
 Native egui/Android API and WebSocket traffic prefers CBOR
-(`application/cbor`, WebSocket subprotocol `untamo.cbor`) when `back_rust`
+(`application/cbor`, WebSocket subprotocol `untamo.cbor`) when `backend`
 supports it. JSON remains the server default for web/legacy clients, and the
 native client automatically falls back to JSON for older servers and external
 JSON-only autopush/FCM bridge deployments (Google FCM HTTP v1/OAuth remain JSON).
@@ -119,15 +119,15 @@ the backend's `/api/push/config` and `/api/push/subscription` endpoints. It is
 hidden on desktop, off by default, and never required for alarms: local exact
 alarms still ring from the on-device snapshot if push is unavailable.
 
-1. Configure and run `back_rust` with `AUTOPUSH_ENABLED=true`, a public HTTPS
-   `AUTOPUSH_ENDPOINT_URL` pointing at the `back_rust` origin, `AUTOPUSH_APP_ID`,
+1. Configure and run `backend` with `AUTOPUSH_ENABLED=true`, a public HTTPS
+   `AUTOPUSH_ENDPOINT_URL` pointing at the `backend` origin, `AUTOPUSH_APP_ID`,
    VAPID key pair/subject, and `AUTOPUSH_FCM_CREDENTIALS` (a Google service
    account JSON file path/raw JSON or autopush-rs-style credential map). In
-   this integrated mode `back_rust` itself serves the `/v1/fcm/{appId}/...`
+   this integrated mode `backend` itself serves the `/v1/fcm/{appId}/...`
    registration API and sends FCM HTTP v1 data-only wake cues; it no longer
    needs a separate autopush-rs stack. Leaving `AUTOPUSH_FCM_CREDENTIALS`
    empty keeps the external autopush-rs client mode.
-2. Replace `egui/android/app/google-services.json` with the real Firebase
+2. Replace `android/app/google-services.json` with the real Firebase
    Android app config for package `com.untamo.app` (enable Cloud Messaging).
    The checked-in file is a harmless placeholder with fake values; it lets the
    project build and makes Settings show an FCM-token error/unavailable state
@@ -138,7 +138,7 @@ How it works:
 
 - Enabling fetches the FCM token, calls the bridge
   (`POST {endpointBase}/v1/fcm/{appId}/registration`), registers
-  `{endpoint, uaid, channelID}` with `back_rust`, and stores the autopush
+  `{endpoint, uaid, channelID}` with `backend`, and stores the autopush
   secret encrypted with an Android Keystore AES-GCM key. Partial backend
   failure rolls back the autopush UAID.
 - FCM `onNewToken` queues a token update (`PUT .../registration/{uaid}`); 401/404/410
@@ -212,11 +212,11 @@ open.
   Firebase config (`Error: FCM token unavailable`, Retry), and no crash/logout
   cleanup wiring. Real end-to-end FCM delivery requires a real
   `google-services.json`, a Firebase project, and either integrated
-  `back_rust` FCM credentials or an external autopush-rs stack, which were not
+  `backend` FCM credentials or an external autopush-rs stack, which were not
   available in this environment.
 - Default server on Android is `http://10.0.2.2:3001` (host loopback from the
   emulator). On physical devices change it in **Server Location** to the LAN
-  address of `back_rust`. Cleartext HTTP is enabled for local/LAN servers.
+  address of `backend`. Cleartext HTTP is enabled for local/LAN servers.
 - **Audio:** Android fetches and caches `.opus` tracks and plays them through
   Media3 ExoPlayer in a foreground `mediaPlayback` `Service`
   (`AudioPlaybackService`). The player uses `USAGE_ALARM`, requests audio focus
@@ -263,4 +263,4 @@ open.
   boxes on Android, and full-width Apply/Cancel actions.
 - **Still planned:** dedicated reminder scheduling, a reference visual
   comparison pass, and real-device FCM/Doze verification (see
-  `EGUI_AND_ANDROID_TODO.md`).
+  `../docs/EGUI_AND_ANDROID_TODO.md`).

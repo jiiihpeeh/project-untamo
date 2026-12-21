@@ -1,10 +1,10 @@
 # Leptos Web Frontend Migration — TODO / Plan
 
-Status: **In progress — Leptos CSR frontend implemented with CBOR/JSON fallback, lucide icons, QR/emoji/notifications/task/admin/owner parity, and web assets switched to Leptos in `back_rust/public/`; remaining verification/signoff items listed below**  
-Scope: replace the TypeScript/Preact web frontend in `front/` with a Rust
-**Leptos CSR** SPA in `web/`, using **CBOR by default** for `back_rust` HTTP and
+Status: **In progress — Leptos CSR frontend implemented with CBOR/JSON fallback, lucide icons, QR/emoji/notifications/task/admin/owner parity, and web assets switched to Leptos in `backend/public/`; remaining verification/signoff items listed below**  
+Scope: replace the TypeScript/Preact web frontend in `old_experiments/front/` with a Rust
+**Leptos CSR** SPA in `web/`, using **CBOR by default** for `backend` HTTP and
 WebSocket traffic with automatic JSON fallback. The native egui desktop/Android
-frontend in `egui/` stays as-is; `back_rust` stays the backend.
+frontend in `egui/` stays as-is; `backend` stays the backend.
 
 
 ## Progress update (initial implementation pass)
@@ -12,9 +12,9 @@ frontend in `egui/` stays as-is; `back_rust` stays the backend.
 Implemented in `web/` (Leptos 0.8 CSR + `untamo-core` web feature):
 - Offline `wasm32-unknown-unknown` build with pinned `wasm-bindgen` 0.2.130;
   `web/build.sh` builds debug/release `web/dist`; root `build.sh` now builds the
-  Leptos bundle in release mode and copies it into `back_rust/public/` while
-  preserving `assets/emoji-data.json`. `back_rust/public` now serves the
-  Leptos SPA (release WASM ~5 MB); `front/` remains for reference.
+  Leptos bundle in release mode and copies it into `backend/public/` while
+  preserving `assets/emoji-data.json`. `backend/public` now serves the
+  Leptos SPA (release WASM ~5 MB); `old_experiments/front/` remains for reference.
 - `untamo-core` feature-gated (`native` default, `web`) so models/domain/
   alarm-time compile for WASM without native reqwest/tokio.
 - Browser CBOR transport in `web/src/api.rs`: HTTP `fetch` with
@@ -32,7 +32,7 @@ Implemented in `web/` (Leptos 0.8 CSR + `untamo-core` web feature):
   flush on refresh, settings/theme/colors/clear-settings, admin users/confirm,
   simplified owner settings, server address ping/edit, about, manual QR login
   payload entry, and QR pairing payload display.
-- Verified live in headless Chromium against a temporary `back_rust`:
+- Verified live in headless Chromium against a temporary `backend`:
   CBOR register (including CBOR binary `/register-check`), CBOR login/update/
   web-colors/device/alarm CRUD, CBOR WebSocket pairing and binary
   `alarmAdd`/`alarmEdit`/`alarmDelete` reception from a second JSON session,
@@ -74,7 +74,7 @@ Additional parity added in the follow-up pass:
   not negotiate `untamo.cbor`; live password strength indicator debounce with
   lucide check/ban/warning icons.
 - The Rust backend now embeds the built frontend and precompressed `.br`/`.zst`
-  sidecars at compile time (`back_rust/build.rs` generated table + middleware),
+  sidecars at compile time (`backend/build.rs` generated table + middleware),
   so the release artifact no longer ships a sibling `public/` directory.
 - Verified with headless Chromium E2E: full auth/device/alarm CRUD, emoji/time/
   tune pickers, settings/colors/scheme delete, dark/light switching, profile,
@@ -104,7 +104,7 @@ Remaining work / follow-up:
 - Camera QR scanning relies on `BarcodeDetector` (Chrome/Android); browsers
   without it use the manual payload fallback.
 - Full reference screenshot comparison, update `egui/tests/reference/capture.mjs`
-  to the Leptos build, and retire `front/` after signoff.
+  to the Leptos build, and retire `old_experiments/front/` after signoff.
 
 ## Goals
 
@@ -116,14 +116,14 @@ Remaining work / follow-up:
   JSON fallback for older servers and third-party callers.
 - Preserve the existing routes, UX, styling, local persistence, audio, QR,
   notifications, and offline behaviour during and after migration.
-- Keep `back_rust` serving a static SPA from `back_rust/public/` with no
+- Keep `backend` serving a static SPA from `backend/public/` with no
   server-side rendering requirement.
 
 ## Proposed locked decisions
 
 - **Framework:** Leptos 0.8.x client-side rendering (`csr` feature) +
   `leptos_router`, compiled to `wasm32-unknown-unknown`.
-- **Rendering mode:** CSR only. `back_rust` continues serving `index.html` for
+- **Rendering mode:** CSR only. `backend` continues serving `index.html` for
   SPA routes and static assets; no SSR/hydration/server integration is required.
 - **Code location:** new `web/` Cargo project (standalone workspace or crate
   depending on the shared core) producing static assets in `web/dist/`.
@@ -145,13 +145,13 @@ Remaining work / follow-up:
   `wasm-pack`/`wasm-bindgen` (Trunk is not currently installed); verify offline
   builds in the first spike. Add a reproducible `web/build.sh` and integrate
   with root `build.sh`.
-- **Coexistence:** keep `front/` and its build working until Leptos passes the
-  parity/reference suite; switch `back_rust/public` generation to Leptos in one
-  commit, then retire `front/`.
+- **Coexistence:** keep `old_experiments/front/` and its build working until Leptos passes the
+  parity/reference suite; switch `backend/public` generation to Leptos in one
+  commit, then retire `old_experiments/front/`.
 
 ## Current TS frontend inventory to port
 
-Source: `front/src/` (119 files, ~844 KB; Preact + compat, Vite, Tailwind/
+Source: `old_experiments/front/src/` (119 files, ~844 KB; Preact + compat, Vite, Tailwind/
 DaisyUI, zustand-style stores, react-router-like custom router).
 
 ### App shell / routing
@@ -208,7 +208,7 @@ DaisyUI, zustand-style stores, react-router-like custom router).
   rendering, `react-device-detect`, `react-use-websocket`/custom WS,
   `zustand`, `date-fns`, `lodash`, `blob-util`, Tauri packages (audit/remove
   unused `@tauri-apps/*` dependencies).
-- `front/index.html`, `front/vite.config.ts`, `front/src/index.css`,
+- `old_experiments/front/index.html`, `old_experiments/front/vite.config.ts`, `old_experiments/front/src/index.css`,
   `ui.css`, `App.css`, `NavGrid.css`, `ui/css/styles.css`; public
   `favicon.svg`, `icons.svg`; no service worker/PWA files found.
 
@@ -244,13 +244,13 @@ DaisyUI, zustand-style stores, react-router-like custom router).
 - [x] Verify offline Leptos 0.8 CSR build with `cargo build --target
       wasm32-unknown-unknown` + `wasm-bindgen`/`wasm-pack`; document exact
       commands and tool versions.
-- [x] Verify `back_rust` static serving of `.js`/`.wasm` with correct MIME type
+- [x] Verify `backend` static serving of `.js`/`.wasm` with correct MIME type
       (`application/wasm`), SPA fallback for all routes, and asset cache headers.
 - [x] Decide Tailwind/DaisyUI CSS strategy (keep Vite/Tailwind CSS generation
       initially vs port compiled CSS) and remove TypeScript from the asset
       pipeline.
 - [x] Create minimal Leptos shell (`index.html`, router, `/login` placeholder,
-      `web/build.sh`) and serve it from `back_rust`; confirm browser loads WASM
+      `web/build.sh`) and serve it from `backend`; confirm browser loads WASM
       and dev console logs initialize.
 
 ### Phase 1 — Shared WASM core + CBOR transport
@@ -296,7 +296,7 @@ DaisyUI, zustand-style stores, react-router-like custom router).
       QR login camera scanning (`web-sys` getUserMedia or JS interop; decode
       with `rqrr` WASM or existing scanner), payload parsing, stop/cancel camera
       release.
-- [ ] Verify auth/device flows against live `back_rust` in both CBOR and JSON
+- [ ] Verify auth/device flows against live `backend` in both CBOR and JSON
       fallback modes.
 
 ### Phase 4 — Alarms, audio, watcher, play-alarm
@@ -326,7 +326,7 @@ DaisyUI, zustand-style stores, react-router-like custom router).
 
 ### Phase 6 — Browser integrations and polish
 - [ ] Port emoji picker data/search/categories/append behaviour (share compiled
-      emoji data from `back_rust/public/assets/emoji-data.json` or build-time
+      emoji data from `backend/public/assets/emoji-data.json` or build-time
       asset; virtualized grid if needed).
 - [ ] Port notification routing (desktop/browser Notification API, toast
       fallback), permission prompts, and reduced-motion/animation behavior.
@@ -341,48 +341,49 @@ DaisyUI, zustand-style stores, react-router-like custom router).
 - [x] Add reproducible `web/build.sh` (locked/offline-friendly wasm build,
       asset copy, CSS generation) and integrate into root `build.sh` and
       docs/launcher scripts as appropriate.
-- [x] Copy Leptos `index.html`/JS/WASM/CSS/assets into `back_rust/public/`;
+- [x] Copy Leptos `index.html`/JS/WASM/CSS/assets into `backend/public/`;
       verify static asset MIME types, cache headers, SPA fallback, and CSP/CORS
       behavior.
-- [x] Keep `front/` intact during parallel testing; switch `build.sh`/served
-      assets to Leptos only after parity signoff, then remove or archive the
-      TypeScript frontend and `front/node_modules` references.
+- [x] Keep `old_experiments/front/` intact during parallel testing; switch `build.sh`/served
+      assets to Leptos only after parity signoff, then archive the TypeScript
+      frontend under `old_experiments/front/` and remove node_modules build
+      dependencies from the active build.
 - [ ] Update reference capture pipeline (`egui/tests/reference/capture.mjs`) to
-      serve the Leptos build (or `back_rust` public output) instead of Vite
+      serve the Leptos build (or `backend` public output) instead of Vite
       preview; refresh manifest/README as needed.
 
 ### Phase 8 — Verification and cleanup
 - [ ] Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
       workspace/unit/wasm-bindgen tests for both shared core and web crate.
-- [ ] Puppeteer/browser E2E matrix against a temporary `back_rust`:
+- [ ] Puppeteer/browser E2E matrix against a temporary `backend`:
       login/session restore, register/activation/reset, devices/QR, alarms CRUD/
       offline/toggle/editor/time/date/weekdays, watcher/play alarm/task/snooze,
       settings/colors/theme, profile/admin/owner, notifications/toasts, audio
       cache/playback, WS sync.
-- [ ] Run E2E twice: new CBOR-capable `back_rust` (verify `Accept:
+- [ ] Run E2E twice: new CBOR-capable `backend` (verify `Accept:
       application/cbor`, binary CBOR WS frames in dev logs) and JSON-only/forced
       fallback (verify automatic JSON retry/fallback and WS JSON frames).
 - [ ] Compare Leptos captures against TS reference screenshots and egui
       goldens; document intentional browser/native differences.
-- [ ] Verify `back_rust` JSON default endpoints and `egui`/Android native
-      clients remain unaffected; run existing `back_rust`/`egui` test suites.
+- [ ] Verify `backend` JSON default endpoints and `egui`/Android native
+      clients remain unaffected; run existing `backend`/`egui` test suites.
 - [ ] Update `README.md`, `EGUI_AND_ANDROID_TODO.md`/parity notes as needed;
-      remove stale TypeScript references and generated `front/dist` artifacts.
+      remove stale TypeScript references and generated `old_experiments/front/dist` artifacts.
 
 ## Acceptance criteria
 
-- `front/` TypeScript SPA is fully replaced by a Leptos CSR SPA served from
-  `back_rust/public/`; no Node/TypeScript runtime is required to build or run
+- `old_experiments/front/` TypeScript SPA is fully replaced by a Leptos CSR SPA served from
+  `backend/public/`; no Node/TypeScript runtime is required to build or run
   the web UI (apart from any explicitly retained CSS generation, if chosen).
 - All existing routes, modals, stores, offline behaviour, audio/QR/notifications
-  and admin/owner flows work against `back_rust` with parity to the reference
+  and admin/owner flows work against `backend` with parity to the reference
   captures/flows.
 - Web client defaults to CBOR HTTP + binary CBOR WebSocket (`untamo.cbor`) and
   automatically falls back to JSON against older servers; dev builds log wire
   details and release builds stay quiet.
-- `build.sh` produces the backend + Leptos web assets reproducibly; `back_rust`
+- `build.sh` produces the backend + Leptos web assets reproducibly; `backend`
   serves the WASM app with correct MIME types and SPA fallback.
-- Native egui desktop/Android and `back_rust` JSON/CBOR compatibility remain
+- Native egui desktop/Android and `backend` JSON/CBOR compatibility remain
   green.
 
 ## Risks / open questions
@@ -394,5 +395,5 @@ DaisyUI, zustand-style stores, react-router-like custom router).
 | `untamo-core` native deps (`reqwest`, `tokio-tungstenite`, filesystem) break wasm build | Feature-gate native/web modules and extract pure shared domain/wire crates; add wasm CI check early |
 | Browser APIs differ from TS assumptions (audio autoplay, camera permission, Notification/Push, IndexedDB/localforage keys) | Explicit browser integration spike and E2E tests; preserve existing storage keys and fallbacks |
 | WASM bundle/startup/build tooling complexity; offline dependency availability | Phase 0 spike verifies wasm-pack/wasm-bindgen/Leptos offline build; pin versions and lockfile; keep build script deterministic |
-| Duplicate maintenance while both frontends exist | Keep `front/` untouched until parity, switch `public/` in one commit, then delete TS sources/deps promptly |
-| Tauri/desktop or other consumers still rely on `front/` | Audit repo for consumers (`desktop/`, Tauri configs) before deleting `front/`; migrate or document as out of scope |
+| Duplicate maintenance while both frontends exist | Keep `old_experiments/front/` untouched until parity, switch `public/` in one commit, then delete TS sources/deps promptly |
+| Tauri/desktop or other consumers still rely on `old_experiments/front/` | Audit repo for consumers (`old_experiments/desktop-tauri/`, Tauri configs) before deleting `old_experiments/front/`; migrate or document as out of scope |

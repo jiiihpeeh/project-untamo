@@ -17,7 +17,7 @@ use super::wire::{self, CBOR_WS_SUBPROTOCOL};
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// Connect preferring the CBOR binary subprotocol and fall back to a plain JSON
-/// handshake when the server doesn't select any subprotocol (old back_rust /
+/// handshake when the server doesn't select any subprotocol (old backend /
 /// external autopush bridge). Returns `(socket, use_cbor)`.
 async fn connect_websocket(url: &str, route: &str) -> Result<(WsStream, bool), WsError> {
     let mut request = url.into_client_request()?;

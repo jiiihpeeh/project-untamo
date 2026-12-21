@@ -1,5 +1,5 @@
 {
-  "reference": "front/ (TypeScript + Preact + DaisyUI)",
+  "reference": "old_experiments/front/ (TypeScript + Preact + DaisyUI)",
   "frontendUrl": "http://127.0.0.1:5192",
   "serverUrl": "http://127.0.0.1:3002",
   "capturedAt": "2026-12-20T14:58:37.059Z",

@@ -6,7 +6,7 @@ use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
 use untamo_core::domain::capitalize;
 
-// Compiled at build time from back_rust/public/assets/emoji-data.json:
+// Compiled at build time from backend/public/assets/emoji-data.json:
 // sorted static emoji structs plus category index tables. No runtime JSON
 // download or deserialization is needed to open the picker.
 mod compiled {

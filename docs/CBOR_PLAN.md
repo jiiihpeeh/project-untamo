@@ -1,12 +1,12 @@
-# CBOR Native Wire Transport Plan (`back_rust` + egui desktop/Android)
+# CBOR Native Wire Transport Plan (`backend` + egui desktop/Android)
 
-Status: **Implemented** (desktop/Android client + back_rust HTTP/WebSocket, verified)  
-Scope: Rust backend (`back_rust/`) and the native egui client shared by desktop
+Status: **Implemented** (desktop/Android client + backend HTTP/WebSocket, verified)  
+Scope: Rust backend (`backend/`) and the native egui client shared by desktop
 and Android (`egui/crates/untamo-core`, used by `untamo-egui`).
 
 ## Goal
 
-Use CBOR (`application/cbor`) for native client ⇄ `back_rust` HTTP API traffic
+Use CBOR (`application/cbor`) for native client ⇄ `backend` HTTP API traffic
 and WebSocket messaging, while keeping every existing JSON endpoint and the
 TypeScript web frontend working unchanged.
 
@@ -16,7 +16,7 @@ TypeScript web frontend working unchanged.
 
 ## Coverage and non-goals
 
-CBOR is available on **every REST endpoint** in `back_rust/src/routes/untamo.rs`:
+CBOR is available on **every REST endpoint** in `backend/src/routes/untamo.rs`:
 every JSON request/response (auth, session, devices, alarms, timers, web
 colors, admin/owner, app push, the `/v1/fcm/*` push bridge, audio list, and
 error/404/validation responses) negotiates CBOR, and binary REST endpoints
@@ -43,21 +43,21 @@ addition to their default raw bytes. JSON remains the default everywhere.
 
 | Hop | Controlled by | CBOR behavior |
 | --- | --- | --- |
-| Native push bridge client (`untamo-core/src/push.rs`, used by Android/desktop `push_bridge.rs`) → `back_rust` `/v1/fcm/*` (integrated/self-hosted bridge mode) | both ours | Prefer CBOR (`Accept`/`Content-Type: application/cbor`); decode CBOR or JSON by response content type; retry once as JSON on JSON `400`/`415`; cache fallback per base URL. |
+| Native push bridge client (`untamo-core/src/push.rs`, used by Android/desktop `push_bridge.rs`) → `backend` `/v1/fcm/*` (integrated/self-hosted bridge mode) | both ours | Prefer CBOR (`Accept`/`Content-Type: application/cbor`); decode CBOR or JSON by response content type; retry once as JSON on JSON `400`/`415`; cache fallback per base URL. |
 | Native push bridge client → external autopush-rs `/v1/fcm/*` (when `endpoint_base` points at upstream autopush-rs) | upstream autopush-rs | Upstream bridge is JSON-only; client attempts CBOR where safe and automatically falls back to JSON (response content type / retry + cache). If a self-hosted autopush-rs fork supports CBOR negotiation, the same client uses it without changes. |
-| `back_rust` `PushService` → external Web Push/autopush subscription endpoint (`POST {endpoint}`) | Web Push / autopush-rs | Request is a bodyless wake (`TTL`/`Topic`/`Authorization` headers); there is no JSON/CBOR payload representation to switch. Keep standard bodyless HTTP. |
-| `back_rust` `FcmClient` → Google OAuth token endpoint and FCM HTTP v1 `messages:send` | Google APIs | Google OAuth/form and FCM HTTP v1 are JSON-only third-party protocols (`data.chid` must be a JSON string map); CBOR is not possible, so keep JSON. |
+| `backend` `PushService` → external Web Push/autopush subscription endpoint (`POST {endpoint}`) | Web Push / autopush-rs | Request is a bodyless wake (`TTL`/`Topic`/`Authorization` headers); there is no JSON/CBOR payload representation to switch. Keep standard bodyless HTTP. |
+| `backend` `FcmClient` → Google OAuth token endpoint and FCM HTTP v1 `messages:send` | Google APIs | Google OAuth/form and FCM HTTP v1 are JSON-only third-party protocols (`data.chid` must be a JSON string map); CBOR is not possible, so keep JSON. |
 | Google Play services FCM delivery to Android | Google Play services | OS/vendor-managed transport; cannot be changed. |
-| `back_rust` `/api/push/config` + `/api/push/subscription`, and headless sync (`/api/update`, web colors, alarm flush) | both ours | CBOR via `ApiClient` / middleware; JNI/WorkManager result strings remain JSON. |
+| `backend` `/api/push/config` + `/api/push/subscription`, and headless sync (`/api/update`, web colors, alarm flush) | both ours | CBOR via `ApiClient` / middleware; JNI/WorkManager result strings remain JSON. |
 
 Non-goals / intentionally unchanged:
 
 - Local `state.json` persistence (`untamo-core/src/state/storage.rs`) stays JSON.
 - JNI/platform bridge strings (`push_bridge.rs`, `sync_engine::*::to_json`,
   Android WorkManager result payloads) stay JSON — local platform plumbing,
-  not `back_rust` wire traffic.
+  not `backend` wire traffic.
 - Existing JSON callers keep working by default: web frontend, external
-  autopush-rs FCM bridge (when used), and Google FCM/OAuth APIs. `back_rust`
+  autopush-rs FCM bridge (when used), and Google FCM/OAuth APIs. `backend`
   `/v1/fcm/*` endpoints accept/return CBOR when negotiated, and
   `untamo-core/src/push.rs` prefers CBOR with automatic JSON fallback.
 - HTML app-shell routes and static assets are not REST endpoints and stay
@@ -87,7 +87,7 @@ Media type: `application/cbor` (parameters such as `; charset=...` ignored).
   and all existing tests/web requests).
 - Malformed body → `400 Bad Request` in the negotiated response format.
 - Scope application: **every REST handler** in
-  `back_rust/src/routes/untamo.rs`. `back_rust/src/http/response.rs::parse_json`
+  `backend/src/routes/untamo.rs`. `backend/src/http/response.rs::parse_json`
   (all 26 handler call sites across auth/devices/alarms/timers/users/admin/
   push/push_server) becomes content-type-aware; no REST endpoint is excluded.
 - Binary REST endpoints (`GET /api/activation-captcha`,
@@ -106,7 +106,7 @@ Media type: `application/cbor` (parameters such as `; charset=...` ignored).
 - Decode success and error responses by response `Content-Type` (CBOR or JSON),
   so an older/JSON-only server still works for GETs.
 - Legacy-server fallback for body requests: if a CBOR request returns a JSON
-  (not CBOR) `400`/`415` — old `back_rust` rejects unknown body encoding with
+  (not CBOR) `400`/`415` — old `backend` rejects unknown body encoding with
   JSON — retry once as JSON and remember JSON fallback for that base URL.
   Expose an explicit JSON/CBOR/auto mode for diagnostics and tests.
 - Raw-byte requests (`request_bytes` for captcha/audio) send
@@ -118,7 +118,7 @@ Media type: `application/cbor` (parameters such as `; charset=...` ignored).
 
 Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
 
-- **`/action/{token}`** (`back_rust/src/services/ws_hub.rs`,
+- **`/action/{token}`** (`backend/src/services/ws_hub.rs`,
   `http/handlers/sockets.rs`, `untamo-core/src/api/ws.rs`):
   - Handshake offers `Sec-WebSocket-Protocol: untamo.cbor`; server selects/echoes
     it only if offered. Old clients/web send no subprotocol → JSON text frames.
@@ -144,17 +144,17 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
 
 | Client | Server | Result |
 | --- | --- | --- |
-| TS web (`front/`) | new `back_rust` | JSON (default, unchanged) |
-| old native app | new `back_rust` | JSON (unchanged) |
-| new native app | new `back_rust` | CBOR HTTP + CBOR WS binary frames |
-| new native app | old `back_rust` | GETs decode JSON responses; body requests fall back to JSON; WS falls back to JSON text |
+| TS web (`old_experiments/front/`) | new `backend` | JSON (default, unchanged) |
+| old native app | new `backend` | JSON (unchanged) |
+| new native app | new `backend` | CBOR HTTP + CBOR WS binary frames |
+| new native app | old `backend` | GETs decode JSON responses; body requests fall back to JSON; WS falls back to JSON text |
 
 ## Implementation plan / todo
 
 ### 1. Shared wire contract and dependencies
 
 - [x] Add `ciborium = "0.2"` (0.2.2 is already in the offline registry cache)
-      to `back_rust/Cargo.toml` and `egui/crates/untamo-core/Cargo.toml`;
+      to `backend/Cargo.toml` and `egui/crates/untamo-core/Cargo.toml`;
       update both lockfiles.
 - [x] Define media-type constants (`application/cbor`, `application/json`),
       `WireFormat`, and small `encode_cbor` / `decode_cbor` helpers.
@@ -164,7 +164,7 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
       `Option`, `BTreeMap`/`HashMap`, `serde_json::Value` and `null`/empty body
       behavior.
 
-### 2. `back_rust` HTTP negotiation
+### 2. `backend` HTTP negotiation
 
 - [x] Add `http/wire.rs` (or `http/cbor.rs`): `Accept` q-value negotiation,
       request `Content-Type` detection, `parse_body<T>(&Request)` (CBOR when
@@ -194,7 +194,7 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
       response and log a warning.
 - [x] Ensure `Content-Length`, `204`/empty bodies, `HEAD`/static assets, and
       CORS preflight (`Allowed::Any` already permits headers) remain correct.
-- [x] Add `back_rust` tests covering **every REST route group**: default/
+- [x] Add `backend` tests covering **every REST route group**: default/
       no-Accept JSON unchanged; CBOR auth/session/CRUD/admin/owner/push-app/
       `/v1/fcm/*` flows; JSON request + `Accept: application/cbor` returns CBOR;
       CBOR request + `Accept: application/json` returns JSON; CBOR error bodies
@@ -203,7 +203,7 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
       `audio/*` default still works); `/ping` CBOR `null`; HTML app-shell routes
       remain HTML; `Vary`/`Content-Type` headers; existing JSON tests untouched.
 
-### 3. `back_rust` WebSocket CBOR
+### 3. `backend` WebSocket CBOR
 
 - [x] Add `WireFormat` to `WsHub` connections; accept `untamo.cbor`
       subprotocol in `/action/{token}` (echo via `WebSocketUpgrade::protocols`)
@@ -250,7 +250,7 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
       JSON-text fallback from servers that did not negotiate CBOR.
 - [x] `push.rs` native bridge client (`bridge_register`, `bridge_update_token`,
       `bridge_keepalive`, `bridge_unregister`): reuse the same wire helper to
-      prefer CBOR for `back_rust` integrated `/v1/fcm/*` (CBOR request bodies
+      prefer CBOR for `backend` integrated `/v1/fcm/*` (CBOR request bodies
       plus `Accept: application/cbor`, decode by response content type), retry
       once as JSON on JSON `400`/`415` and cache JSON fallback per
       `endpoint_base`; keep JSON behavior for external upstream autopush-rs
@@ -275,7 +275,7 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
 
 ### 5. Desktop and Android integration
 
-- [x] Verify every `back_rust` network call from `untamo-egui` goes through
+- [x] Verify every `backend` network call from `untamo-egui` goes through
       `untamo-core::ApiClient` / `api::ws` / `push.rs` bridge client
       (including `push_bridge.rs` and `sync_baseline`/`sync_from_push` headless
       sync; no direct reqwest calls in `untamo-egui`). CBOR then applies
@@ -290,9 +290,9 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
 
 ### 6. End-to-end verification
 
-- [x] Run `back_rust` tests, `untamo-core` tests, egui tests, `cargo fmt
+- [x] Run `backend` tests, `untamo-core` tests, egui tests, `cargo fmt
       --check`, and `cargo clippy --workspace --all-targets -- -D warnings`.
-- [x] Run desktop egui against a live test-env `back_rust`: login, session
+- [x] Run desktop egui against a live test-env `backend`: login, session
       restore (`/api/update` + web colors), device/alarm CRUD, web-color save,
       profile/admin/owner reads, activation captcha and audio download (CBOR
       byte strings), and two-session live WS sync (JSON web client + CBOR
@@ -304,14 +304,14 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
       `/action` WebSocket connection; menu/alarm editing and headless push sync
       flows are covered by the shared `untamo-core` tests and desktop live
       smoke test. Emulator logcat/server logs showed CBOR-backed requests.
-- [x] Confirm TS reference frontend (`front/`) JSON compatibility: web files
-      were untouched and existing `back_rust` JSON tests/`/ping` checks remain
+- [x] Confirm TS reference frontend (`old_experiments/front/`) JSON compatibility: web files
+      were untouched and existing `backend` JSON tests/`/ping` checks remain
       green; default requests without `Accept: application/cbor` still return
       `application/json`.
 - [x] Exercise `/v1/fcm/*` push bridge with JSON (existing push tests) and a
       CBOR-negotiated check, plus `/ping` in both formats.
 - [x] Exercise the native push bridge client against CBOR-capable
-      `back_rust` `/v1/fcm/*` (register/token update/keepalive/unregister)
+      `backend` `/v1/fcm/*` (register/token update/keepalive/unregister)
       and against a JSON-only external autopush-rs-style bridge (verify
       automatic fallback); confirm Google FCM HTTP v1/OAuth outbound calls
       remain unchanged JSON/form and existing push tests pass.
@@ -319,35 +319,35 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
       was 563 bytes JSON vs 439 bytes CBOR (~22% smaller); live server logs
       showed 1–5ms API timings with no latency regression observed.
 - [x] Test legacy compatibility both ways: new client against a JSON-only
-      `back_rust` (or forced JSON mode) and old-style JSON client against new
+      `backend` (or forced JSON mode) and old-style JSON client against new
       server.
 
 ### 7. Documentation and cleanup
 
-- [x] Update `README.md`, `egui/PARITY.md`, and
+- [x] Update `README.md`, `docs/PARITY.md`, and
       `EGUI_AND_ANDROID_TODO.md` with the negotiated CBOR transport notes,
       compatibility behavior, and test results; mark this todo complete.
-- [x] Refresh lockfiles (`back_rust/Cargo.lock`, `egui/Cargo.lock`) and ensure
+- [x] Refresh lockfiles (`backend/Cargo.lock`, `egui/Cargo.lock`) and ensure
       no generated binaries/build artifacts are staged.
 
 ## Verification results
 
-- `back_rust`: `cargo fmt --all -- --check`, `cargo clippy --offline --all-targets -- -D warnings`
+- `backend`: `cargo fmt --all -- --check`, `cargo clippy --offline --all-targets -- -D warnings`
   clean; all unit/integration tests pass (10 unit, 4 CBOR REST integration, 6 push, 5 existing untamo).
 - `egui`: `cargo fmt --all -- --check`, `cargo clippy --offline --workspace --all-targets -- -D warnings`
   clean; `cargo test --offline --workspace` passes (30 `untamo-core` unit tests,
   8 `cbor_transport` integration tests, 62 `untamo-egui`/kittest tests, live
   backend smoke test ignored by default).
-- Live `untamo-core` smoke against a real `back_rust` on a temporary DB passed:
+- Live `untamo-core` smoke against a real `backend` on a temporary DB passed:
   CBOR register/login/user/device/update/audio list/audio bytes,
   register-check WebSocket (CBOR binary) and two-session action WebSocket
   broadcast (CBOR binary envelope) — see
   `egui/crates/untamo-core/tests/live_backend.rs`.
 - Android x86_64 debug all-ABI build succeeded; on API 35 emulator the new APK
-  launched, logged in against a live `back_rust`, loaded session/audio/web
+  launched, logged in against a live `backend`, loaded session/audio/web
   colors, and opened `/action` WebSocket. Legacy JSON fallback and WebSocket
   JSON fallback are covered by `cbor_transport` and `sync_engine` tests.
-- Desktop debug/release binaries and `back_rust` debug/release binaries built
+- Desktop debug/release binaries and `backend` debug/release binaries built
   successfully.
 
 ## Known limitation

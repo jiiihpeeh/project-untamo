@@ -2,13 +2,13 @@
 // comparison with the egui golden snapshots.
 //
 // Prerequisites:
-//   - back_rust test server on UNTAMO_REF_SERVER (default http://127.0.0.1:3002)
+//   - backend test server on UNTAMO_REF_SERVER (default http://127.0.0.1:3002)
 //     seeded with demo@example.com / Correct-Horse-Battery-Staple-77!,
 //     devices Desktop + Phone, and two Once alarms:
 //       Morning alarm 07:30 on 2099-01-01 (Desktop)
 //       Evening alarm 19:10 on 2099-01-02 (Desktop)
 //   - frontend Vite dev server on UNTAMO_REF_FRONT (default http://127.0.0.1:5191)
-//   - `front/node_modules` installed (puppeteer)
+//   - `old_experiments/front/node_modules` installed (puppeteer)
 //
 // Run from the repository root:
 //   node egui/tests/reference/capture.mjs
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const require = createRequire(new URL('../../../front/package.json', import.meta.url));
+const require = createRequire(new URL('../../../old_experiments/front/package.json', import.meta.url));
 const puppeteer = require('puppeteer');
 
 const OUT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -280,7 +280,7 @@ try {
         path.join(OUT_DIR, 'manifest.json'),
         JSON.stringify(
             {
-                reference: 'front/ (TypeScript + Preact + DaisyUI)',
+                reference: 'old_experiments/front/ (TypeScript + Preact + DaisyUI)',
                 frontendUrl: FRONT_URL,
                 serverUrl: SERVER_URL,
                 capturedAt: new Date().toISOString(),
