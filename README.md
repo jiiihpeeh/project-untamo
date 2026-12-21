@@ -1,7 +1,7 @@
 # project-Untamo
 
 Untamo is a synchronized alarm clock with a Rust backend, a Leptos web frontend,
-a native egui desktop app, and an Android app built on the same egui/`untamo-core`
+a native egui desktop app, and an Android app built on the same egui + `untamo-core`
 stack.
 
 ## Repository layout
@@ -9,7 +9,8 @@ stack.
 | Path | Purpose |
 | --- | --- |
 | `backend/` | Rust backend (Axum via Laravel for Rust, SQLite, Argon2id, REST + WebSocket, CBOR/JSON negotiation, embedded web assets, push/FCM bridge). |
-| `egui/` | Native desktop Cargo workspace: `crates/untamo-core` (headless shared API/domain/state) and `crates/untamo-egui` (eframe/egui 0.38 + wgpu app). |
+| `core/` | Shared `untamo-core` crate: headless API client, models, alarm-time/domain logic, persistence and WebSocket sync, used by both native and web clients. |
+| `egui/` | Native desktop crate `untamo-egui` (eframe/egui 0.38 + wgpu app), built on `core/`. |
 | `android/` | Gradle/Kotlin GameActivity host for the shared `untamo-egui`/`untamo-core` crates (wgpu Vulkan, IME/insets/Back bridges, notifications, FCM/WorkManager). |
 | `web/` | Leptos 0.8 CSR web frontend compiled to Rust/WASM with CBOR-first transport and JSON fallback. |
 | `tools/untamo-dev/` | Root `cargo run` launcher that builds/starts an isolated backend + egui session. |
@@ -74,11 +75,11 @@ password hashes remain valid.
 
 ## Native desktop (egui)
 
-The native desktop frontend lives in `egui/` as a Cargo workspace:
+The native desktop frontend is the `egui/` crate:
 
-- `egui/crates/untamo-core` — headless API client, models, alarm-time/domain
-  logic, persistence and WebSocket sync.
-- `egui/crates/untamo-egui` — `eframe`/`egui` 0.38 app rendered with **wgpu**.
+- `core/` — shared headless API client, models, alarm-time/domain logic,
+  persistence and WebSocket sync.
+- `egui/` — `untamo-egui` `eframe`/`egui` 0.38 app rendered with **wgpu**.
 
 ```sh
 # start the Rust backend first (see above), then:

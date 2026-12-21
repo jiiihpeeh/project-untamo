@@ -127,7 +127,7 @@ Remaining work / follow-up:
   SPA routes and static assets; no SSR/hydration/server integration is required.
 - **Code location:** new `web/` Cargo project (standalone workspace or crate
   depending on the shared core) producing static assets in `web/dist/`.
-- **Shared core:** feature-gate `egui/crates/untamo-core` (or extract
+- **Shared core:** feature-gate `core` (or extract
   `untamo-domain`/`untamo-wire` crates if cleaner) so:
   - native (`default` feature) keeps `reqwest` + `tokio-tungstenite` + filesystem
     state and push/sync modules;

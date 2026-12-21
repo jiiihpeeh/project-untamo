@@ -2,7 +2,7 @@
 
 Baseline screenshots of the live `old_experiments/front/` (TypeScript + Preact + DaisyUI) UI
 captured with Puppeteer for visual comparison against the native `egui`
-goldens in `egui/crates/untamo-egui/tests/snapshots/`.
+goldens in `egui/tests/snapshots/`.
 
 ## Reproduce
 

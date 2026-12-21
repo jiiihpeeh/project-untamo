@@ -1,14 +1,14 @@
 # EGUI Parity Ledger
 
 Reference: `old_experiments/front/` (TypeScript + Preact + DaisyUI). Implementation:
-`egui/crates/untamo-egui`. Update this file whenever user-visible behaviour
+`egui`. Update this file whenever user-visible behaviour
 intentionally differs from the reference.
 
 ## Current progress (2026-12-19)
 
 Implemented in the first slice:
 
-- Desktop workspace (`untamo-core` headless + `untamo-egui` eframe 0.38 + wgpu).
+- Desktop crate (`untamo-core` headless in `core/` + `untamo-egui` eframe 0.38 + wgpu in `egui/`).
 - Inter fonts, DaisyUI light/dark palette approximation, custom styled
   buttons/toggles/checkboxes/radio/sliders/inputs/modals/toasts/dropdowns.
 - Session restore/login/logout, registration with `/register-check` WebSocket
@@ -183,7 +183,7 @@ Implemented in the first slice:
   play alarm, user menu, profile, alarm colors, about, QR login/pairing, add
   device, and delete alarm across light/dark and desktop/mobile widths;
   admin/owner narrow layouts have accessibility/semantic assertions. Goldens live under
-  `egui/crates/untamo-egui/tests/snapshots` and are refreshed with
+  `egui/tests/snapshots` and are refreshed with
   `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`. Harness
   runs are serialized to avoid concurrent llvmpipe context crashes.
 - Android battery-optimization education and notification channel validation:

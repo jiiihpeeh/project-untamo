@@ -67,7 +67,7 @@ JNI_DIR="$ANDROID_DIR/app/src/main/jniLibs"
 rm -rf "$JNI_DIR"
 (
     cd "$EGUI_DIR"
-    cargo ndk "${ndk_target_args[@]}" -P "$NDK_PLATFORM" -o "$JNI_DIR" build --locked --lib -p untamo-egui "${CARGO_PROFILE_ARGS[@]}"
+    cargo ndk "${ndk_target_args[@]}" -P "$NDK_PLATFORM" -o "$JNI_DIR" build --locked --lib "${CARGO_PROFILE_ARGS[@]}"
 )
 
 for abi in "${ABIS[@]}"; do

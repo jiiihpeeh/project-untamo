@@ -307,7 +307,7 @@ try {
                 },
                 notes: [
                     'Animations and transitions are disabled via injected CSS for deterministic captures.',
-                    'Goldens for the same states live in egui/crates/untamo-egui/tests/snapshots/.',
+                    'Goldens for the same states live in egui/tests/snapshots/.',
                     'Pixel-perfect comparison is not automated because the reference uses HTML/CSS/Tailwind and egui paints widgets itself; compare layout/copy/spacing manually.',
                 ],
                 screenshots: captured,

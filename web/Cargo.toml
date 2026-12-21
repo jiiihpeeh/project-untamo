@@ -9,7 +9,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-untamo-core = { path = "../egui/crates/untamo-core", default-features = false, features = ["web"] }
+untamo-core = { path = "../core", default-features = false, features = ["web"] }
 leptos = { version = "=0.8.23", default-features = false, features = ["csr"] }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"

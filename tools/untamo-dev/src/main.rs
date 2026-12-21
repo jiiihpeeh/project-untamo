@@ -92,7 +92,7 @@ fn run() -> Result<(), String> {
     build_target(
         &root,
         &root.join("egui").join("Cargo.toml"),
-        &["--package", "untamo-egui", "--bin", "untamo"],
+        &["--bin", "untamo"],
         options.release,
     )?;
 

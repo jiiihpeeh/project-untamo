@@ -1,4 +1,4 @@
 /target
 !Cargo.lock
-crates/untamo-egui/tests/snapshots/**/*.diff.png
-crates/untamo-egui/tests/snapshots/**/*.new.png
+tests/snapshots/**/*.diff.png
+tests/snapshots/**/*.new.png

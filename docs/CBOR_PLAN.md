@@ -2,7 +2,7 @@
 
 Status: **Implemented** (desktop/Android client + backend HTTP/WebSocket, verified)  
 Scope: Rust backend (`backend/`) and the native egui client shared by desktop
-and Android (`egui/crates/untamo-core`, used by `untamo-egui`).
+and Android (`core`, used by `untamo-egui`).
 
 ## Goal
 
@@ -154,7 +154,7 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
 ### 1. Shared wire contract and dependencies
 
 - [x] Add `ciborium = "0.2"` (0.2.2 is already in the offline registry cache)
-      to `backend/Cargo.toml` and `egui/crates/untamo-core/Cargo.toml`;
+      to `backend/Cargo.toml` and `core/Cargo.toml`;
       update both lockfiles.
 - [x] Define media-type constants (`application/cbor`, `application/json`),
       `WireFormat`, and small `encode_cbor` / `decode_cbor` helpers.
@@ -342,7 +342,7 @@ Use the standard WebSocket subprotocol `untamo.cbor`; absence means JSON.
   CBOR register/login/user/device/update/audio list/audio bytes,
   register-check WebSocket (CBOR binary) and two-session action WebSocket
   broadcast (CBOR binary envelope) — see
-  `egui/crates/untamo-core/tests/live_backend.rs`.
+  `core/tests/live_backend.rs`.
 - Android x86_64 debug all-ABI build succeeded; on API 35 emulator the new APK
   launched, logged in against a live `backend`, loaded session/audio/web
   colors, and opened `/action` WebSocket. Legacy JSON fallback and WebSocket

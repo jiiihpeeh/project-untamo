@@ -5,7 +5,7 @@ Date: 2026-12-19
 
 ### Progress snapshot
 
-- [x] Workspace scaffold: `egui/crates/untamo-core` (headless) + `egui/crates/untamo-egui` (eframe 0.38, wgpu).
+- [x] Workspace scaffold: `core` (headless) + `egui` (eframe 0.38, wgpu).
 - [x] Inter font embedding, light/dark palette, custom widget kit, modal/toast framework.
 - [x] Core API client, models, domain alarm-time/formatting/validation, persistence, WebSocket action/register-check loops.
 - [x] Desktop flows verified against `backend`: login/session restore, register screen, activation/password reset UI, Welcome/devices, device CRUD, alarm list/editor/CRUD/toggle, settings/colors, user menu/profile, admin/owner screens.
@@ -273,60 +273,59 @@ paths currently fall back to LogIn. Navigation is driven mostly by
 ## 3. Architecture
 
 ```text
-egui/
-  Cargo.toml                # workspace: crates/untamo-core + crates/untamo-egui
-  Cargo.lock                # commit workspace lockfile (exception to root **/Cargo.lock ignore)
-  crates/
-    untamo-core/            # headless core: no egui/eframe/wgpu dependencies
-      Cargo.toml
-      src/
-        lib.rs
-        api/                # reqwest+rustls client, DTOs, action/register WS,
+core/                       # headless shared core: no egui/eframe/wgpu dependencies
+  Cargo.toml
+  src/
+    lib.rs
+    api/                    # reqwest+rustls client, DTOs, action/register WS,
                             # push config/subscription API
-        domain/             # pure logic ported from TS
-          alarm_time.rs     # calcAlarmTime.ts (tested against TS fixtures)
-          alarm_form.rs     # alarmStates.ts defaults/validation/normalisation
-          formatting.rs     # timePadding, 12/24h, dates, weekdays
-          settings.rs       # defaults, colour merging, timing conversions
-          validation.rs     # email/password/profile/device rules
-        state/              # AppState + slices + persistence + selectors
-          slices/           # session, devices, alarms, audio, admin, settings, ui
-          storage.rs        # versioned state, atomic writes + lock, audio cache
-          daemons.rs        # refresh, session check, ws reconnect, clock-jump, timers
-          sync_engine.rs    # shared pull/sync used by UI and headless push worker
-        push/               # opt-in autopush client state machine
+    domain/                 # pure logic ported from TS
+      alarm_time.rs         # calcAlarmTime.ts (tested against TS fixtures)
+      alarm_form.rs         # alarmStates.ts defaults/validation/normalisation
+      formatting.rs         # timePadding, 12/24h, dates, weekdays
+      settings.rs           # defaults, colour merging, timing conversions
+      validation.rs         # email/password/profile/device rules
+    state/                  # AppState + slices + persistence + selectors
+      slices/               # session, devices, alarms, audio, admin, settings, ui
+      storage.rs            # versioned state, atomic writes + lock, audio cache
+      daemons.rs            # refresh, session check, ws reconnect, clock-jump, timers
+      sync_engine.rs        # shared pull/sync used by UI and headless push worker
+    push/                   # opt-in autopush client state machine
                             # (registration, FCM token update, check-in, unregister)
-    untamo-egui/            # eframe app: lib + desktop bin + Android cdylib
-      Cargo.toml
-      build.rs
-      assets/               # Inter, colour emoji config, SVG logos/icons, app icon
-      src/
-        lib.rs              # shared setup; #[cfg(target_os = "android")] android_main
-        main.rs             # desktop entry: eframe::run_native(..., Renderer::Wgpu)
-        app.rs              # EframeApp, event pump, tick/repaint policy, lifecycle
-        router.rs           # Route enum, history/back stack, redirect rules
-        platform/
-          mod.rs            # traits: Storage, Audio, Notifications, QrScanner,
+
+egui/                       # untamo-egui package: eframe app (lib + desktop bin + Android cdylib)
+  Cargo.toml
+  Cargo.lock                # commit lockfile (exception to root **/Cargo.lock ignore)
+  build.rs
+  assets/                   # Inter, colour emoji config, SVG logos/icons, app icon
+  src/
+    lib.rs                  # shared setup; #[cfg(target_os = "android")] android_main
+    main.rs                 # desktop entry: eframe::run_native(..., Renderer::Wgpu)
+    app.rs                  # EframeApp, event pump, tick/repaint policy, lifecycle
+    router.rs               # Route enum, history/back stack, redirect rules
+    platform/
+      mod.rs                # traits: Storage, Audio, Notifications, QrScanner,
                             # AlarmScheduler, PushTransport, Insets, Haptics,
                             # OpenUrl, Lifecycle
-          desktop/          # file storage, cpal/Opus backend, webcam QR, notifications
-          android/          # JNI bridge, event channel into UI, headless sync entry,
+      desktop/              # file storage, cpal/Opus backend, webcam QR, notifications
+      android/              # JNI bridge, event channel into UI, headless sync entry,
                             # Android implementations
-        ui/
-          theme.rs          # extracted tokens -> egui Style/Visuals
-          fonts.rs          # Inter + colored emoji, icon fonts/assets
-          widgets/          # DaisyUI-like button/input/toggle/radio/range/modal/
+    ui/
+      theme.rs              # extracted tokens -> egui Style/Visuals
+      fonts.rs              # Inter + colored emoji, icon fonts/assets
+      widgets/              # DaisyUI-like button/input/toggle/radio/range/modal/
                             # dropdown/card/table/alert/toast/tooltip/collapse/spinner
-          custom/           # circular time sliders, color picker, date field,
+      custom/               # circular time sliders, color picker, date field,
                             # QR canvas, emoji picker, navbar gradient/animations
-          screens/          # login, register, activate, welcome, alarms, play_alarm,
+      screens/              # login, register, activate, welcome, alarms, play_alarm,
                             # admin, owner, reset_password, clueless
-          overlays/         # settings, add/edit alarm, device modals, user/device
+      overlays/             # settings, add/edit alarm, device modals, user/device
                             # menus, popovers, confirms, QR modals, task, toasts
-  android/                  # Gradle project (Kotlin host + services + scanner Activity
-                            # + FirebaseMessagingService + PushSyncWorker)
-  android/build.sh          # cargo-ndk + Gradle Android build
   tests/                    # egui_kittest UI tests, goldens, reference screenshots
+
+android/                    # Gradle project (Kotlin host + services + scanner Activity
+                            # + FirebaseMessagingService + PushSyncWorker)
+  build.sh                  # cargo-ndk + Gradle Android build
 ```
 
 The core/UI split is required for opt-in push: Android's WorkManager worker
@@ -554,7 +553,7 @@ Android app (opt-in)                     backend (Application Server)
 
 **Android client additions**
 
-> **Status: implemented in `egui/crates/untamo-core`, `untamo-egui` Android JNI
+> **Status: implemented in `core`, `untamo-egui` Android JNI
 > bridge, and `android` Kotlin/WorkManager/FCM.** Opt-in UI, Keystore-backed
 > bridge registration/update/keepalive/cleanup, bodyless receive validation,
 > headless `nativeSyncFromPush`, and fallback/unavailable/error states are in
@@ -1006,8 +1005,8 @@ Android when logged in (record in `PARITY.md`).
 
 ### M1 — Crate, theme, widget kit, shell
 
-- [ ] Scaffold `egui/` as a Cargo workspace with `crates/untamo-core` (headless,
-      no egui/eframe/wgpu) and `crates/untamo-egui` (lib + desktop bin +
+- [ ] Scaffold the shared `core/` crate (`untamo-core`, headless,
+      no egui/eframe/wgpu) and `egui/` (lib + desktop bin +
       Android `cdylib`), feature split, `.gitignore` adjustments (allow
       `egui/Cargo.lock`, ignore generated Android artifacts), `cargo fmt`/
       clippy config, CI skeleton.
