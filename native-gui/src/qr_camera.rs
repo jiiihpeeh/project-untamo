@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use camera::{
@@ -24,6 +25,7 @@ pub(crate) struct RgbaFrame {
 }
 
 impl RgbaFrame {
+    #[cfg(test)]
     pub(crate) fn downscaled(&self, max_width: usize) -> Self {
         if self.width <= max_width || self.width == 0 || self.height == 0 {
             return self.clone();
@@ -200,6 +202,41 @@ async fn scan_session(
     stop: &mut watch::Receiver<bool>,
     events: &EventSender,
 ) -> Result<(), String> {
+    let (luma_tx, luma_rx) = watch::channel::<Option<Arc<LumaFrame>>>(None);
+    let decode_events = events.clone();
+    let decode_task = tokio::spawn(async move {
+        let mut luma_rx = luma_rx;
+        loop {
+            if luma_rx.changed().await.is_err() {
+                break;
+            }
+            let frame = luma_rx.borrow_and_update().clone();
+            let Some(frame) = frame else {
+                continue;
+            };
+            let decoded = tokio::task::spawn_blocking(move || decode_qr_luma(&frame))
+                .await
+                .ok()
+                .flatten();
+            if let Some(code) = decoded {
+                decode_events.send(AppEvent::CameraCode { generation, code });
+                break;
+            }
+        }
+    });
+    let result = scan_frames(session, generation, stop, events, &luma_tx).await;
+    decode_task.abort();
+    let _ = decode_task.await;
+    result
+}
+
+async fn scan_frames(
+    session: &camera::Session,
+    generation: u64,
+    stop: &mut watch::Receiver<bool>,
+    events: &EventSender,
+    luma_tx: &watch::Sender<Option<Arc<LumaFrame>>>,
+) -> Result<(), String> {
     let max_rate = FrameRate::new(SCAN_FPS, 1).map_err(|err| camera_error_message(&err))?;
     let mut frames = session
         .subscribe(SubscriptionOptions::latest().max_rate(max_rate))
@@ -216,8 +253,8 @@ async fn scan_session(
             }
             frame = frames.next() => {
                 let frame = frame.map_err(|err| camera_error_message(&err))?;
-                let image = match rgba_from_frame(&frame) {
-                    Ok(image) => image,
+                let preview = match preview_rgba_from_frame(&frame, PREVIEW_MAX_WIDTH) {
+                    Ok(preview) => preview,
                     Err(error) => {
                         conversion_errors += 1;
                         if conversion_errors == 1 {
@@ -231,23 +268,33 @@ async fn scan_session(
                 };
                 if !received_frame {
                     received_frame = true;
+                    let layout = frame.layout();
                     tracing::info!(
                         "qr camera: first frame {}x{}",
-                        image.width,
-                        image.height
+                        layout.width,
+                        layout.height
                     );
                 }
-                if let Some(code) = decode_qr(&image) {
-                    events.send(AppEvent::CameraCode { generation, code });
-                    return Ok(());
-                }
-                let preview = image.downscaled(PREVIEW_MAX_WIDTH);
                 events.send(AppEvent::CameraPreview {
                     generation,
                     width: preview.width,
                     height: preview.height,
                     rgba: preview.rgba,
                 });
+                let luma = match luma_from_frame(&frame) {
+                    Ok(luma) => luma,
+                    Err(error) => {
+                        conversion_errors += 1;
+                        if conversion_errors == 1 {
+                            tracing::warn!("qr camera: frame conversion failed: {error}");
+                        }
+                        if conversion_errors >= 4 {
+                            return Err(format!("Could not read camera frames: {error}"));
+                        }
+                        continue;
+                    }
+                };
+                let _ = luma_tx.send(Some(Arc::new(luma)));
             }
             event = session_events.next() => {
                 match event {
@@ -273,6 +320,7 @@ async fn wait_stop(stop: &mut watch::Receiver<bool>) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn rgba_from_frame(frame: &Frame) -> Result<RgbaFrame, String> {
     let layout = frame.layout();
     let width = layout.width as usize;
@@ -643,6 +691,530 @@ fn apply_orientation(frame: RgbaFrame, orientation: Orientation) -> RgbaFrame {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct LumaFrame {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<u8>,
+}
+
+/// Extract grayscale pixels directly from the camera frame planes. This avoids
+/// converting a high-resolution frame to RGBA just to run QR detection.
+pub(crate) fn luma_from_frame(frame: &Frame) -> Result<LumaFrame, String> {
+    let layout = frame.layout();
+    let width = layout.width as usize;
+    let height = layout.height as usize;
+    if width == 0 || height == 0 {
+        return Err("Camera returned an empty frame".to_owned());
+    }
+    let data = match layout.format {
+        PixelFormat::Gray8 | PixelFormat::Nv12 | PixelFormat::Nv21 | PixelFormat::Yuv420p => {
+            let plane = frame
+                .plane(0)
+                .ok_or_else(|| "Camera frame is missing luma data".to_owned())?;
+            let plane_layout = layout
+                .planes
+                .first()
+                .ok_or_else(|| "Camera frame is missing plane metadata".to_owned())?;
+            let step = plane_layout.pixel_stride.max(1);
+            let row_bytes = (width.saturating_sub(1)) * step + 1;
+            let stride = plane_layout.row_stride.max(row_bytes);
+            validate_plane(plane, stride, row_bytes, height)?;
+            let mut out = Vec::with_capacity(width * height);
+            for y in 0..height {
+                let source_y = source_row(y, height, layout.bottom_up);
+                let row = &plane[source_y * stride..];
+                for x in 0..width {
+                    out.push(row[x * step]);
+                }
+            }
+            out
+        }
+        PixelFormat::Yuyv | PixelFormat::Uyvy => {
+            let plane = frame
+                .plane(0)
+                .ok_or_else(|| "Camera frame is missing YUV data".to_owned())?;
+            let plane_layout = layout
+                .planes
+                .first()
+                .ok_or_else(|| "Camera frame is missing plane metadata".to_owned())?;
+            let row_bytes = width.div_ceil(2) * 4;
+            let stride = plane_layout.row_stride.max(row_bytes);
+            validate_plane(plane, stride, row_bytes, height)?;
+            let yuyv = layout.format == PixelFormat::Yuyv;
+            let mut out = Vec::with_capacity(width * height);
+            for y in 0..height {
+                let source_y = source_row(y, height, layout.bottom_up);
+                let row = &plane[source_y * stride..];
+                for pair in 0..width.div_ceil(2) {
+                    let base = pair * 4;
+                    let (y0, y1) = if yuyv {
+                        (row[base], row[base + 2])
+                    } else {
+                        (row[base + 1], row[base + 3])
+                    };
+                    let x0 = pair * 2;
+                    out.push(y0);
+                    if x0 + 1 < width {
+                        out.push(y1);
+                    }
+                }
+            }
+            out
+        }
+        PixelFormat::Rgb8
+        | PixelFormat::Bgr8
+        | PixelFormat::Rgba8
+        | PixelFormat::Bgra8
+        | PixelFormat::Argb8 => {
+            let plane = frame
+                .plane(0)
+                .ok_or_else(|| "Camera frame is missing pixel data".to_owned())?;
+            let plane_layout = layout
+                .planes
+                .first()
+                .ok_or_else(|| "Camera frame is missing plane metadata".to_owned())?;
+            let channels = match layout.format {
+                PixelFormat::Rgb8 | PixelFormat::Bgr8 => 3,
+                _ => 4,
+            };
+            let step = plane_layout.pixel_stride.max(channels);
+            let row_bytes = (width.saturating_sub(1)) * step + channels;
+            let stride = plane_layout.row_stride.max(row_bytes);
+            validate_plane(plane, stride, row_bytes, height)?;
+            let mut out = Vec::with_capacity(width * height);
+            for y in 0..height {
+                let source_y = source_row(y, height, layout.bottom_up);
+                let row = &plane[source_y * stride..];
+                for x in 0..width {
+                    let start = x * step;
+                    let (r, g, b) = match layout.format {
+                        PixelFormat::Rgb8 => (row[start], row[start + 1], row[start + 2]),
+                        PixelFormat::Bgr8 => (row[start + 2], row[start + 1], row[start]),
+                        PixelFormat::Rgba8 => (row[start], row[start + 1], row[start + 2]),
+                        PixelFormat::Bgra8 => (row[start + 2], row[start + 1], row[start]),
+                        PixelFormat::Argb8 => (row[start + 1], row[start + 2], row[start + 3]),
+                        _ => unreachable!(),
+                    };
+                    out.push(
+                        ((77 * u32::from(r) + 150 * u32::from(g) + 29 * u32::from(b)) >> 8) as u8,
+                    );
+                }
+            }
+            out
+        }
+        PixelFormat::Mjpeg => {
+            let decoded =
+                image::load_from_memory_with_format(frame.bytes(), image::ImageFormat::Jpeg)
+                    .map_err(|err| format!("Could not decode camera JPEG frame: {err}"))?
+                    .to_rgb8();
+            let decoded_width = decoded.width() as usize;
+            let decoded_height = decoded.height() as usize;
+            if decoded_width == 0 || decoded_height == 0 {
+                return Err("Camera returned an empty JPEG frame".to_owned());
+            }
+            let mut out = Vec::with_capacity(decoded_width * decoded_height);
+            for y in 0..decoded_height {
+                let source_y = source_row(y, decoded_height, layout.bottom_up);
+                for x in 0..decoded_width {
+                    let pixel = decoded.get_pixel(x as u32, source_y as u32);
+                    out.push(
+                        ((77 * u32::from(pixel[0])
+                            + 150 * u32::from(pixel[1])
+                            + 29 * u32::from(pixel[2]))
+                            >> 8) as u8,
+                    );
+                }
+            }
+            return Ok(LumaFrame {
+                width: decoded_width,
+                height: decoded_height,
+                data: out,
+            });
+        }
+        _ => {
+            return Err(format!(
+                "Camera format {:?} is not supported for QR scanning",
+                layout.format
+            ));
+        }
+    };
+    Ok(LumaFrame {
+        width,
+        height,
+        data,
+    })
+}
+
+struct PlaneSlice<'a> {
+    data: &'a [u8],
+    row_stride: usize,
+    pixel_stride: usize,
+}
+
+enum PreviewSource<'a> {
+    Rgb {
+        plane: PlaneSlice<'a>,
+        height: usize,
+        format: PixelFormat,
+        bottom_up: bool,
+    },
+    Gray {
+        plane: PlaneSlice<'a>,
+        height: usize,
+        bottom_up: bool,
+    },
+    Yuyv {
+        plane: PlaneSlice<'a>,
+        height: usize,
+        yuyv: bool,
+        bottom_up: bool,
+    },
+    Nv12 {
+        y: PlaneSlice<'a>,
+        uv: PlaneSlice<'a>,
+        height: usize,
+        nv12: bool,
+        bottom_up: bool,
+    },
+    Yuv420p {
+        y: PlaneSlice<'a>,
+        u: PlaneSlice<'a>,
+        v: PlaneSlice<'a>,
+        height: usize,
+        bottom_up: bool,
+    },
+    Mjpeg {
+        image: image::RgbImage,
+        bottom_up: bool,
+    },
+}
+
+impl<'a> PreviewSource<'a> {
+    fn new(frame: &'a Frame) -> Result<Self, String> {
+        let layout = frame.layout();
+        let width = layout.width as usize;
+        let height = layout.height as usize;
+        let plane = |index: usize, name: &str| {
+            frame
+                .plane(index)
+                .ok_or_else(|| format!("Camera frame is missing {name}"))
+        };
+        let plane_layout = |index: usize| {
+            layout
+                .planes
+                .get(index)
+                .ok_or_else(|| "Camera frame is missing plane metadata".to_owned())
+        };
+        match layout.format {
+            PixelFormat::Rgb8
+            | PixelFormat::Bgr8
+            | PixelFormat::Rgba8
+            | PixelFormat::Bgra8
+            | PixelFormat::Argb8 => {
+                let data = plane(0, "pixel data")?;
+                let meta = plane_layout(0)?;
+                let channels = match layout.format {
+                    PixelFormat::Rgb8 | PixelFormat::Bgr8 => 3,
+                    _ => 4,
+                };
+                let step = meta.pixel_stride.max(channels);
+                let row_bytes = (width.saturating_sub(1)) * step + channels;
+                let stride = meta.row_stride.max(row_bytes);
+                validate_plane(data, stride, row_bytes, height)?;
+                Ok(Self::Rgb {
+                    plane: PlaneSlice {
+                        data,
+                        row_stride: stride,
+                        pixel_stride: step,
+                    },
+                    height,
+                    format: layout.format,
+                    bottom_up: layout.bottom_up,
+                })
+            }
+            PixelFormat::Gray8 => {
+                let data = plane(0, "grayscale data")?;
+                let meta = plane_layout(0)?;
+                let step = meta.pixel_stride.max(1);
+                let row_bytes = (width.saturating_sub(1)) * step + 1;
+                let stride = meta.row_stride.max(row_bytes);
+                validate_plane(data, stride, row_bytes, height)?;
+                Ok(Self::Gray {
+                    plane: PlaneSlice {
+                        data,
+                        row_stride: stride,
+                        pixel_stride: step,
+                    },
+                    height,
+                    bottom_up: layout.bottom_up,
+                })
+            }
+            PixelFormat::Yuyv | PixelFormat::Uyvy => {
+                let data = plane(0, "YUV data")?;
+                let meta = plane_layout(0)?;
+                let row_bytes = width.div_ceil(2) * 4;
+                let stride = meta.row_stride.max(row_bytes);
+                validate_plane(data, stride, row_bytes, height)?;
+                Ok(Self::Yuyv {
+                    plane: PlaneSlice {
+                        data,
+                        row_stride: stride,
+                        pixel_stride: 1,
+                    },
+                    height,
+                    yuyv: layout.format == PixelFormat::Yuyv,
+                    bottom_up: layout.bottom_up,
+                })
+            }
+            PixelFormat::Nv12 | PixelFormat::Nv21 => {
+                let y_data = plane(0, "luma data")?;
+                let y_meta = plane_layout(0)?;
+                let y_stride = y_meta.row_stride.max(width);
+                validate_plane(y_data, y_stride, width, height)?;
+                let uv_data = plane(1, "chroma data")?;
+                let uv_meta = plane_layout(1)?;
+                let uv_width = width.div_ceil(2) * 2;
+                let uv_height = height.div_ceil(2);
+                let uv_stride = uv_meta.row_stride.max(uv_width);
+                validate_plane(uv_data, uv_stride, uv_width, uv_height)?;
+                Ok(Self::Nv12 {
+                    y: PlaneSlice {
+                        data: y_data,
+                        row_stride: y_stride,
+                        pixel_stride: y_meta.pixel_stride.max(1),
+                    },
+                    uv: PlaneSlice {
+                        data: uv_data,
+                        row_stride: uv_stride,
+                        pixel_stride: 2,
+                    },
+                    height,
+                    nv12: layout.format == PixelFormat::Nv12,
+                    bottom_up: layout.bottom_up,
+                })
+            }
+            PixelFormat::Yuv420p => {
+                let y_data = plane(0, "luma data")?;
+                let y_meta = plane_layout(0)?;
+                let y_stride = y_meta.row_stride.max(width);
+                validate_plane(y_data, y_stride, width, height)?;
+                let u_data = plane(1, "U data")?;
+                let u_meta = plane_layout(1)?;
+                let v_data = plane(2, "V data")?;
+                let v_meta = plane_layout(2)?;
+                let chroma_width = width.div_ceil(2);
+                let chroma_height = height.div_ceil(2);
+                let u_step = u_meta.pixel_stride.max(1);
+                let v_step = v_meta.pixel_stride.max(1);
+                let u_row_bytes = (chroma_width.saturating_sub(1)) * u_step + 1;
+                let v_row_bytes = (chroma_width.saturating_sub(1)) * v_step + 1;
+                let u_stride = u_meta.row_stride.max(u_row_bytes);
+                let v_stride = v_meta.row_stride.max(v_row_bytes);
+                validate_plane(u_data, u_stride, u_row_bytes, chroma_height)?;
+                validate_plane(v_data, v_stride, v_row_bytes, chroma_height)?;
+                Ok(Self::Yuv420p {
+                    y: PlaneSlice {
+                        data: y_data,
+                        row_stride: y_stride,
+                        pixel_stride: y_meta.pixel_stride.max(1),
+                    },
+                    u: PlaneSlice {
+                        data: u_data,
+                        row_stride: u_stride,
+                        pixel_stride: u_step,
+                    },
+                    v: PlaneSlice {
+                        data: v_data,
+                        row_stride: v_stride,
+                        pixel_stride: v_step,
+                    },
+                    height,
+                    bottom_up: layout.bottom_up,
+                })
+            }
+            PixelFormat::Mjpeg => {
+                let decoded =
+                    image::load_from_memory_with_format(frame.bytes(), image::ImageFormat::Jpeg)
+                        .map_err(|err| format!("Could not decode camera JPEG frame: {err}"))?
+                        .to_rgb8();
+                if decoded.width() == 0 || decoded.height() == 0 {
+                    return Err("Camera returned an empty JPEG frame".to_owned());
+                }
+                Ok(Self::Mjpeg {
+                    image: decoded,
+                    bottom_up: layout.bottom_up,
+                })
+            }
+            _ => Err(format!(
+                "Camera format {:?} is not supported for QR scanning",
+                layout.format
+            )),
+        }
+    }
+
+    fn sample(&self, sx: usize, sy: usize, full_range: bool) -> [u8; 3] {
+        match self {
+            Self::Rgb {
+                plane,
+                height,
+                format,
+                bottom_up,
+                ..
+            } => {
+                let source_y = source_row(sy, *height, *bottom_up);
+                let row = &plane.data[source_y * plane.row_stride..];
+                let start = sx * plane.pixel_stride;
+                match format {
+                    PixelFormat::Rgb8 => [row[start], row[start + 1], row[start + 2]],
+                    PixelFormat::Bgr8 => [row[start + 2], row[start + 1], row[start]],
+                    PixelFormat::Rgba8 => [row[start], row[start + 1], row[start + 2]],
+                    PixelFormat::Bgra8 => [row[start + 2], row[start + 1], row[start]],
+                    PixelFormat::Argb8 => [row[start + 1], row[start + 2], row[start + 3]],
+                    _ => unreachable!(),
+                }
+            }
+            Self::Gray {
+                plane,
+                height,
+                bottom_up,
+                ..
+            } => {
+                let source_y = source_row(sy, *height, *bottom_up);
+                let value = plane.data[source_y * plane.row_stride + sx * plane.pixel_stride];
+                [value, value, value]
+            }
+            Self::Yuyv {
+                plane,
+                height,
+                yuyv,
+                bottom_up,
+                ..
+            } => {
+                let source_y = source_row(sy, *height, *bottom_up);
+                let row = &plane.data[source_y * plane.row_stride..];
+                let pair = sx / 2;
+                let base = pair * 4;
+                let (y0, u, y1, v) = if *yuyv {
+                    (row[base], row[base + 1], row[base + 2], row[base + 3])
+                } else {
+                    (row[base + 1], row[base], row[base + 3], row[base + 2])
+                };
+                let luma = if sx.is_multiple_of(2) { y0 } else { y1 };
+                yuv_to_rgb(luma, u, v, full_range)
+            }
+            Self::Nv12 {
+                y,
+                uv,
+                height,
+                nv12,
+                bottom_up,
+            } => {
+                let source_y = source_row(sy, *height, *bottom_up);
+                let luma = y.data[source_y * y.row_stride + sx * y.pixel_stride];
+                let uv_height = height.div_ceil(2);
+                let chroma_y = if *bottom_up {
+                    uv_height - 1 - (sy / 2)
+                } else {
+                    sy / 2
+                };
+                let uv_x = (sx / 2) * 2;
+                let row = &uv.data[chroma_y * uv.row_stride..];
+                let first = row[uv_x];
+                let second = row[uv_x + 1];
+                let (u, v) = if *nv12 {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                yuv_to_rgb(luma, u, v, full_range)
+            }
+            Self::Yuv420p {
+                y,
+                u,
+                v,
+                height,
+                bottom_up,
+                ..
+            } => {
+                let source_y = source_row(sy, *height, *bottom_up);
+                let luma = y.data[source_y * y.row_stride + sx * y.pixel_stride];
+                let chroma_height = height.div_ceil(2);
+                let chroma_y = if *bottom_up {
+                    chroma_height - 1 - (sy / 2)
+                } else {
+                    sy / 2
+                };
+                let chroma_x = sx / 2;
+                let u_value = u.data[chroma_y * u.row_stride + chroma_x * u.pixel_stride];
+                let v_value = v.data[chroma_y * v.row_stride + chroma_x * v.pixel_stride];
+                yuv_to_rgb(luma, u_value, v_value, full_range)
+            }
+            Self::Mjpeg { image, bottom_up } => {
+                let height = image.height() as usize;
+                let source_y = source_row(sy, height, *bottom_up).min(height - 1);
+                let source_x = sx.min(image.width() as usize - 1);
+                let pixel = image.get_pixel(source_x as u32, source_y as u32);
+                [pixel[0], pixel[1], pixel[2]]
+            }
+        }
+    }
+}
+
+pub(crate) fn preview_rgba_from_frame(
+    frame: &Frame,
+    max_width: usize,
+) -> Result<RgbaFrame, String> {
+    let layout = frame.layout();
+    let source_width = layout.width as usize;
+    let source_height = layout.height as usize;
+    if source_width == 0 || source_height == 0 {
+        return Err("Camera returned an empty frame".to_owned());
+    }
+    let source = PreviewSource::new(frame)?;
+    let full_range = layout.color.range == ColorRange::Full;
+    let (width, height) = if source_width <= max_width {
+        (source_width, source_height)
+    } else {
+        let width = max_width.max(1);
+        (width, ((source_height * width) / source_width).max(1))
+    };
+    let mut rgba = vec![0u8; width * height * 4];
+    for y in 0..height {
+        let sy = ((y * source_height) / height).min(source_height - 1);
+        for x in 0..width {
+            let sx = ((x * source_width) / width).min(source_width - 1);
+            write_rgb(&mut rgba, width, x, y, source.sample(sx, sy, full_range));
+        }
+    }
+    let preview = RgbaFrame {
+        width,
+        height,
+        rgba,
+    };
+    Ok(apply_frame_orientation(preview, layout.orientation))
+}
+
+pub(crate) fn decode_qr_luma(frame: &LumaFrame) -> Option<String> {
+    if frame.width == 0 || frame.height == 0 || frame.data.len() < frame.width * frame.height {
+        return None;
+    }
+    let mut prepared =
+        rqrr::PreparedImage::prepare_from_greyscale(frame.width, frame.height, |x, y| {
+            frame.data[y * frame.width + x]
+        });
+    let grids = prepared.detect_grids();
+    for grid in grids {
+        if let Ok((_meta, content)) = grid.decode()
+            && !content.is_empty()
+        {
+            return Some(content);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
 pub(crate) fn decode_qr(frame: &RgbaFrame) -> Option<String> {
     if frame.width == 0 || frame.height == 0 || frame.rgba.len() < frame.width * frame.height * 4 {
         return None;
@@ -730,6 +1302,59 @@ mod tests {
         assert_eq!(decode_qr(&frame).as_deref(), Some(payload));
     }
 
+    fn luma_qr_image(payload: &str) -> LumaFrame {
+        let frame = qr_image(payload);
+        let data = frame
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| {
+                ((77 * u32::from(pixel[0]) + 150 * u32::from(pixel[1]) + 29 * u32::from(pixel[2]))
+                    >> 8) as u8
+            })
+            .collect();
+        LumaFrame {
+            width: frame.width,
+            height: frame.height,
+            data,
+        }
+    }
+
+    #[test]
+    fn decodes_qr_payload_from_luma_and_rotated_luma() {
+        let payload = r#"{"token":"qr-token-123","server":"http://localhost:3001"}"#;
+        let frame = luma_qr_image(payload);
+        assert_eq!(decode_qr_luma(&frame).as_deref(), Some(payload));
+
+        for rotation in [90, 180, 270] {
+            let rotated = apply_orientation(
+                qr_image(payload),
+                Orientation {
+                    rotation_degrees: rotation,
+                    mirrored: false,
+                },
+            );
+            let data = rotated
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|pixel| pixel[0])
+                .collect();
+            let rotated = LumaFrame {
+                width: rotated.width,
+                height: rotated.height,
+                data,
+            };
+            assert_eq!(
+                decode_qr_luma(&rotated).as_deref(),
+                Some(payload),
+                "failed to decode QR rotated by {rotation} degrees"
+            );
+        }
+    }
+
     #[test]
     fn downscaled_preview_preserves_aspect_and_alpha() {
         let frame = RgbaFrame {
@@ -772,6 +1397,29 @@ mod tests {
         assert_eq!((rotated.width, rotated.height), (1, 2));
         assert_eq!(&rotated.rgba[0..4], &[1, 0, 0, 255]);
         assert_eq!(&rotated.rgba[4..8], &[2, 0, 0, 255]);
+    }
+
+    #[tokio::test]
+    async fn synthetic_camera_frame_previews_and_luma_are_smaller() {
+        let system = CameraSystem::synthetic();
+        let request = CaptureRequest::builder()
+            .preferred_resolution(32, 24)
+            .build()
+            .unwrap();
+        let mut capture = system
+            .capture(DeviceSelector::Default)
+            .request(request)
+            .start()
+            .await
+            .unwrap();
+        let frame = capture.next_frame().await.unwrap();
+        let luma = luma_from_frame(&frame).unwrap();
+        assert_eq!((luma.width, luma.height), (32, 24));
+        assert_eq!(luma.data.len(), 32 * 24);
+        let preview = preview_rgba_from_frame(&frame, 16).unwrap();
+        assert_eq!((preview.width, preview.height), (16, 12));
+        assert_eq!(preview.rgba.len(), 16 * 12 * 4);
+        capture.close().await.unwrap();
     }
 
     #[tokio::test]
