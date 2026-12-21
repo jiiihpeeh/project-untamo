@@ -480,7 +480,7 @@ fn AlarmModal(editing: bool) -> impl IntoView {
     let close = move || store.close_modal();
     view! {
         <div class="modal modal-open" style="z-index: 1000;" id=if editing { "edit_alarm_modal" } else { "add_alarm_modal" }>
-            <div class="modal-box max-w-2xl">
+            <div class="modal-box alarm-modal">
                 <div class="flex items-center justify-between mb-4">
                     <h2 class="text-lg font-bold">{title}</h2>
                     <button class="btn btn-sm btn-circle btn-ghost" aria-label="Close" title="Close" on:click=move |_| close()>

@@ -463,3 +463,421 @@ body.dark {
 .clock-slider-handle {
   filter: drop-shadow(0 0 5px rgb(0 0 0 / 0.25));
 }
+
+/* Dropdown menus should not render menu items as default blue underlined links. */
+.menu a,
+.menu button {
+  color: inherit;
+  text-decoration: none;
+}
+.btn {
+  text-decoration: none;
+}
+
+/* TS/emoji-mart-style emoji picker. */
+.em-picker {
+  --em-rgb-color: 34, 36, 39;
+  --em-rgb-accent: 34, 102, 237;
+  --em-rgb-background: 255, 255, 255;
+  --em-rgb-input: 255, 255, 255;
+  --em-color-border: rgba(0, 0, 0, 0.05);
+  --em-color-border-over: rgba(0, 0, 0, 0.1);
+  --em-color-a: rgb(var(--em-rgb-color));
+  --em-color-b: rgba(var(--em-rgb-color), 0.65);
+  --em-color-c: rgba(var(--em-rgb-color), 0.45);
+  width: 352px;
+  max-width: 100%;
+  height: 435px;
+  min-height: 230px;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  text-align: left;
+  color: var(--em-color-a);
+  background-color: rgb(var(--em-rgb-background));
+  border-radius: 10px;
+  box-shadow: 0.3px 0.5px 2.7px hsl(0deg 0% 0% / 0.14),
+    0.4px 0.8px 1px -3.2px hsl(0deg 0% 0% / 0.14),
+    1px 2px 2.5px -4.5px hsl(0deg 0% 0% / 0.14);
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-size: 15px;
+  line-height: normal;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  box-sizing: border-box;
+}
+.em-picker[data-theme="dark"] {
+  --em-rgb-color: 222, 222, 221;
+  --em-rgb-accent: 58, 130, 247;
+  --em-rgb-background: 21, 22, 23;
+  --em-rgb-input: 0, 0, 0;
+  --em-color-border: rgba(255, 255, 255, 0.1);
+  --em-color-border-over: rgba(255, 255, 255, 0.2);
+}
+.em-picker *,
+.em-picker *::before,
+.em-picker *::after {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.em-picker button {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  color: currentColor;
+  background-color: transparent;
+  border: 0;
+  font: inherit;
+}
+.em-picker input {
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+}
+.em-picker svg {
+  fill: currentColor;
+  width: 1em;
+  height: 1em;
+}
+.em-picker .em-nav {
+  position: relative;
+  z-index: 2;
+  padding: 12px 16px 12px 12px;
+}
+.em-picker .em-nav::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 2px;
+  background: linear-gradient(to bottom, var(--em-color-border), transparent);
+}
+.em-picker .em-nav-row {
+  position: relative;
+  display: flex;
+}
+.em-picker .em-nav-btn {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--em-color-b);
+  transition: color 0.225s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.em-picker .em-nav-btn:hover {
+  color: var(--em-color-a);
+}
+.em-picker .em-nav-btn[aria-selected="true"] {
+  color: rgb(var(--em-rgb-accent));
+}
+.em-picker .em-nav-icon {
+  display: flex;
+  width: 18px;
+  height: 18px;
+}
+.em-picker .em-nav-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.em-picker .em-nav-bar {
+  position: absolute;
+  left: 0;
+  bottom: -12px;
+  width: 11.1111%;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background-color: rgb(var(--em-rgb-accent));
+  transition: transform 0.225s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.em-picker .em-search-wrap {
+  padding: 0 12px;
+}
+.em-picker .em-spacer {
+  height: 10px;
+}
+.em-picker .em-search-row {
+  display: flex;
+  align-items: center;
+}
+.em-picker .em-search {
+  position: relative;
+  flex: 1 1 auto;
+  z-index: 2;
+}
+.em-picker .em-search-input {
+  display: block;
+  width: 100%;
+  padding: 10px 2em 10px 2.2em;
+  border: 0;
+  border-radius: 10px;
+  outline: 0;
+  background-color: var(--em-color-border);
+  color: var(--em-color-a);
+  font-size: 14px;
+  line-height: 1.15;
+  transition: background-color 0.225s cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 0.225s cubic-bezier(0.4, 0, 0.2, 1);
+  -webkit-appearance: none;
+  appearance: none;
+}
+.em-picker .em-search-input::placeholder {
+  color: inherit;
+  opacity: 0.6;
+}
+.em-picker .em-search-input::-webkit-search-decoration,
+.em-picker .em-search-input::-webkit-search-cancel-button,
+.em-picker .em-search-input::-webkit-search-results-button,
+.em-picker .em-search-input::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.em-picker .em-search-input:focus {
+  background-color: rgb(var(--em-rgb-input));
+  box-shadow: inset 0 0 0 1px rgb(var(--em-rgb-accent)), 0 1px 3px rgba(65, 69, 73, 0.2);
+}
+.em-picker .em-search-icon,
+.em-picker .em-search-delete {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  width: 1em;
+  height: 1em;
+  color: rgba(var(--em-rgb-color), 0.7);
+}
+.em-picker .em-search-icon {
+  left: 0.7em;
+  pointer-events: none;
+}
+.em-picker .em-search-delete {
+  right: 0.7em;
+}
+.em-picker .em-search-icon svg,
+.em-picker .em-search-delete svg {
+  width: 1em;
+  height: 1em;
+}
+.em-picker .em-scroll {
+  flex: 1 1 auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-left: 12px;
+  padding-right: 0;
+}
+.em-picker .em-scroll::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+}
+.em-picker .em-scroll::-webkit-scrollbar-track {
+  border: 0;
+}
+.em-picker .em-scroll::-webkit-scrollbar-thumb {
+  min-height: 65px;
+  border: 4px solid rgb(var(--em-rgb-background));
+  border-radius: 8px;
+  background-color: var(--em-color-border);
+}
+.em-picker .em-scroll:hover::-webkit-scrollbar-thumb {
+  background-color: var(--em-color-border-over);
+}
+.em-picker .em-status {
+  padding: 16px 6px;
+  text-align: center;
+  color: var(--em-color-c);
+}
+.em-picker .em-category:last-child {
+  min-height: calc(100% + 1px);
+}
+.em-picker .em-sticky {
+  position: sticky;
+  top: -1px;
+  z-index: 1;
+  padding: 6px;
+  text-align: left;
+  font-weight: 500;
+  background-color: rgba(var(--em-rgb-background), 0.9);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.em-picker .em-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+}
+.em-picker .em-emoji-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  font-size: 24px;
+  line-height: 0;
+  border-radius: 100%;
+}
+.em-picker .em-emoji-bg {
+  position: absolute;
+  inset: 0;
+  border-radius: 100%;
+  background-color: var(--em-color-border);
+  opacity: 0;
+  transition: opacity 0.125s cubic-bezier(0.4, 0, 0.2, 1) 0.05s;
+}
+.em-picker .em-emoji-btn:hover .em-emoji-bg,
+.em-picker .em-emoji-btn:focus-visible .em-emoji-bg {
+  opacity: 1;
+  transition-delay: 0s;
+}
+.em-picker .em-emoji {
+  position: relative;
+  display: inline-block;
+  font-size: 24px;
+  line-height: 1;
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji", sans-serif;
+}
+.em-picker .em-preview {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  padding: 16px 16px 16px 12px;
+}
+.em-picker .em-preview::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 2px;
+  background: linear-gradient(to top, var(--em-color-border), transparent);
+}
+.em-picker .em-preview-main {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.em-picker .em-preview-emoji {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  font-size: 36px;
+  line-height: 1;
+}
+.em-picker .em-preview-text {
+  margin-left: 12px;
+  overflow: hidden;
+}
+.em-picker .em-preview-title {
+  font-size: 1.1em;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.em-picker .em-preview-subtitle {
+  font-size: 0.9em;
+  color: var(--em-color-c);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.em-picker .em-preview-placeholder {
+  font-size: 21px;
+  color: var(--em-color-c);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.em-picker .em-preview-skin {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+}
+.em-picker .em-skin-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 100%;
+}
+.em-picker .em-skin-btn:hover {
+  border-color: var(--em-color-border);
+}
+.em-picker .em-skin-dot {
+  position: relative;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 100%;
+  overflow: hidden;
+  flex: none;
+}
+.em-picker .em-skin-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(0, 0, 0, 0.8);
+  border-radius: 100%;
+  background: linear-gradient(rgba(255, 255, 255, 0.2), rgba(0, 0, 0, 0));
+  mix-blend-mode: overlay;
+  box-shadow: inset 0 -2px 3px #000, inset 0 1px 2px #fff;
+}
+.em-picker .em-skin-tone-1 { background-color: #ffc93a; }
+.em-picker .em-skin-tone-2 { background-color: #ffdab7; }
+.em-picker .em-skin-tone-3 { background-color: #e7b98f; }
+.em-picker .em-skin-tone-4 { background-color: #c88c61; }
+.em-picker .em-skin-tone-5 { background-color: #a46134; }
+.em-picker .em-skin-tone-6 { background-color: #5d4437; }
+.em-picker .em-skin-menu {
+  position: absolute;
+  right: 19px;
+  bottom: 52px;
+  z-index: 40;
+  padding: 4px;
+  white-space: nowrap;
+  border: 1px solid var(--em-color-border);
+  border-radius: 10px;
+  background-color: rgba(var(--em-rgb-background), 0.9);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  box-shadow: 1px 1px 5px rgba(0, 0, 0, 0.05);
+}
+.em-picker .em-skin-option {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: 6px;
+  text-align: left;
+}
+.em-picker .em-skin-option:hover {
+  color: #fff;
+  background-color: rgb(var(--em-rgb-accent));
+}
+.em-picker .em-skin-option[aria-checked="true"] {
+  box-shadow: 0 0 0 2px rgb(var(--em-rgb-accent));
+}
+.em-picker .em-skin-label {
+  margin: 0 6px;
+}
+
+/* Keep the alarm editor scrollable when the emoji picker is open. */
+.modal-box.alarm-modal {
+  max-height: calc(92vh - 3rem);
+  overflow-y: auto;
+}
