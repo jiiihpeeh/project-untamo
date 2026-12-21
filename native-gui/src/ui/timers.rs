@@ -1,10 +1,13 @@
 use chrono::Local;
-use eframe::egui::{self, Align2, Layout, RichText, Sense, Stroke, Ui, vec2};
+use eframe::egui::{
+    self, Align2, Color32, Context, FontId, Layout, RichText, Sense, Stroke, Ui, vec2,
+};
 
 use untamo_core::domain::{format_countdown, format_stopwatch, lap_split};
-use untamo_core::models::{SessionStatus, Timer, TimerKind};
+use untamo_core::models::{Device, SessionStatus, Timer, TimerKind};
 
 use crate::app::{AppEvent, UntamoApp};
+use crate::ui::icons::{self, Icon};
 use crate::ui::state::ToastKind;
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
@@ -15,8 +18,46 @@ enum TimerAction {
     Delete(String),
 }
 
+enum TimerPopupAction {
+    Restart,
+    Dismiss,
+}
+
+enum StopwatchExport {
+    Csv,
+    Xlsx,
+}
+
 fn default_timer_title() -> String {
     format!("Timer {}", Local::now().format("%Y-%m-%d %H:%M"))
+}
+
+fn button_width(ui: &Ui, label: &str, size: ButtonSize) -> f32 {
+    let width = ui
+        .painter()
+        .layout_no_wrap(
+            label.to_owned(),
+            theme::semibold_font(size.font_size()),
+            Color32::WHITE,
+        )
+        .size()
+        .x;
+    width + size.pad_x() * 2.0 + 2.0
+}
+
+fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
+        .size()
+        .x
+}
+
+fn centered_row(ui: &mut Ui, total_width: f32, add: impl FnOnce(&mut Ui)) {
+    let pad = ((ui.available_width() - total_width) / 2.0).max(0.0);
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        add(ui);
+    });
 }
 
 impl UntamoApp {
@@ -47,6 +88,21 @@ impl UntamoApp {
         });
     }
 
+    fn save_export_file(&mut self, filename: &str, bytes: &[u8]) {
+        match crate::platform::save_export_file(filename, bytes) {
+            Ok(path) => self.notify(
+                ToastKind::Success,
+                "Stopwatch",
+                format!("Exported to {}", path.display()),
+            ),
+            Err(error) => self.notify(
+                ToastKind::Error,
+                "Stopwatch",
+                format!("Export failed: {error}"),
+            ),
+        }
+    }
+
     pub(crate) fn timer_running(&self) -> bool {
         self.stopwatch.running
             || self
@@ -72,21 +128,134 @@ impl UntamoApp {
             return;
         }
         self.save();
+        let mut play_sound = false;
         for timer in finished {
             self.spawn_update_timer(timer.clone());
-            let title = if timer.title.trim().is_empty() {
-                "Timer".to_owned()
-            } else {
-                timer.title.clone()
-            };
-            self.notify(ToastKind::Info, "Timer", format!("{title} finished"));
-            if let Some(bytes) = self.audio_cache.get("rooster").cloned() {
-                let volume = self.state.volume.clamp(0.0, 1.0);
-                self.audio.play("rooster", bytes, volume, false);
-                self.audio_playing = true;
-                self.audio_track = "rooster".to_owned();
-                self.audio_repeat = false;
+            if timer.applies_to(self.state.current_device.as_deref()) {
+                let title = if timer.title.trim().is_empty() {
+                    "Timer".to_owned()
+                } else {
+                    timer.title.clone()
+                };
+                self.notify(ToastKind::Info, "Timer", format!("{title} finished"));
+                if !self.finished_timers.iter().any(|item| item.id == timer.id) {
+                    let was_empty = self.finished_timers.is_empty();
+                    self.finished_timers.push(timer.clone());
+                    play_sound |= was_empty;
+                }
             }
+        }
+        if play_sound && let Some(bytes) = self.audio_cache.get("rooster").cloned() {
+            let volume = self.state.volume.clamp(0.0, 1.0);
+            self.audio.play("rooster", bytes, volume, false);
+            self.audio_playing = true;
+            self.audio_track = "rooster".to_owned();
+            self.audio_repeat = false;
+        }
+    }
+
+    pub(crate) fn dismiss_finished_timer(&mut self) {
+        if !self.finished_timers.is_empty() {
+            self.finished_timers.remove(0);
+        }
+        if self.finished_timers.is_empty() {
+            self.stop_audio();
+        }
+    }
+
+    pub(crate) fn restart_finished_timer(&mut self) {
+        let Some(timer) = self.finished_timers.first().cloned() else {
+            return;
+        };
+        let now = Local::now().timestamp_millis();
+        if let Some(existing) = self
+            .state
+            .timers
+            .iter_mut()
+            .find(|item| item.id == timer.id)
+        {
+            existing.reset_at(now);
+            existing.resume_at(now);
+            let updated = existing.clone();
+            self.save();
+            self.spawn_update_timer(updated);
+        }
+        if !self.finished_timers.is_empty() {
+            self.finished_timers.remove(0);
+        }
+        if self.finished_timers.is_empty() {
+            self.stop_audio();
+        }
+    }
+
+    pub(crate) fn show_timer_finished_pop(&mut self, ctx: &Context, p: &Palette) {
+        let Some(timer) = self.finished_timers.first().cloned() else {
+            return;
+        };
+        let title = if timer.title.trim().is_empty() {
+            "Timer".to_owned()
+        } else {
+            timer.title.clone()
+        };
+        let mut action: Option<TimerPopupAction> = None;
+        let outcome = widgets::modal(
+            ctx,
+            p,
+            "timer-finished-pop",
+            "Timer finished",
+            340.0,
+            310.0,
+            |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(2.0);
+                    let (rect, _) = ui.allocate_exact_size(vec2(76.0, 76.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 38.0, p.primary);
+                    let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(38.0, 38.0));
+                    icons::paint(
+                        ui.painter(),
+                        ui.ctx(),
+                        icon_rect,
+                        Icon::Timer,
+                        p.primary_content,
+                    );
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new(title)
+                            .font(theme::bold_font(20.0))
+                            .color(p.base_content),
+                    );
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "Time is up · {}",
+                            format_countdown(timer.duration_ms)
+                        ))
+                        .font(theme::regular_font(13.0))
+                        .color(p.muted_text()),
+                    );
+                    ui.add_space(16.0);
+                });
+                let restart_width = button_width(ui, "Restart", ButtonSize::Sm);
+                let dismiss_width = button_width(ui, "Dismiss", ButtonSize::Sm);
+                centered_row(ui, restart_width + dismiss_width + 8.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if widgets::button(ui, p, "Restart", ButtonVariant::Default, ButtonSize::Sm)
+                        .clicked()
+                    {
+                        action = Some(TimerPopupAction::Restart);
+                    }
+                    if widgets::button(ui, p, "Dismiss", ButtonVariant::Primary, ButtonSize::Sm)
+                        .clicked()
+                    {
+                        action = Some(TimerPopupAction::Dismiss);
+                    }
+                });
+            },
+        );
+        if outcome.close || matches!(action, Some(TimerPopupAction::Dismiss)) {
+            self.dismiss_finished_timer();
+        } else if matches!(action, Some(TimerPopupAction::Restart)) {
+            self.restart_finished_timer();
         }
     }
 
@@ -97,6 +266,7 @@ impl UntamoApp {
         let width = ui.available_width().min(720.0);
         let mut action: Option<TimerAction> = None;
         let mut load_timer: Option<Timer> = None;
+        let mut export: Option<StopwatchExport> = None;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 0.0),
             Layout::top_down(egui::Align::Center),
@@ -107,29 +277,50 @@ impl UntamoApp {
                 ui.add_space(8.0);
 
                 let elapsed = self.stopwatch.elapsed_ms();
-                let time_text = format_stopwatch(elapsed);
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(width.min(320.0), 190.0), Sense::hover());
-                ui.painter().rect_filled(rect, 16.0, p.base_200);
-                ui.painter().rect_stroke(
-                    rect,
-                    16.0,
-                    Stroke::new(1.0, p.border()),
-                    egui::StrokeKind::Inside,
-                );
-                ui.painter().text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    time_text,
-                    theme::bold_font(44.0),
-                    p.base_content,
-                );
-                ui.add_space(12.0);
+                let running = self.stopwatch.running;
+                let has_progress = elapsed > 0 || !self.stopwatch.laps.is_empty();
+                widgets::card(ui, p, width, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        let time_text = format_stopwatch(elapsed);
+                        let face_size = ui.available_width().min(260.0);
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(face_size, face_size), Sense::hover());
+                        ui.painter()
+                            .circle_filled(rect.center(), face_size / 2.0, p.base_100);
+                        ui.painter().circle_stroke(
+                            rect.center(),
+                            (face_size / 2.0 - 1.0).max(1.0),
+                            Stroke::new(2.0, p.base_300),
+                        );
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            time_text,
+                            theme::bold_font(if face_size < 240.0 { 34.0 } else { 40.0 }),
+                            p.base_content,
+                        );
+                    });
+                    ui.add_space(12.0);
 
-                ui.vertical_centered(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        if self.stopwatch.running {
+                    let mut labels: Vec<&str> = Vec::new();
+                    if running {
+                        labels.extend(["Lap", "Stop"]);
+                    } else {
+                        labels.push(if has_progress { "Resume" } else { "Start" });
+                        if has_progress {
+                            labels.push("Reset");
+                        }
+                    }
+                    let spacing = 8.0;
+                    let total: f32 = labels
+                        .iter()
+                        .map(|label| button_width(ui, label, ButtonSize::Md))
+                        .sum::<f32>()
+                        + spacing * labels.len().saturating_sub(1) as f32;
+                    centered_row(ui, total, |ui| {
+                        ui.spacing_mut().item_spacing.x = spacing;
+                        if running {
                             if widgets::button(ui, p, "Lap", ButtonVariant::Default, ButtonSize::Md)
                                 .clicked()
                             {
@@ -141,22 +332,18 @@ impl UntamoApp {
                                 self.stopwatch.stop();
                             }
                         } else {
-                            let label = if elapsed > 0 || !self.stopwatch.laps.is_empty() {
-                                "Resume"
-                            } else {
-                                "Start"
-                            };
+                            let label = if has_progress { "Resume" } else { "Start" };
                             if widgets::button(ui, p, label, ButtonVariant::Success, ButtonSize::Md)
                                 .clicked()
                             {
                                 self.stopwatch.start();
                             }
-                            if (elapsed > 0 || !self.stopwatch.laps.is_empty())
+                            if has_progress
                                 && widgets::button(
                                     ui,
                                     p,
                                     "Reset",
-                                    ButtonVariant::Default,
+                                    ButtonVariant::Outline,
                                     ButtonSize::Md,
                                 )
                                 .clicked()
@@ -165,62 +352,69 @@ impl UntamoApp {
                             }
                         }
                     });
-                });
-                ui.add_space(12.0);
+                    ui.add_space(12.0);
 
-                ui.horizontal(|ui| {
-                    let input_width = (width - 110.0).max(140.0);
-                    widgets::text_input(
-                        ui,
-                        p,
-                        &mut self.stopwatch.title,
-                        &default_timer_title(),
-                        false,
-                        input_width,
-                    );
-                    let can_save = !self.stopwatch.running && elapsed > 0;
-                    if ui
-                        .add_enabled_ui(can_save, |ui| {
-                            widgets::button(ui, p, "Save", ButtonVariant::Primary, ButtonSize::Md)
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        let title = if self.stopwatch.title.trim().is_empty() {
-                            default_timer_title()
-                        } else {
-                            self.stopwatch.title.trim().to_owned()
-                        };
-                        let mut timer = Timer::new_stopwatch(
-                            title,
-                            self.stopwatch.laps.clone(),
-                            Local::now().timestamp_millis(),
+                    let save_width = button_width(ui, "Save", ButtonSize::Md);
+                    let spacing = 8.0;
+                    let input_width = (ui.available_width() - save_width - spacing).max(100.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = spacing;
+                        widgets::text_input(
+                            ui,
+                            p,
+                            &mut self.stopwatch.title,
+                            "Session title",
+                            false,
+                            input_width,
                         );
-                        if timer.laps.is_empty() {
-                            timer.laps.push(elapsed);
+                        let can_save = !self.stopwatch.running && elapsed > 0;
+                        if ui
+                            .add_enabled_ui(can_save, |ui| {
+                                widgets::button(
+                                    ui,
+                                    p,
+                                    "Save",
+                                    ButtonVariant::Primary,
+                                    ButtonSize::Md,
+                                )
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            let title = if self.stopwatch.title.trim().is_empty() {
+                                default_timer_title()
+                            } else {
+                                self.stopwatch.title.trim().to_owned()
+                            };
+                            let mut timer = Timer::new_stopwatch(
+                                title,
+                                self.stopwatch.laps.clone(),
+                                Local::now().timestamp_millis(),
+                            );
+                            if timer.laps.is_empty() {
+                                timer.laps.push(elapsed);
+                            }
+                            action = Some(TimerAction::Create(timer));
+                            self.stopwatch.reset();
                         }
-                        action = Some(TimerAction::Create(timer));
-                        self.stopwatch.reset();
-                    }
+                    });
                 });
-                ui.add_space(8.0);
-                widgets::divider(ui, p);
-                ui.add_space(8.0);
 
-                ui.vertical_centered(|ui| {
+                ui.add_space(12.0);
+                widgets::card(ui, p, width, |ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.label(
                         RichText::new("Current Laps")
                             .font(theme::semibold_font(16.0))
                             .color(p.base_content),
                     );
-                });
-                if self.stopwatch.laps.is_empty() {
-                    widgets::hint(ui, p, "Tap Lap while running to record split times.");
-                } else {
-                    let laps = self.stopwatch.laps.clone();
-                    for (index, lap) in laps.iter().enumerate().rev() {
-                        let split = lap_split(&laps, index);
-                        widgets::card(ui, p, width, |ui| {
+                    ui.add_space(4.0);
+                    if self.stopwatch.laps.is_empty() {
+                        widgets::hint(ui, p, "Tap Lap while running to record split times.");
+                    } else {
+                        let laps = self.stopwatch.laps.clone();
+                        for (index, lap) in laps.iter().enumerate().rev() {
+                            let split = lap_split(&laps, index);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!("Lap {}", index + 1))
@@ -239,20 +433,14 @@ impl UntamoApp {
                                     );
                                 });
                             });
-                        });
-                        ui.add_space(4.0);
+                            if index > 0 {
+                                ui.add_space(4.0);
+                            }
+                        }
                     }
-                }
-                ui.add_space(8.0);
-                widgets::divider(ui, p);
-                ui.add_space(8.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("Saved Stopwatch Sessions")
-                            .font(theme::semibold_font(16.0))
-                            .color(p.base_content),
-                    );
                 });
+
+                ui.add_space(12.0);
                 let saved: Vec<Timer> = self
                     .state
                     .timers
@@ -260,14 +448,55 @@ impl UntamoApp {
                     .filter(|timer| timer.kind == TimerKind::Stopwatch)
                     .cloned()
                     .collect();
-                if saved.is_empty() {
-                    widgets::hint(ui, p, "No saved stopwatch sessions yet.");
-                } else {
-                    for timer in saved {
-                        let total = timer.laps.last().copied().unwrap_or(0);
-                        widgets::card(ui, p, width, |ui| {
+                widgets::card(ui, p, width, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.label(
+                        RichText::new("Saved Stopwatch Sessions")
+                            .font(theme::semibold_font(16.0))
+                            .color(p.base_content),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.add_enabled_ui(!saved.is_empty(), |ui| {
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Export CSV",
+                                ButtonVariant::Outline,
+                                ButtonSize::Xs,
+                            )
+                            .clicked()
+                            {
+                                export = Some(StopwatchExport::Csv);
+                            }
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Export XLSX",
+                                ButtonVariant::Outline,
+                                ButtonSize::Xs,
+                            )
+                            .clicked()
+                            {
+                                export = Some(StopwatchExport::Xlsx);
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    if saved.is_empty() {
+                        widgets::hint(ui, p, "No saved stopwatch sessions yet.");
+                    } else {
+                        for timer in saved {
+                            let total = timer.laps.last().copied().unwrap_or(0);
+                            let load_width = button_width(ui, "Load", ButtonSize::Xs);
+                            let delete_width = button_width(ui, "Delete", ButtonSize::Xs);
+                            let buttons_width = load_width + delete_width + 6.0;
+                            let info_width = (ui.available_width() - buttons_width - 8.0).max(80.0);
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
                                 ui.vertical(|ui| {
+                                    ui.set_width(info_width);
                                     ui.label(
                                         RichText::new(if timer.title.trim().is_empty() {
                                             "Timer"
@@ -287,39 +516,56 @@ impl UntamoApp {
                                         ),
                                     );
                                 });
-                                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if widgets::button(
-                                        ui,
-                                        p,
-                                        "Delete",
-                                        ButtonVariant::Error,
-                                        ButtonSize::Xs,
-                                    )
-                                    .clicked()
-                                    {
-                                        action = Some(TimerAction::Delete(timer.id.clone()));
-                                    }
-                                    if widgets::button(
-                                        ui,
-                                        p,
-                                        "Load",
-                                        ButtonVariant::Default,
-                                        ButtonSize::Xs,
-                                    )
-                                    .clicked()
-                                    {
-                                        load_timer = Some(timer.clone());
-                                    }
-                                });
+                                if widgets::button(
+                                    ui,
+                                    p,
+                                    "Load",
+                                    ButtonVariant::Outline,
+                                    ButtonSize::Xs,
+                                )
+                                .clicked()
+                                {
+                                    load_timer = Some(timer.clone());
+                                }
+                                if widgets::button(
+                                    ui,
+                                    p,
+                                    "Delete",
+                                    ButtonVariant::Error,
+                                    ButtonSize::Xs,
+                                )
+                                .clicked()
+                                {
+                                    action = Some(TimerAction::Delete(timer.id.clone()));
+                                }
                             });
-                        });
-                        ui.add_space(4.0);
+                            ui.add_space(6.0);
+                        }
                     }
-                }
+                });
             },
         );
         if let Some(timer) = load_timer {
             self.stopwatch.load(&timer);
+        }
+        if let Some(export) = export {
+            let timers: Vec<Timer> = self
+                .state
+                .timers
+                .iter()
+                .filter(|timer| timer.kind == TimerKind::Stopwatch)
+                .cloned()
+                .collect();
+            match export {
+                StopwatchExport::Csv => {
+                    let csv = untamo_core::domain::stopwatch_csv(&timers);
+                    self.save_export_file("untamo-stopwatch.csv", csv.as_bytes());
+                }
+                StopwatchExport::Xlsx => {
+                    let bytes = untamo_core::domain::stopwatch_xlsx(&timers);
+                    self.save_export_file("untamo-stopwatch.xlsx", &bytes);
+                }
+            }
         }
         if let Some(action) = action {
             match action {
@@ -336,6 +582,8 @@ impl UntamoApp {
         }
         let width = ui.available_width().min(720.0);
         let now = Local::now().timestamp_millis();
+        self.timer_editor
+            .init_devices(self.state.current_device.as_deref());
         let mut action: Option<TimerAction> = None;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 0.0),
@@ -352,38 +600,72 @@ impl UntamoApp {
                             .color(p.base_content),
                     );
                     ui.add_space(6.0);
+                    let input_width = ui.available_width();
                     widgets::text_input(
                         ui,
                         p,
                         &mut self.timer_editor.title,
                         "Timer title (optional)",
                         false,
-                        (width - 40.0).max(140.0),
+                        input_width,
                     );
                     ui.add_space(8.0);
-                    ui.vertical_centered(|ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            spinbox(ui, p, "Hours", &mut self.timer_editor.hours, 99);
-                            ui.label(
-                                RichText::new(":")
-                                    .font(theme::bold_font(22.0))
-                                    .color(p.muted_text()),
-                            );
-                            spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59);
-                            ui.label(
-                                RichText::new(":")
-                                    .font(theme::bold_font(22.0))
-                                    .color(p.muted_text()),
-                            );
-                            spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59);
-                        });
+                    let spin_width = 46.0;
+                    let colon_width = text_width(ui, ":", theme::bold_font(22.0));
+                    let spacing = 6.0;
+                    let total = spin_width * 3.0 + colon_width * 2.0 + spacing * 4.0;
+                    centered_row(ui, total, |ui| {
+                        ui.spacing_mut().item_spacing.x = spacing;
+                        spinbox(ui, p, "Hours", &mut self.timer_editor.hours, 99);
+                        ui.label(
+                            RichText::new(":")
+                                .font(theme::bold_font(22.0))
+                                .color(p.muted_text()),
+                        );
+                        spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59);
+                        ui.label(
+                            RichText::new(":")
+                                .font(theme::bold_font(22.0))
+                                .color(p.muted_text()),
+                        );
+                        spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59);
                     });
                     ui.add_space(8.0);
+                    widgets::label_bold(ui, p, "Devices");
+                    let mut devices_to_toggle: Option<String> = None;
+                    for device in &self.state.devices {
+                        let mut checked = self.timer_editor.devices.contains(&device.id);
+                        ui.horizontal(|ui| {
+                            if widgets::checkbox(ui, p, &mut checked, true).changed() {
+                                devices_to_toggle = Some(device.id.clone());
+                            }
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} ({})",
+                                    device.device_name, device.device_type
+                                ))
+                                .font(theme::regular_font(14.0))
+                                .color(p.base_content),
+                            );
+                        });
+                    }
+                    if let Some(id) = devices_to_toggle {
+                        self.timer_editor.devices_initialized = true;
+                        if let Some(pos) = self.timer_editor.devices.iter().position(|d| d == &id) {
+                            self.timer_editor.devices.remove(pos);
+                        } else {
+                            self.timer_editor.devices.push(id);
+                        }
+                    }
+                    if self.timer_editor.devices.is_empty() {
+                        widgets::hint(ui, p, "Select at least one device for this timer.");
+                    }
+                    ui.add_space(8.0);
                     let duration_ms = self.timer_editor.duration_ms();
+                    let can_start = duration_ms > 0 && !self.timer_editor.devices.is_empty();
                     ui.vertical_centered(|ui| {
                         if ui
-                            .add_enabled_ui(duration_ms > 0, |ui| {
+                            .add_enabled_ui(can_start, |ui| {
                                 widgets::button(
                                     ui,
                                     p,
@@ -400,12 +682,13 @@ impl UntamoApp {
                             } else {
                                 self.timer_editor.title.trim().to_owned()
                             };
-                            let timer = Timer::new_countdown(
+                            let mut timer = Timer::new_countdown(
                                 title,
                                 duration_ms,
                                 true,
                                 Local::now().timestamp_millis(),
                             );
+                            timer.devices = self.timer_editor.devices.clone();
                             action = Some(TimerAction::Create(timer));
                             self.timer_editor.title.clear();
                         }
@@ -425,89 +708,36 @@ impl UntamoApp {
                 for timer in countdowns {
                     let remaining = timer.remaining_at(now);
                     let finished = !timer.running && remaining == 0 && timer.duration_ms > 0;
+                    let device_names = timer_device_names(&timer, &self.state.devices);
                     widgets::card(ui, p, width, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new(if timer.title.trim().is_empty() {
-                                        "Timer"
-                                    } else {
-                                        timer.title.as_str()
-                                    })
-                                    .font(theme::semibold_font(15.0))
-                                    .color(p.base_content),
-                                );
-                                ui.label(
-                                    RichText::new(if finished {
-                                        "Finished".to_owned()
-                                    } else if timer.running {
-                                        format!("{} remaining", format_countdown(remaining))
-                                    } else {
-                                        format!("Paused · {}", format_countdown(remaining))
-                                    })
-                                    .font(theme::bold_font(26.0))
-                                    .color(if finished {
-                                        p.error
-                                    } else {
-                                        p.base_content
-                                    }),
-                                );
+                        let narrow = ui.available_width() < 460.0;
+                        if narrow {
+                            timer_info(ui, p, &timer, remaining, finished, &device_names);
+                            ui.add_space(8.0);
+                            timer_action_buttons(ui, p, &timer, remaining, now, &mut action);
+                        } else {
+                            let mut labels: Vec<&str> = vec!["Delete", "Reset"];
+                            if timer.running {
+                                labels.push("Pause");
+                            } else if remaining > 0 {
+                                labels.push("Resume");
+                            }
+                            let actions_width = labels
+                                .iter()
+                                .map(|label| button_width(ui, label, ButtonSize::Xs))
+                                .sum::<f32>()
+                                + 6.0 * labels.len().saturating_sub(1) as f32;
+                            let info_width =
+                                (ui.available_width() - actions_width - 12.0).max(120.0);
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_width(info_width);
+                                    timer_info(ui, p, &timer, remaining, finished, &device_names);
+                                });
+                                timer_action_buttons(ui, p, &timer, remaining, now, &mut action);
                             });
-                            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                                if widgets::button(
-                                    ui,
-                                    p,
-                                    "Delete",
-                                    ButtonVariant::Error,
-                                    ButtonSize::Xs,
-                                )
-                                .clicked()
-                                {
-                                    action = Some(TimerAction::Delete(timer.id.clone()));
-                                }
-                                if widgets::button(
-                                    ui,
-                                    p,
-                                    "Reset",
-                                    ButtonVariant::Default,
-                                    ButtonSize::Xs,
-                                )
-                                .clicked()
-                                {
-                                    let mut next = timer.clone();
-                                    next.reset_at(now);
-                                    action = Some(TimerAction::Update(next));
-                                }
-                                if timer.running {
-                                    if widgets::button(
-                                        ui,
-                                        p,
-                                        "Pause",
-                                        ButtonVariant::Default,
-                                        ButtonSize::Xs,
-                                    )
-                                    .clicked()
-                                    {
-                                        let mut next = timer.clone();
-                                        next.pause_at(now);
-                                        action = Some(TimerAction::Update(next));
-                                    }
-                                } else if remaining > 0
-                                    && widgets::button(
-                                        ui,
-                                        p,
-                                        "Resume",
-                                        ButtonVariant::Success,
-                                        ButtonSize::Xs,
-                                    )
-                                    .clicked()
-                                {
-                                    let mut next = timer.clone();
-                                    next.resume_at(now);
-                                    action = Some(TimerAction::Update(next));
-                                }
-                            });
-                        });
+                        }
+                        ui.add_space(8.0);
                         let bar_width = ui.available_width();
                         let (rect, _) =
                             ui.allocate_exact_size(vec2(bar_width, 8.0), Sense::hover());
@@ -528,7 +758,7 @@ impl UntamoApp {
                             );
                         }
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                 }
             },
         );
@@ -542,23 +772,112 @@ impl UntamoApp {
     }
 }
 
-fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64) {
-    ui.vertical_centered(|ui| {
-        if widgets::button(ui, p, "+", ButtonVariant::Default, ButtonSize::Xs).clicked() {
-            *value = (*value + 1).min(max);
+fn timer_info(
+    ui: &mut Ui,
+    p: &Palette,
+    timer: &Timer,
+    remaining: u64,
+    finished: bool,
+    device_names: &str,
+) {
+    ui.label(
+        RichText::new(if timer.title.trim().is_empty() {
+            "Timer"
+        } else {
+            timer.title.as_str()
+        })
+        .font(theme::semibold_font(15.0))
+        .color(p.base_content),
+    );
+    widgets::small(ui, p, format!("Devices: {device_names}"));
+    ui.label(
+        RichText::new(if finished {
+            "Finished".to_owned()
+        } else if timer.running {
+            format!("{} remaining", format_countdown(remaining))
+        } else {
+            format!("Paused · {}", format_countdown(remaining))
+        })
+        .font(theme::bold_font(26.0))
+        .color(if finished { p.error } else { p.base_content }),
+    );
+}
+
+fn timer_action_buttons(
+    ui: &mut Ui,
+    p: &Palette,
+    timer: &Timer,
+    remaining: u64,
+    now: i64,
+    action: &mut Option<TimerAction>,
+) {
+    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if widgets::button(ui, p, "Delete", ButtonVariant::Error, ButtonSize::Xs).clicked() {
+            *action = Some(TimerAction::Delete(timer.id.clone()));
         }
-        ui.label(
-            RichText::new(format!("{:02}", *value))
-                .font(theme::semibold_font(22.0))
-                .color(p.base_content),
-        );
-        if widgets::button(ui, p, "-", ButtonVariant::Default, ButtonSize::Xs).clicked() {
-            *value = value.saturating_sub(1);
+        if widgets::button(ui, p, "Reset", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
+            let mut next = timer.clone();
+            next.reset_at(now);
+            *action = Some(TimerAction::Update(next));
         }
-        ui.label(
-            RichText::new(label)
-                .font(theme::regular_font(11.0))
-                .color(p.muted_text()),
-        );
+        if timer.running {
+            if widgets::button(ui, p, "Pause", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
+                let mut next = timer.clone();
+                next.pause_at(now);
+                *action = Some(TimerAction::Update(next));
+            }
+        } else if remaining > 0
+            && widgets::button(ui, p, "Resume", ButtonVariant::Success, ButtonSize::Xs).clicked()
+        {
+            let mut next = timer.clone();
+            next.resume_at(now);
+            *action = Some(TimerAction::Update(next));
+        }
     });
+}
+
+fn spinbox(ui: &mut Ui, p: &Palette, label: &str, value: &mut u64, max: u64) {
+    ui.allocate_ui_with_layout(
+        vec2(46.0, 116.0),
+        Layout::top_down(egui::Align::Center),
+        |ui| {
+            ui.set_width(46.0);
+            if widgets::button(ui, p, "+", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
+                *value = (*value + 1).min(max);
+            }
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(format!("{:02}", *value))
+                    .font(theme::semibold_font(22.0))
+                    .color(p.base_content),
+            );
+            ui.add_space(2.0);
+            if widgets::button(ui, p, "-", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
+                *value = value.saturating_sub(1);
+            }
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(label)
+                    .font(theme::regular_font(11.0))
+                    .color(p.muted_text()),
+            );
+        },
+    );
+}
+
+fn timer_device_names(timer: &Timer, devices: &[Device]) -> String {
+    if timer.devices.is_empty() {
+        return "All devices".to_owned();
+    }
+    let names: Vec<String> = devices
+        .iter()
+        .filter(|device| timer.devices.contains(&device.id))
+        .map(|device| device.device_name.clone())
+        .collect();
+    if names.is_empty() {
+        "Unknown device".to_owned()
+    } else {
+        names.join(", ")
+    }
 }

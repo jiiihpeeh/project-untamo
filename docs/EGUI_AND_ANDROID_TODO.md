@@ -201,7 +201,9 @@ sender (disabled unless configured).
   original `old_experiments/front/` parity baseline: saved stopwatch sessions
   and countdown timer state sync through the backend timer API (`/api/timers`,
   `/api/timer`, `/api/timer/{id}`) and WebSocket `timerAdd`/`timerUpdate`/
-  `timerDelete` broadcasts.
+  `timerDelete` broadcasts. Timers carry a `devices` selection and show a
+  finished-timer popup; stopwatch sessions export as CSV or XLSX (local writer
+  in egui, frontend CSV and `/api/stopwatch/export.xlsx` in web).
 - No MongoDB support (already dropped in `backend/`).
 - No web/WASM egui build required.
 - No push for the web or desktop frontends; they keep their existing

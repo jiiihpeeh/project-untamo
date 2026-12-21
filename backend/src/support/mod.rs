@@ -4,6 +4,7 @@ pub mod captcha;
 pub mod password;
 pub mod strength;
 pub mod token;
+pub mod xlsx;
 
 pub fn now_ms() -> i64 {
     laravel::now().timestamp().as_millisecond()

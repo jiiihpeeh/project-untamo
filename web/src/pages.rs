@@ -715,6 +715,14 @@ fn TimerSpinbox(label: &'static str, field: &'static str, max: u64) -> impl Into
 #[component]
 pub fn StopwatchPage() -> impl IntoView {
     let store = expect_context::<Store>();
+    let has_saved = move || {
+        store.data.with(|data| {
+            data.state
+                .timers
+                .iter()
+                .any(|timer| timer.kind == TimerKind::Stopwatch)
+        })
+    };
 
     view! {
         <div class="mx-auto w-full max-w-2xl px-4 py-4">
@@ -821,7 +829,21 @@ pub fn StopwatchPage() -> impl IntoView {
 
             <div class="card bg-base-200 shadow-sm mb-8">
                 <div class="card-body">
-                    <h2 class="font-semibold text-base">"Saved Stopwatch Sessions"</h2>
+                    <div class="flex items-center justify-between gap-2 mb-2" style="flex-wrap: wrap;">
+                        <h2 class="font-semibold text-base">"Saved Stopwatch Sessions"</h2>
+                        <div class="flex gap-1">
+                            <button class="btn btn-xs"
+                                disabled=move || !has_saved()
+                                on:click=move |_| store.export_stopwatch_csv()>
+                                "Export CSV"
+                            </button>
+                            <button class="btn btn-xs"
+                                disabled=move || !has_saved()
+                                on:click=move |_| store.export_stopwatch_xlsx()>
+                                "Export XLSX"
+                            </button>
+                        </div>
+                    </div>
                     {move || {
                         let timers: Vec<Timer> = store.data.with(|data| {
                             data.state
@@ -889,20 +911,75 @@ pub fn TimersPage() -> impl IntoView {
                         <span class="text-2xl font-bold opacity-60">":"</span>
                         <TimerSpinbox label="Seconds" field="seconds" max=59 />
                     </div>
+                    <div>
+                        <div class="label"><span class="label-text">"Devices"</span></div>
+                        <div class="overflow-x-auto">
+                            <table class="table table-sm">
+                                <thead>
+                                    <tr><th>"Device"</th><th>"Type"</th></tr>
+                                </thead>
+                                <tbody>
+                                    {move || {
+                                        let devices = store.data.with(|data| data.state.devices.clone());
+                                        let selected = store.data.with(|data| data.timer_editor.devices.clone());
+                                        devices.into_iter().map(|device| {
+                                            let id = device.id.clone();
+                                            let checked = selected.contains(&device.id);
+                                            let device_type = device.device_type;
+                                            view! {
+                                                <tr>
+                                                    <td>
+                                                        <label class="flex items-center gap-2 cursor-pointer">
+                                                            <input type="checkbox" class="checkbox checkbox-sm"
+                                                                prop:checked=checked
+                                                                on:change=move |_| {
+                                                                    store.data.update(|data| {
+                                                                        data.timer_editor.devices_initialized = true;
+                                                                        if let Some(index) = data.timer_editor.devices.iter().position(|item| item == &id) {
+                                                                            data.timer_editor.devices.remove(index);
+                                                                        } else {
+                                                                            data.timer_editor.devices.push(id.clone());
+                                                                        }
+                                                                    });
+                                                                } />
+                                                            <span class="flex items-center gap-1">
+                                                                {device.device_name.clone()}
+                                                                <DeviceIcon device=device_type size=15 />
+                                                            </span>
+                                                        </label>
+                                                    </td>
+                                                    <td>{device_type.as_str()}</td>
+                                                </tr>
+                                            }
+                                        }).collect_view()
+                                    }}
+                                </tbody>
+                            </table>
+                        </div>
+                        {move || store.data.with(|data| {
+                            (data.timer_editor.devices.is_empty()).then(|| view! {
+                                <p class="text-xs opacity-60 mt-1">"Select at least one device for this timer."</p>
+                            })
+                        })}
+                    </div>
                     <button class="btn btn-success"
-                        disabled=move || store.data.with(|data| data.timer_editor.duration_ms() == 0)
+                        disabled=move || store.data.with(|data| {
+                            data.timer_editor.duration_ms() == 0 || data.timer_editor.devices.is_empty()
+                        })
                         on:click=move |_| {
                             let now = js_sys::Date::now() as i64;
-                            let (title, duration) = store.data.with(|data| {
+                            let (title, duration, devices) = store.data.with(|data| {
                                 let title = if data.timer_editor.title.trim().is_empty() {
                                     format!("Timer {}", Local::now().format("%Y-%m-%d %H:%M"))
                                 } else {
                                     data.timer_editor.title.trim().to_owned()
                                 };
-                                (title, data.timer_editor.duration_ms())
+                                (title, data.timer_editor.duration_ms(), data.timer_editor.devices.clone())
                             });
-                            if duration > 0 {
-                                store.create_timer(Timer::new_countdown(title, duration, true, now));
+                            if duration > 0 && !devices.is_empty() {
+                                let mut timer = Timer::new_countdown(title, duration, true, now);
+                                timer.devices = devices;
+                                store.create_timer(timer);
                                 store.data.update(|data| data.timer_editor.title.clear());
                             }
                         }>
@@ -950,12 +1027,19 @@ pub fn TimersPage() -> impl IntoView {
                                 let pause_timer = timer.clone();
                                 let resume_timer = timer.clone();
                                 let reset_timer = timer.clone();
+                                let devices = store.data.with(|data| data.state.devices.clone());
+                                let device_names = if timer.devices.is_empty() {
+                                    "All devices".to_owned()
+                                } else {
+                                    map_devices(&devices, &timer.devices)
+                                };
                                 view! {
                                     <div class="card bg-base-200 shadow-sm">
                                         <div class="card-body gap-2">
                                             <div class="flex items-center justify-between gap-2">
                                                 <div>
                                                     <div class="font-semibold text-sm">{title}</div>
+                                                    <div class="text-xs opacity-60">{format!("Devices: {device_names}")}</div>
                                                     <div class=move || if finished { "text-2xl font-bold text-error" } else { "text-2xl font-bold" }>
                                                         {status}
                                                     </div>

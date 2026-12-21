@@ -71,6 +71,7 @@ fn App() -> impl IntoView {
                 }}
             </main>
             <ModalHost />
+            <TimerFinishedPop />
             <ToastHost />
         </div>
     }
@@ -454,6 +455,47 @@ fn AlarmPop() -> impl IntoView {
                         {move || format!("Alarms for {} on {}", screen_name(), device_name())}
                     </div>
                     {body}
+                </div>
+            })
+        }}
+    }
+}
+
+#[component]
+fn TimerFinishedPop() -> impl IntoView {
+    let store = expect_context::<Store>();
+    view! {
+        {move || {
+            let timer = store.data.with(|data| data.finished_timers.first().cloned())?;
+            let title = if timer.title.trim().is_empty() {
+                "Timer".to_owned()
+            } else {
+                timer.title.clone()
+            };
+            let duration = untamo_core::domain::format_countdown(timer.duration_ms);
+            Some(view! {
+                <div class="timer-finished-backdrop" role="presentation">
+                    <div class="timer-finished-card bg-base-100 rounded-box shadow-xl border border-base-300"
+                        role="dialog" aria-modal="true" aria-label="Timer finished">
+                        <div class="timer-finished-icon">
+                            <LucideIcon icon=Icon::Timer size=42 />
+                        </div>
+                        <div class="text-xs font-semibold uppercase tracking-wide opacity-60">
+                            "Timer finished"
+                        </div>
+                        <div class="text-2xl font-bold text-center break-words">{title}</div>
+                        <div class="text-sm opacity-60">{format!("Time is up · {duration}")}</div>
+                        <div class="flex items-center justify-center gap-2 mt-2">
+                            <button class="btn btn-sm"
+                                on:click=move |_| store.restart_finished_timer()>
+                                "Restart"
+                            </button>
+                            <button class="btn btn-primary btn-sm"
+                                on:click=move |_| store.dismiss_finished_timer()>
+                                "Dismiss"
+                            </button>
+                        </div>
+                    </div>
                 </div>
             })
         }}

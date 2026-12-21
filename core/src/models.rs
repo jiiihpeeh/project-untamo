@@ -246,6 +246,8 @@ pub struct Timer {
     pub running: bool,
     pub ends_at: i64,
     pub updated: i64,
+    #[serde(default)]
+    pub devices: Vec<String>,
 }
 
 impl Timer {
@@ -285,6 +287,11 @@ impl Timer {
 
     pub fn is_countdown(&self) -> bool {
         self.kind == TimerKind::Countdown
+    }
+
+    pub fn applies_to(&self, current_device: Option<&str>) -> bool {
+        self.devices.is_empty()
+            || current_device.is_some_and(|id| self.devices.iter().any(|device| device == id))
     }
 
     pub fn remaining_at(&self, now_ms: i64) -> u64 {

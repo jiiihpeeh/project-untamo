@@ -8,7 +8,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use untamo_core::PersistedState;
 use untamo_core::models::{
-    AdminUser, Alarm, AlarmCases, ColorMode, Device, DeviceType, OwnerConfig, SessionStatus,
+    AdminUser, Alarm, AlarmCases, ColorMode, Device, DeviceType, OwnerConfig, SessionStatus, Timer,
     UserInfo,
 };
 
@@ -684,4 +684,79 @@ fn alarm_pop_toggles_and_closes_on_outside_click() {
     harness.get_by_label("Alarms").click();
     harness.run();
     assert!(!app_slot.borrow().as_ref().unwrap().alarm_pop);
+}
+
+#[test]
+fn snapshot_stopwatch_light_desktop() {
+    let state = with_alarms(base_state(ColorMode::Light));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Stopwatch;
+            app.stopwatch.elapsed_ms = 61_230;
+            app.stopwatch.laps = vec![12_340, 61_230];
+            app.stopwatch.title = "Morning Run".to_owned();
+        },
+        egui::vec2(900.0, 700.0),
+        "stopwatch_light_desktop",
+    );
+}
+
+#[test]
+fn snapshot_timers_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Timers;
+            app.timer_editor.title = "Tea".to_owned();
+            app.timer_editor.minutes = 5;
+            let now = Local::now().timestamp_millis();
+            let mut timer = Timer::new_countdown("Tea", 300_000, false, now);
+            timer.remaining_ms = 120_000;
+            timer.devices = vec!["dev-desktop".to_owned()];
+            app.state.timers = vec![timer];
+        },
+        egui::vec2(390.0, 844.0),
+        "timers_dark_mobile",
+    );
+}
+
+#[test]
+fn snapshot_stopwatch_saved_light_desktop() {
+    let mut state = with_alarms(base_state(ColorMode::Light));
+    let mut timer = Timer::new_stopwatch("Morning Run", vec![12_340, 61_230], 1_735_000_000_000);
+    timer.id = "stopwatch-saved".to_owned();
+    state.timers = vec![timer];
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Stopwatch;
+        },
+        egui::vec2(900.0, 900.0),
+        "stopwatch_saved_light_desktop",
+    );
+}
+
+#[test]
+fn snapshot_timer_finished_dark_mobile() {
+    let state = with_alarms(base_state(ColorMode::Dark));
+    render_snapshot(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Timers;
+            let now = Local::now().timestamp_millis();
+            let mut timer = Timer::new_countdown("Tea", 300_000, false, now);
+            timer.remaining_ms = 0;
+            timer.devices = vec!["dev-desktop".to_owned()];
+            app.state.timers = vec![timer.clone()];
+            app.finished_timers = vec![timer];
+        },
+        egui::vec2(390.0, 844.0),
+        "timer_finished_dark_mobile",
+    );
 }

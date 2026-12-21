@@ -216,6 +216,7 @@ pub struct UntamoApp {
     pub(crate) alarm_pop: bool,
     pub(crate) stopwatch: StopwatchUi,
     pub(crate) timer_editor: TimerEditorUi,
+    pub(crate) finished_timers: Vec<Timer>,
     pub(crate) alarm_link_rect: Option<egui::Rect>,
     pub(crate) logo_anim_until: Option<f32>,
     pub(crate) logo_anim_start: Option<f32>,
@@ -344,6 +345,7 @@ impl UntamoApp {
             alarm_pop: false,
             stopwatch: StopwatchUi::default(),
             timer_editor: TimerEditorUi::default(),
+            finished_timers: Vec::new(),
             alarm_link_rect: None,
             logo_anim_until: None,
             logo_anim_start: None,
@@ -611,6 +613,7 @@ impl UntamoApp {
                 let _ = fs::remove_dir_all(&self.audio_dir);
                 self.scheduled_alarm = None;
                 self.ringing_alarm = None;
+                self.finished_timers.clear();
                 self.task = TaskUi::default();
                 self.stop_qr_camera();
                 self.qr = QrUi::default();
@@ -643,6 +646,7 @@ impl UntamoApp {
         let _ = fs::remove_dir_all(&self.audio_dir);
         self.scheduled_alarm = None;
         self.ringing_alarm = None;
+        self.finished_timers.clear();
         self.task = TaskUi::default();
         self.stop_qr_camera();
         self.qr = QrUi::default();
@@ -1133,6 +1137,7 @@ impl UntamoApp {
                 "timerDelete" => {
                     if let Ok(id) = serde_json::from_value::<String>(envelope.data) {
                         self.state.timers.retain(|timer| timer.id != id);
+                        self.finished_timers.retain(|timer| timer.id != id);
                         self.save();
                     }
                 }
@@ -1171,6 +1176,7 @@ impl UntamoApp {
                     self.session = SessionStatus::NotValid;
                     self.state.clear_session();
                     self.stop_ws();
+                    self.finished_timers.clear();
                     self.reset_push_on_session_end();
                     self.save();
                     self.redirect(Route::Login);
@@ -1228,6 +1234,7 @@ impl UntamoApp {
                     self.session = SessionStatus::NotValid;
                     self.state.clear_session();
                     self.stop_ws();
+                    self.finished_timers.clear();
                     self.reset_push_on_session_end();
                     self.save();
                     self.redirect(Route::Login);
@@ -1546,6 +1553,10 @@ impl UntamoApp {
             AppEvent::TimerDeleted { id, result } => match result {
                 Ok(_) => {
                     self.state.timers.retain(|timer| timer.id != id);
+                    self.finished_timers.retain(|timer| timer.id != id);
+                    if self.finished_timers.is_empty() {
+                        self.stop_audio();
+                    }
                     self.save();
                     self.notify(ToastKind::Success, "Timer", "Timer deleted");
                 }
@@ -2319,6 +2330,7 @@ impl UntamoApp {
 
     fn draw_overlays(&mut self, ctx: &Context, p: &Palette) {
         self.show_alarm_pop(ctx, p);
+        self.show_timer_finished_pop(ctx, p);
         self.show_admin_pop(ctx, p);
         self.show_settings_modal(ctx, p);
         self.show_color_modal(ctx, p);
@@ -2635,6 +2647,7 @@ impl UntamoApp {
             alarm_pop: false,
             stopwatch: StopwatchUi::default(),
             timer_editor: TimerEditorUi::default(),
+            finished_timers: Vec::new(),
             alarm_link_rect: None,
             logo_anim_until: None,
             logo_anim_start: None,

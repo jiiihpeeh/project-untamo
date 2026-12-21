@@ -26,6 +26,8 @@ pub struct Timer {
     pub ends_at: i64,
     #[column("Updated")]
     pub updated: i64,
+    #[column("Devices")]
+    pub devices: String,
 }
 
 pub fn default_timer_kind() -> String {
@@ -46,6 +48,7 @@ pub struct TimerOut {
     pub running: bool,
     pub ends_at: i64,
     pub updated: i64,
+    pub devices: Vec<String>,
 }
 
 impl Timer {
@@ -65,6 +68,7 @@ impl Timer {
             running: self.running,
             ends_at: self.ends_at,
             updated: self.updated,
+            devices: serde_json::from_str(&self.devices).unwrap_or_default(),
         }
     }
 }

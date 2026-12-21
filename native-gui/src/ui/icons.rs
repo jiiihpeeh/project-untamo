@@ -40,6 +40,7 @@ pub enum Icon {
     Spinner,
     Square,
     Tablet,
+    Timer,
     Trash2,
 }
 
@@ -72,6 +73,7 @@ impl Icon {
             Icon::Spinner => "spinner",
             Icon::Square => "square",
             Icon::Tablet => "tablet",
+            Icon::Timer => "timer",
             Icon::Trash2 => "trash-2",
         }
     }
@@ -104,6 +106,7 @@ impl Icon {
             Icon::Spinner => include_str!("../../assets/icons/lucide/spinner.svg"),
             Icon::Square => include_str!("../../assets/icons/lucide/square.svg"),
             Icon::Tablet => include_str!("../../assets/icons/lucide/tablet.svg"),
+            Icon::Timer => include_str!("../../assets/icons/lucide/timer.svg"),
             Icon::Trash2 => include_str!("../../assets/icons/lucide/trash-2.svg"),
         }
     }

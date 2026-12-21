@@ -554,6 +554,10 @@ impl WebClient {
         .await
     }
 
+    pub async fn export_stopwatch_xlsx(&self) -> Result<Vec<u8>, ApiError> {
+        self.request_bytes("/api/stopwatch/export.xlsx").await
+    }
+
     pub async fn activation_captcha(&self) -> Result<Vec<u8>, ApiError> {
         self.request_bytes("/api/activation-captcha").await
     }

@@ -24,6 +24,7 @@ pub enum Icon {
     Cpu,
     LayoutGrid,
     Clock,
+    Timer,
     Smile,
 }
 
@@ -202,6 +203,14 @@ pub fn LucideIcon(icon: Icon, #[prop(optional, default = 16)] size: u32) -> impl
             <svg xmlns="http://www.w3.org/2000/svg" width=size.clone() height=size.clone() viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10" />
                 <path d="M12 6v6l4 2" />
+            </svg>
+        }
+        .into_any(),
+        Icon::Timer => view! {
+            <svg xmlns="http://www.w3.org/2000/svg" width=size.clone() height=size.clone() viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="10" x2="14" y1="2" y2="2" />
+                <line x1="12" x2="15" y1="14" y2="11" />
+                <circle cx="12" cy="14" r="8" />
             </svg>
         }
         .into_any(),

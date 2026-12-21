@@ -326,6 +326,8 @@ pub struct TimerEditorState {
     pub hours: u64,
     pub minutes: u64,
     pub seconds: u64,
+    pub devices: Vec<String>,
+    pub devices_initialized: bool,
 }
 
 impl Default for TimerEditorState {
@@ -335,6 +337,8 @@ impl Default for TimerEditorState {
             hours: 0,
             minutes: 5,
             seconds: 0,
+            devices: Vec::new(),
+            devices_initialized: false,
         }
     }
 }
@@ -343,6 +347,15 @@ impl TimerEditorState {
     pub fn duration_ms(&self) -> u64 {
         (self.hours.saturating_mul(3600) + self.minutes.saturating_mul(60) + self.seconds)
             .saturating_mul(1000)
+    }
+
+    pub fn init_devices(&mut self, current_device: Option<&str>) {
+        if !self.devices_initialized
+            && let Some(id) = current_device
+        {
+            self.devices_initialized = true;
+            self.devices.push(id.to_owned());
+        }
     }
 }
 
@@ -360,6 +373,7 @@ pub struct AppData {
     pub owner_config: Option<OwnerConfig>,
     pub audio_tracks: Vec<String>,
     pub ringing_alarm: Option<Alarm>,
+    pub finished_timers: Vec<Timer>,
     pub now: i64,
     pub toast_seq: u64,
 }
@@ -375,6 +389,38 @@ pub struct Store {
 
 fn now_ms() -> i64 {
     js_sys::Date::now() as i64
+}
+
+fn download_bytes(filename: &str, content_type: &str, bytes: &[u8]) {
+    let Some(window) = window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+    let parts = js_sys::Array::new();
+    let data = Uint8Array::from(bytes);
+    parts.push(&JsValue::from(data));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(content_type);
+    let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options) else {
+        return;
+    };
+    let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+        return;
+    };
+    if let Ok(element) = document.create_element("a")
+        && let Ok(anchor) = element.dyn_into::<web_sys::HtmlAnchorElement>()
+    {
+        anchor.set_href(&url);
+        anchor.set_download(filename);
+        if let Some(body) = document.body() {
+            let _ = body.append_child(&anchor);
+        }
+        anchor.click();
+        anchor.remove();
+    }
+    let _ = web_sys::Url::revoke_object_url(&url);
 }
 
 fn random_alnum(len: usize) -> String {
@@ -648,10 +694,12 @@ impl Store {
             SessionStatus::Validating
         };
         let editor = default_editor(&state);
+        let mut timer_editor = TimerEditorState::default();
+        timer_editor.init_devices(state.current_device.as_deref());
         let data = RwSignal::new(AppData {
             state,
             stopwatch: StopwatchState::default(),
-            timer_editor: TimerEditorState::default(),
+            timer_editor,
             session_status,
             toasts: Vec::new(),
             editor,
@@ -661,6 +709,7 @@ impl Store {
             owner_config: None,
             audio_tracks: Vec::new(),
             ringing_alarm: None,
+            finished_timers: Vec::new(),
             now: now_ms(),
             toast_seq: 0,
         });
@@ -879,6 +928,8 @@ impl Store {
             {
                 data.state.current_device = None;
             }
+            data.timer_editor
+                .init_devices(data.state.current_device.as_deref());
         });
         persist(*self);
     }
@@ -967,6 +1018,7 @@ impl Store {
             data.state.devices.clear();
             data.state.timers.clear();
             data.stopwatch.reset();
+            data.timer_editor = TimerEditorState::default();
             data.state.viewable_devices.clear();
             data.state.current_device = None;
             data.session_status = SessionStatus::NotValid;
@@ -975,6 +1027,7 @@ impl Store {
             data.admin_users.clear();
             data.audio_tracks.clear();
             data.ringing_alarm = None;
+            data.finished_timers.clear();
         });
         stop_audio();
         persist(*self);
@@ -1128,6 +1181,7 @@ impl Store {
                 data.state.ws_register = format!("{}/register-check", data.state.ws_address);
                 data.session_status = SessionStatus::NotValid;
                 data.ringing_alarm = None;
+                data.finished_timers.clear();
             });
             store.modal.set(None);
             store.disconnect_action_socket();
@@ -1416,8 +1470,11 @@ impl Store {
     }
 
     pub fn set_current_device(&self, id: String) {
-        self.data
-            .update(|data| data.state.current_device = Some(id));
+        self.data.update(|data| {
+            data.state.current_device = Some(id);
+            let current = data.state.current_device.clone();
+            data.timer_editor.init_devices(current.as_deref());
+        });
         persist(*self);
         if self.route.get_untracked() != Route::Alarms {
             self.navigate(Route::Alarms);
@@ -1459,6 +1516,8 @@ impl Store {
                         if data.state.devices.is_empty() {
                             data.state.current_device = Some(device.id.clone());
                         }
+                        let current = data.state.current_device.clone();
+                        data.timer_editor.init_devices(current.as_deref());
                         data.state.devices.push(device.clone());
                         if !data.state.viewable_devices.contains(&device.id) {
                             data.state.viewable_devices.push(device.id.clone());
@@ -2265,8 +2324,16 @@ impl Store {
             }
             "timerDelete" => {
                 if let Ok(id) = serde_json::from_value::<String>(envelope.data) {
-                    self.data
-                        .update(|data| data.state.timers.retain(|timer| timer.id != id));
+                    self.data.update(|data| {
+                        data.state.timers.retain(|timer| timer.id != id);
+                        data.finished_timers.retain(|timer| timer.id != id);
+                    });
+                    if self
+                        .data
+                        .with_untracked(|data| data.finished_timers.is_empty())
+                    {
+                        stop_audio();
+                    }
                     persist(*self);
                 }
             }
@@ -2346,8 +2413,16 @@ impl Store {
     }
 
     pub fn delete_timer(&self, id: String) {
-        self.data
-            .update(|data| data.state.timers.retain(|timer| timer.id != id));
+        self.data.update(|data| {
+            data.state.timers.retain(|timer| timer.id != id);
+            data.finished_timers.retain(|timer| timer.id != id);
+        });
+        if self
+            .data
+            .with_untracked(|data| data.finished_timers.is_empty())
+        {
+            stop_audio();
+        }
         persist(*self);
         let store = *self;
         spawn_local(async move {
@@ -2357,6 +2432,38 @@ impl Store {
                     "Timer",
                     format!("Could not delete timer: {}", error.message),
                 );
+            }
+        });
+    }
+
+    pub fn export_stopwatch_csv(&self) {
+        let timers = self.data.with_untracked(|data| data.state.timers.clone());
+        let csv = untamo_core::domain::stopwatch_csv(&timers);
+        download_bytes(
+            "untamo-stopwatch.csv",
+            "text/csv;charset=utf-8",
+            csv.as_bytes(),
+        );
+        self.toast(ToastKind::Success, "Stopwatch", "CSV export downloaded");
+    }
+
+    pub fn export_stopwatch_xlsx(&self) {
+        let store = *self;
+        spawn_local(async move {
+            match store.client().export_stopwatch_xlsx().await {
+                Ok(bytes) => {
+                    download_bytes(
+                        "untamo-stopwatch.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        &bytes,
+                    );
+                    store.toast(ToastKind::Success, "Stopwatch", "XLSX export downloaded");
+                }
+                Err(error) => store.toast(
+                    ToastKind::Error,
+                    "Stopwatch",
+                    format!("XLSX export failed: {}", error.message),
+                ),
             }
         });
     }
@@ -2391,17 +2498,74 @@ impl Store {
                 }
             }
         });
+        let current_device = self
+            .data
+            .with_untracked(|data| data.state.current_device.clone());
+        let mut play_sound = false;
         for timer in finished {
             persist(*self);
             self.update_timer(timer.clone());
-            let title = if timer.title.trim().is_empty() {
-                "Timer".to_owned()
-            } else {
-                timer.title.clone()
-            };
-            self.toast(ToastKind::Info, "Timer", format!("{title} finished"));
+            if timer.applies_to(current_device.as_deref()) {
+                let title = if timer.title.trim().is_empty() {
+                    "Timer".to_owned()
+                } else {
+                    timer.title.clone()
+                };
+                self.toast(ToastKind::Info, "Timer", format!("{title} finished"));
+                let already_queued = self.data.with_untracked(|data| {
+                    data.finished_timers.iter().any(|item| item.id == timer.id)
+                });
+                if !already_queued {
+                    let was_empty = self
+                        .data
+                        .with_untracked(|data| data.finished_timers.is_empty());
+                    self.data
+                        .update(|data| data.finished_timers.push(timer.clone()));
+                    play_sound |= was_empty;
+                }
+            }
+        }
+        if play_sound {
             self.preview_tune("rooster".to_owned());
         }
+    }
+
+    pub fn dismiss_finished_timer(&self) {
+        self.data.update(|data| {
+            if !data.finished_timers.is_empty() {
+                data.finished_timers.remove(0);
+            }
+        });
+        if self
+            .data
+            .with_untracked(|data| data.finished_timers.is_empty())
+        {
+            stop_audio();
+        }
+    }
+
+    pub fn restart_finished_timer(&self) {
+        let Some(mut timer) = self
+            .data
+            .with_untracked(|data| data.finished_timers.first().cloned())
+        else {
+            return;
+        };
+        let now = now_ms();
+        timer.reset_at(now);
+        timer.resume_at(now);
+        self.data.update(|data| {
+            if !data.finished_timers.is_empty() {
+                data.finished_timers.remove(0);
+            }
+        });
+        if self
+            .data
+            .with_untracked(|data| data.finished_timers.is_empty())
+        {
+            stop_audio();
+        }
+        self.update_timer(timer);
     }
 
     fn fast_tick(&self) {

@@ -312,6 +312,26 @@ mod android {
         }));
     }
 
+    pub(super) fn save_export_file(
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<std::path::PathBuf, String> {
+        let app = ANDROID_APP
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().cloned())
+            .ok_or_else(|| "Android app is not ready".to_owned())?;
+        let base = app
+            .external_data_path()
+            .or_else(|| app.internal_data_path())
+            .ok_or_else(|| "No app data directory available".to_owned())?;
+        let dir = base.join("exports");
+        std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+        let path = dir.join(filename);
+        std::fs::write(&path, bytes).map_err(|err| err.to_string())?;
+        Ok(path)
+    }
+
     pub(super) fn request_camera_permission() {
         call_activity_no_args("requestCameraPermission");
     }
@@ -1117,4 +1137,21 @@ pub fn desktop_notify(title: &str, body: &str) -> bool {
 #[cfg(target_os = "android")]
 pub fn desktop_notify(title: &str, body: &str) -> bool {
     android::show_notification(title, body)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn save_export_file(filename: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    let dir = dirs::download_dir()
+        .or_else(dirs::document_dir)
+        .or_else(dirs::data_dir)
+        .ok_or_else(|| "No download directory available".to_owned())?;
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let path = dir.join(filename);
+    std::fs::write(&path, bytes).map_err(|err| err.to_string())?;
+    Ok(path)
+}
+
+#[cfg(target_os = "android")]
+pub fn save_export_file(filename: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    android::save_export_file(filename, bytes)
 }

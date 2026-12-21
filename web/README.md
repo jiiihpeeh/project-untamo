@@ -55,7 +55,9 @@ with JSON fallback), lucide SVG icons, QR pairing image generation, camera QR
 login scanning where `BarcodeDetector` is available (manual payload fallback),
 emoji picker, alarm editor time/tune pickers, browser notifications, task
 modal, admin/owner settings, color scheme management, dark input contrast,
-session refresh, a stopwatch with saved sessions, and synced countdown timers. WebSocket transport also falls back to JSON when a legacy
+session refresh, a stopwatch with saved sessions plus frontend-generated CSV and
+server-generated XLSX export, and synced countdown timers with per-device
+selection and a finished-timer popup. WebSocket transport also falls back to JSON when a legacy
 server does not negotiate `untamo.cbor`.
 
 See `../docs/LEPTOS_FRONTEND_TODO.md` for remaining polish/verification items

@@ -61,6 +61,7 @@ pub fn routes(route: &mut Router) {
         route.post("/api/timer", timers::store);
         route.put("/api/timer/{id}", timers::update);
         route.delete("/api/timer/{id}", timers::destroy);
+        route.get("/api/stopwatch/export.xlsx", timers::export_stopwatch_xlsx);
         route.get("/api/is-session-valid", users::is_session_valid);
         route.get("/api/user", users::get_user);
         route.get("/api/web-colors", users::get_web_colors);

@@ -153,7 +153,8 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
             "durationMs": 120000,
             "remainingMs": 120000,
             "running": true,
-            "endsAt": 4_102_444_800_000i64
+            "endsAt": 4_102_444_800_000i64,
+            "devices": [device_id]
         }))
         .await;
     countdown.assert_ok();
@@ -161,6 +162,7 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
     let countdown_id = countdown_json["id"].as_str().unwrap().to_owned();
     assert_eq!(countdown_json["kind"], "countdown");
     assert_eq!(countdown_json["durationMs"], 120000);
+    assert_eq!(countdown_json["devices"][0], device_id);
 
     let paused = app
         .put(format!("/api/timer/{countdown_id}"))
@@ -178,6 +180,24 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
         .await;
     paused.assert_ok().assert_json_path("remainingMs", json!(30000));
     paused.assert_json_path("running", json!(false));
+
+    let export = app.get("/api/stopwatch/export.xlsx").header("token", &token).await;
+    export.assert_ok();
+    assert_eq!(
+        export.header("content-type"),
+        Some("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    );
+    assert!(
+        export
+            .header("content-disposition")
+            .is_some_and(|value| value.contains("untamo-stopwatch.xlsx"))
+    );
+    let export_bytes = export.bytes();
+    assert!(export_bytes.starts_with(b"PK\x03\x04"));
+    let export_text = String::from_utf8_lossy(export_bytes);
+    assert!(export_text.contains("xl/worksheets/sheet1.xml"));
+    assert!(export_text.contains("Timer"));
+    assert!(export_text.contains("00:02.00"));
 
     app.get("/api/update")
         .header("token", &token)

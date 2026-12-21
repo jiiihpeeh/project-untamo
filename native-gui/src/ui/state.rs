@@ -346,6 +346,8 @@ pub struct TimerEditorUi {
     pub hours: u64,
     pub minutes: u64,
     pub seconds: u64,
+    pub devices: Vec<String>,
+    pub devices_initialized: bool,
 }
 
 impl Default for TimerEditorUi {
@@ -355,6 +357,8 @@ impl Default for TimerEditorUi {
             hours: 0,
             minutes: 5,
             seconds: 0,
+            devices: Vec::new(),
+            devices_initialized: false,
         }
     }
 }
@@ -363,6 +367,15 @@ impl TimerEditorUi {
     pub fn duration_ms(&self) -> u64 {
         (self.hours.saturating_mul(3600) + self.minutes.saturating_mul(60) + self.seconds)
             .saturating_mul(1000)
+    }
+
+    pub fn init_devices(&mut self, current_device: Option<&str>) {
+        if !self.devices_initialized
+            && let Some(id) = current_device
+        {
+            self.devices_initialized = true;
+            self.devices.push(id.to_owned());
+        }
     }
 }
 
