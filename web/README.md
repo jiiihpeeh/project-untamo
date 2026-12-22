@@ -24,9 +24,11 @@ frontend and its `.br`/`.zst` sidecars at compile time and no longer needs a
 Release builds use `opt-level = "z"`, fat LTO, `codegen-units = 1`, and
 `panic = "abort"`; `wasm-bindgen` strips name/producer sections and
 `wasm-opt -Oz` runs over the output when available (falling back to
-`wasm-strip`). This reduced the release WASM from ~7.6 MB to ~1.37 MB. When
-`esbuild` (system install or `web/node_modules/.bin/esbuild`), `terser`, or
-`uglifyjs` is available, `untamo_web.js` is minified before sidecar generation.
+`wasm-strip`). This reduced the release WASM from ~7.6 MB to ~1.37 MB.
+`untamo_web.js` is minified by the bundled Rust tool in `tools/js-minifier`
+(`tola-minify`/Oxc, no Node dependency); `esbuild`, `terser`, and `uglifyjs`
+remain fallbacks if the Rust tool is unavailable. The minified glue is ~27 KB
+(~6.7 KB Brotli).
 
 When `brotli` is installed, release builds also emit precompressed `.br`
 sidecars (`brotli -q 11 -w 24`) for the WASM, JS, CSS, CBOR/JSON emoji assets,

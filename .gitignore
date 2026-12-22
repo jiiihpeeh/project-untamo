@@ -6,6 +6,7 @@ build-project/
 **/target/
 Cargo.lock
 **/Cargo.lock
+!tools/js-minifier/Cargo.lock
 **/*.rs.bk
 *.pdb
 *.rlib

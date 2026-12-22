@@ -191,6 +191,9 @@ pub struct UntamoApp {
     pub(crate) turn_off_toggle: bool,
     pub(crate) task: TaskUi,
     pub(crate) last_tick_ms: i64,
+    pub(crate) last_utc_offset: Option<i32>,
+    pub(crate) last_session_retry_ms: i64,
+    pub(crate) last_background_sync_ms: i64,
     pub(crate) qr: QrUi,
     pub(crate) emoji: EmojiUi,
     pub(crate) emoji_search: crate::ui::emoji::EmojiSearch,
@@ -231,6 +234,7 @@ pub struct UntamoApp {
     pub(crate) desktop_minimized_prev: bool,
     pub(crate) desktop_window_detached: bool,
     pub(crate) desktop_show_requested: bool,
+    pub(crate) desktop_start_hidden_pending: bool,
 }
 
 impl UntamoApp {
@@ -320,6 +324,9 @@ impl UntamoApp {
             turn_off_toggle: false,
             task: TaskUi::default(),
             last_tick_ms: 0,
+            last_utc_offset: None,
+            last_session_retry_ms: 0,
+            last_background_sync_ms: Local::now().timestamp_millis(),
             qr: QrUi::default(),
             emoji: EmojiUi::default(),
             emoji_search: crate::ui::emoji::EmojiSearch::new(&cc.egui_ctx),
@@ -360,6 +367,7 @@ impl UntamoApp {
             desktop_minimized_prev: false,
             desktop_window_detached: false,
             desktop_show_requested: false,
+            desktop_start_hidden_pending: false,
         };
         if !app.state.token.is_empty() {
             app.session = SessionStatus::Validating;
@@ -1163,6 +1171,7 @@ impl UntamoApp {
             AppEvent::SessionChecked(result) => match result {
                 Ok(()) => {
                     self.session = SessionStatus::Valid;
+                    self.last_background_sync_ms = Local::now().timestamp_millis();
                     crate::platform::android_ensure_baseline_sync();
                     self.notify(ToastKind::Info, "Session", "Continuing session.");
                     if self.ringing_alarm.is_none() && self.route != Route::PlayAlarm {
@@ -1188,9 +1197,12 @@ impl UntamoApp {
                     self.notify(ToastKind::Error, "Session", "Session invalid.");
                 }
                 Err(_) => {
+                    let already_unknown = self.session == SessionStatus::Unknown;
                     self.session = SessionStatus::Unknown;
-                    self.redirect(Route::Login);
-                    self.notify(ToastKind::Warning, "Session", "Can not contact server.");
+                    if !already_unknown {
+                        self.redirect(Route::Login);
+                        self.notify(ToastKind::Warning, "Session", "Can not contact server.");
+                    }
                 }
             },
             AppEvent::Updated(result) => match result {
@@ -2657,6 +2669,9 @@ impl UntamoApp {
             turn_off_toggle: false,
             task: TaskUi::default(),
             last_tick_ms: 0,
+            last_utc_offset: None,
+            last_session_retry_ms: 0,
+            last_background_sync_ms: Local::now().timestamp_millis(),
             qr: QrUi::default(),
             emoji: EmojiUi::default(),
             emoji_search: crate::ui::emoji::EmojiSearch::new(ctx),
@@ -2697,6 +2712,7 @@ impl UntamoApp {
             desktop_minimized_prev: false,
             desktop_window_detached: false,
             desktop_show_requested: false,
+            desktop_start_hidden_pending: false,
         }
     }
 }
@@ -2818,6 +2834,29 @@ impl UntamoApp {
             }
         }
 
+        // Retry an unreachable server while a persisted session is still
+        // present, and periodically refresh a valid snapshot as a fallback for
+        // missed WebSocket broadcasts (including while hidden in the tray).
+        if !self.state.token.is_empty() {
+            let now = Local::now().timestamp_millis();
+            match self.session {
+                SessionStatus::Unknown => {
+                    if now - self.last_session_retry_ms >= 30_000 {
+                        self.last_session_retry_ms = now;
+                        self.spawn_validate_session();
+                    }
+                }
+                SessionStatus::Valid => {
+                    if now - self.last_background_sync_ms >= 5 * 60 * 1000 {
+                        self.last_background_sync_ms = now;
+                        self.spawn_update();
+                        self.spawn_web_colors();
+                    }
+                }
+                _ => {}
+            }
+        }
+
         self.tick_alarm_watcher(ctx);
         self.tick_timers();
         if !self.desktop_window_detached {
@@ -2837,6 +2876,7 @@ impl UntamoApp {
         self.desktop_minimized_prev = false;
         self.desktop_window_detached = false;
         self.desktop_show_requested = false;
+        self.desktop_start_hidden_pending = false;
     }
 
     pub(crate) fn enter_hidden_mode(&mut self, ctx: &Context) {
@@ -2851,6 +2891,14 @@ impl UntamoApp {
     }
 
     fn tick_desktop_window(&mut self, ctx: &Context) {
+        if self.desktop_start_hidden_pending {
+            // Autostarted instances stay in the tray/background until the
+            // user opens them or an alarm fires.
+            self.desktop_start_hidden_pending = false;
+            self.desktop_hidden = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         let (close_requested, minimized) = ctx.input(|input| {
             let viewport = input.viewport();
             (viewport.close_requested(), viewport.minimized == Some(true))
@@ -3074,12 +3122,24 @@ pub fn run_desktop() -> eframe::Result {
         )
         .init();
     crate::platform::ensure_desktop_integration();
+    let start_hidden = std::env::args()
+        .skip(1)
+        .any(|arg| arg == "--background" || arg == "--hidden");
+    if !start_hidden
+        && std::env::var_os("UNTAMO_EGUI_STATE").is_none()
+        && std::env::var_os("UNTAMO_DISABLE_AUTOSTART").is_none()
+    {
+        crate::platform::ensure_desktop_autostart();
+    }
     let app_cell: Rc<RefCell<Option<Arc<std::sync::Mutex<UntamoApp>>>>> =
         Rc::new(RefCell::new(None));
     loop {
+        let initial_launch = app_cell.borrow().is_none();
+        let hide_initial = start_hidden && initial_launch;
         let mut viewport = egui::ViewportBuilder::default()
             .with_title("Untamo")
             .with_app_id("untamo")
+            .with_visible(!hide_initial)
             .with_inner_size([1000.0, 800.0])
             .with_min_inner_size([410.0, 600.0]);
         if let Some(icon) = crate::platform::desktop_app_icon() {
@@ -3105,6 +3165,9 @@ pub fn run_desktop() -> eframe::Result {
                     existing
                 } else {
                     let app = Arc::new(std::sync::Mutex::new(UntamoApp::new(cc)));
+                    if hide_initial {
+                        lock_app(&app).desktop_start_hidden_pending = true;
+                    }
                     *cell.borrow_mut() = Some(app.clone());
                     app
                 };
@@ -3252,5 +3315,56 @@ mod tests {
         assert!(tray_toggle_shows_window(true, false, true));
         assert!(!tray_toggle_shows_window(true, false, false));
         assert!(tray_toggle_shows_window(false, false, false));
+    }
+
+    #[test]
+    fn timezone_change_recomputes_scheduled_alarm() {
+        let ctx = Context::default();
+        let mut state = PersistedState::default();
+        state.token = "persisted-session".to_owned();
+        state.current_device = Some("dev-1".to_owned());
+        state.devices = vec![Device {
+            id: "dev-1".to_owned(),
+            device_name: "Desktop".to_owned(),
+            device_type: DeviceType::Desktop,
+        }];
+        let mut alarm = Alarm::new_draft(Some("dev-1"), Local::now());
+        alarm.id = "alarm-1".to_owned();
+        alarm.occurrence = AlarmCases::Daily;
+        state.alarms = vec![alarm];
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.session = SessionStatus::Valid;
+        let far_future = Local::now().timestamp_millis() + 30 * 24 * 60 * 60 * 1000;
+        app.scheduled_alarm = Some(("alarm-1".to_owned(), far_future));
+        let offset = Local::now().offset().local_minus_utc();
+        app.last_utc_offset = Some(offset + 3600);
+        app.tick_alarm_watcher(&ctx);
+        let (id, due) = app.scheduled_alarm.clone().expect("rescheduled alarm");
+        assert_eq!(id, "alarm-1");
+        assert!(due < far_future);
+    }
+
+    #[test]
+    fn offline_persisted_alarm_rings_while_session_is_not_valid() {
+        let ctx = Context::default();
+        let mut state = PersistedState::default();
+        state.token = "persisted-session".to_owned();
+        state.current_device = Some("dev-1".to_owned());
+        state.devices = vec![Device {
+            id: "dev-1".to_owned(),
+            device_name: "Desktop".to_owned(),
+            device_type: DeviceType::Desktop,
+        }];
+        let mut alarm = Alarm::new_draft(Some("dev-1"), Local::now());
+        alarm.id = "offline-alarm".to_owned();
+        state.alarms = vec![alarm];
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.session = SessionStatus::NotValid;
+        app.scheduled_alarm = Some((
+            "offline-alarm".to_owned(),
+            Local::now().timestamp_millis() - 100,
+        ));
+        app.tick_alarm_watcher(&ctx);
+        assert_eq!(app.ringing_alarm.as_deref(), Some("offline-alarm"));
     }
 }

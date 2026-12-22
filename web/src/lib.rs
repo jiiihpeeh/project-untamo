@@ -33,6 +33,24 @@ pub fn start() {
         }));
     }
     leptos::mount::mount_to_body(App);
+    register_service_worker();
+}
+
+fn register_service_worker() {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let container = web_sys::Navigator::service_worker(&window.navigator());
+    let promise = container.register("/sw.js");
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = wasm_bindgen_futures::JsFuture::from(promise).await {
+            #[cfg(debug_assertions)]
+            web_sys::console::warn_1(
+                &format!("[pwa] service worker registration failed: {error:?}").into(),
+            );
+            let _ = error;
+        }
+    });
 }
 
 #[component]

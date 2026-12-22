@@ -1703,6 +1703,9 @@ fn SettingsModal() -> impl IntoView {
                         </tr>
                     </tbody>
                 </table>
+                <p class="text-xs opacity-70 mt-3">
+                    "Alarms ring only while this tab or installed app is open in your browser. Keep it open or install Untamo and leave it running in the background."
+                </p>
             </div>
             <div class="modal-backdrop" on:click=move |_| close()></div>
         </div>

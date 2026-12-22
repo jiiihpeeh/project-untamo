@@ -1344,6 +1344,12 @@ pub fn ensure_desktop_integration() {
     desktop::ensure_desktop_integration();
 }
 
+/// Install/refresh the login autostart entry for the background alarm watcher.
+pub fn ensure_desktop_autostart() {
+    #[cfg(target_os = "linux")]
+    desktop::ensure_autostart();
+}
+
 pub fn desktop_window_recreate_required() -> bool {
     cfg!(target_os = "linux")
 }

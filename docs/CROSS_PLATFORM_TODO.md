@@ -1,0 +1,130 @@
+# Cross-platform alarm clock — remaining TODO
+
+Scope: remaining reliability, parity, sync/push, delivery, and verification work.
+Platform coverage expansion is intentionally **out of scope** here (no iOS,
+Windows/macOS desktop support, Linux X11, or broad new-device matrices).
+
+Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
+`docs/LEPTOS_FRONTEND_TODO.md`, `docs/CBOR_PLAN.md`, `TODO.md`,
+`android/README.md`, `web/README.md`.
+
+## P0 — Alarm reliability when not in the foreground
+
+- [x] Desktop: add start-at-login/autostart and a reliable background scheduling
+      path so alarms still fire after logout/reboot without manually launching
+      the app; document behaviour when the user explicitly quits.
+      Implemented on Linux via an XDG autostart entry launching
+      `untamo --background` into the tray/background; isolated dev sessions
+      (`UNTAMO_EGUI_STATE`) and `UNTAMO_DISABLE_AUTOSTART=1` skip installation.
+      Explicit Quit stops the process until the next login/manual launch.
+- [x] Desktop: verify alarm scheduling across suspend/resume, clock changes, and
+      timezone/DST changes.
+      Forward wall-clock jumps keep the pending due so elapsed alarms ring on
+      resume; backwards jumps and timezone/DST offset changes recompute the
+      schedule. Also fixed persisted alarms so they ring when the server is
+      unreachable (`SessionStatus::Unknown`) instead of requiring a valid
+      online session.
+- [x] Web: add a service worker / PWA strategy so alarms and notifications can
+      fire without an open tab (or explicitly document the limitation in the UI).
+      Added installable PWA manifest/icons and an app-shell/offline service
+      worker; Settings now explicitly states that alarms only ring while the tab
+      or installed app is open (closed-tab firing still requires Web Push).
+- [ ] Web: add Web Push / Background Sync for cross-device updates while the app
+      is closed; keep local alarm scheduling authoritative.
+- [x] Desktop: add periodic background refresh and retry session validation when
+      the server was unreachable at startup.
+- [x] Web: refresh state on `online`/`focus`/`visibilitychange` and poll every
+      5 minutes while open, with session retry after transient startup failures.
+- [ ] Closed clients: make remote alarm/device changes arrive while the web app
+      is fully closed or the desktop process is not running (Web Push / OS
+      background service), rather than relying on next launch.
+- [ ] Android: verify the always-available 15-minute WorkManager baseline sync
+      independent of opt-in push, including offline queue flush and
+      `AlarmManager` rescheduling. Core `sync_baseline` tests pass; emulator
+      verification is still pending.
+
+## P1 — Push and sync completion
+
+- [ ] Run a real end-to-end FCM/autopush smoke test with a real Firebase
+      project, `google-services.json`, and backend FCM credentials (or
+      autopush-rs deployment).
+- [ ] Verify push wake-ups while the app is backgrounded/killed and in Doze:
+      headless snapshot sync, `AlarmManager` reschedule, and running-UI refresh.
+- [ ] Verify push edge cases: opt-in off, server disabled, expired/revoked
+      subscription, FCM token rotation, logout/clear-settings cleanup, offline
+      cleanup retry, session expiry, and bridge restart.
+- [ ] Measure real background/Doze delivery latency; add a pinned high-priority
+      FCM patch or upstream PR if normal priority is too slow.
+- [ ] Add push delivery metrics / health indicator and document alerting.
+- [ ] Add the optional pinned `deploy/autopush/` Compose stack and ops README
+      (secrets, TLS reverse proxy, backups, upgrades, VAPID rotation), or remove
+      stale references if the integrated backend FCM path is the only supported
+      deployment.
+
+## P1 — Feature parity and polish
+
+- [ ] Implement dedicated reminder scheduling/validation and non-alarm
+      notification deep links.
+- [ ] Web: finish the circular drag/wheel time picker, alarm-card hover/popover
+      parity, and mobile/touch layout pass.
+- [ ] Web: improve QR camera fallback messaging for browsers without
+      `BarcodeDetector`; revisit `localStorage` audio cache limits (IndexedDB
+      if needed).
+- [ ] Web: complete the reference screenshot comparison against the archived TS
+      frontend and retire `old_experiments/front/` after signoff.
+- [ ] Desktop: complete the manual/pixel comparison pass against the TS
+      reference baseline and document accepted font/rendering tolerances.
+- [ ] Android: finish IME done/next actions, scroll-focused-input-into-view,
+      rotation/theme recreation testing, explicit pause-state flush, and haptics
+      on snooze/task completion.
+- [ ] Android: optional Keystore encryption for session token fields and
+      MediaSession playback controls.
+- [ ] Accessibility pass: AccessKit labels, focus order, keyboard/Escape/Enter
+      handling, contrast checks, and large font/DPI testing.
+- [ ] Performance/battery pass: idle repaint rate, memory/texture leak checks,
+      APK size/startup time, and push/worker battery/network impact.
+
+## P1 — Build, release, and deployment
+
+- [ ] Add CI covering `cargo fmt --check`, clippy, backend/core/web/native tests,
+      wasm checks, Android debug/release builds, and snapshot tests.
+- [ ] Extend the root release flow beyond web+backend to build/package the
+      existing desktop client and Android artifacts, with versioning and
+      checksums.
+- [ ] Package the existing Linux desktop build (installable bundle, desktop
+      entry, icon installation, autostart hook).
+- [ ] Add production deployment documentation/artifacts: Docker or systemd,
+      TLS reverse proxy, backups, migrations, secret management, and health
+      checks.
+
+## P2 — Verification and documentation
+
+- [ ] Add integration tests against a temporary `backend` instance covering all
+      REST endpoints, auth/activation/reset/QR, offline alarms, two-session WS
+      sync, audio downloads, admin/owner flows, and push config/subscription.
+- [ ] Add `wasm-bindgen` tests for CBOR/JSON transport and fallback, model
+      round-trips, alarm-time/domain parity, and browser storage adapters.
+- [ ] Add the web E2E matrix for both CBOR and forced JSON fallback: auth,
+      devices/QR, alarm CRUD/offline/toggle/editor, watcher/play-alarm/task/
+      snooze, settings/colors, profile/admin/owner, notifications, audio, and WS.
+- [ ] Update `native-gui/tests/reference/capture.mjs` to capture the Leptos
+      build instead of Vite; refresh manifest/README.
+- [ ] Reconcile stale checklists and notes in `docs/PARITY.md`,
+      `docs/EGUI_AND_ANDROID_TODO.md`, `docs/LEPTOS_FRONTEND_TODO.md`, and
+      `README.md` (many implemented items are still unchecked or described as
+      stubbed).
+- [ ] Run the final verification pass: backend/core/native/web tests,
+      fmt/clippy, release web build, desktop release build, Android debug +
+      release builds, and snapshot tests; record results.
+
+## Definition of done
+
+- [ ] Alarms ring reliably on each supported client even when the app is not
+      actively open (within documented OS/browser constraints).
+- [ ] Cross-device sync works while clients are closed/backgrounded via a
+      documented push or periodic-sync mechanism.
+- [ ] Real FCM/Doze push flow is verified end-to-end, with fallback behavior
+      tested.
+- [ ] Remaining parity, accessibility, and performance items are complete or
+      explicitly documented as accepted divergences.
+- [ ] CI and release packaging cover every existing client and backend.

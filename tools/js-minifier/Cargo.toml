@@ -1,0 +1,8 @@
+[package]
+name = "untamo-js-minifier"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+tola-minify = "=0.8.2-pre.1"

@@ -128,6 +128,23 @@ fn desktop_entry_contents(exec: &str) -> String {
 }
 
 #[cfg(target_os = "linux")]
+fn autostart_entry_contents(exec: &str) -> String {
+    let escaped = exec.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Version=1.0\n\
+         Name=Untamo\n\
+         Comment=Alarm clock (background)\n\
+         Exec=\"{escaped}\" --background\n\
+         Icon=untamo\n\
+         Terminal=false\n\
+         X-GNOME-Autostart-enabled=true\n\
+         Hidden=false\n"
+    )
+}
+
+#[cfg(target_os = "linux")]
 fn write_if_changed(path: &std::path::Path, bytes: &[u8]) {
     if fs::read(path).ok().as_deref() == Some(bytes) {
         return;
@@ -176,6 +193,21 @@ pub(super) fn ensure_desktop_integration() {
             .unwrap_or_else(|_| "untamo".into());
         write_if_changed(&entry_path, desktop_entry_contents(&exec).as_bytes());
     }
+}
+
+/// Install/refresh the XDG autostart entry so the alarm watcher starts in the
+/// tray/background at login. Alarms ring from the persisted snapshot even if
+/// the server is unreachable at login.
+#[cfg(target_os = "linux")]
+pub(super) fn ensure_autostart() {
+    let Some(config_dir) = dirs::config_dir() else {
+        return;
+    };
+    let exec = std::env::current_exe()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|_| "untamo".into());
+    let path = config_dir.join("autostart").join("untamo.desktop");
+    write_if_changed(&path, autostart_entry_contents(&exec).as_bytes());
 }
 
 #[cfg(target_os = "linux")]
@@ -595,6 +627,15 @@ mod tests {
         assert!(entry.contains("Exec=\"/usr/bin/untamo\""));
         assert!(entry.contains("Icon=untamo\n"));
         assert!(entry.contains("StartupWMClass=untamo\n"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn autostart_entry_starts_in_background() {
+        let entry = autostart_entry_contents("/usr/bin/untamo");
+        assert!(entry.contains("Exec=\"/usr/bin/untamo\" --background\n"));
+        assert!(entry.contains("X-GNOME-Autostart-enabled=true\n"));
+        assert!(entry.contains("Hidden=false\n"));
     }
 
     #[test]

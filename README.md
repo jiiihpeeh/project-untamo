@@ -85,7 +85,11 @@ Tailwind/DaisyUI styling with a dark-mode input palette. It also includes a
 stopwatch with lap saving and CSV/XLSX export via a browser save dialog (with
 download fallback), synced countdown timers with
 per-device selection and a completion popup, and a server-generated XLSX export
-endpoint (`/api/stopwatch/export.xlsx`).
+endpoint (`/api/stopwatch/export.xlsx`). It is installable as a PWA with an
+offline app-shell service worker; because browser timers require a live page,
+alarms ring only while the tab/installed app is open (stated in Settings).
+State refreshes on focus/visibility/online events and every five minutes while
+open, with retry after transient startup failures.
 
 Existing SQLite databases from the old Go backend can be reused by pointing
 `DATABASE_URL` in `backend/.env` at the file (for example
@@ -120,7 +124,12 @@ preview and scanning, an emoji picker, a stopwatch with lap saving and local
 CSV/XLSX export via native save dialogs, and synced countdown timers with
 per-device selection and a finished-timer popup. State is stored in the platform data
 directory (`untamo-egui/state.json`); override with `UNTAMO_EGUI_STATE` for
-testing.
+testing. On Linux it installs an XDG autostart entry (`untamo --background`) so
+the alarm watcher starts hidden in the tray at login; alarms ring from the
+persisted snapshot even if the server is unreachable, survive suspend/resume
+(ringing on wake if elapsed), and reschedule on timezone/DST changes. Use
+`UNTAMO_DISABLE_AUTOSTART=1` to skip autostart installation. Choosing Quit stops
+the process until the next login or manual launch.
 
 ## Android
 
@@ -180,5 +189,6 @@ itself with `--test-session` (for example `native-gui/target/debug/untamo
 - [`docs/CBOR_PLAN.md`](docs/CBOR_PLAN.md) — native CBOR wire transport plan/status.
 - [`docs/EGUI_AND_ANDROID_TODO.md`](docs/EGUI_AND_ANDROID_TODO.md) — desktop/Android work checklist.
 - [`docs/LEPTOS_FRONTEND_TODO.md`](docs/LEPTOS_FRONTEND_TODO.md) — Leptos web parity/status notes.
+- [`docs/CROSS_PLATFORM_TODO.md`](docs/CROSS_PLATFORM_TODO.md) — remaining reliability, parity, push, release, and verification TODO (platform coverage expansion excluded).
 - [`android/README.md`](android/README.md) — Android build, signing, push setup, and architecture notes.
 - [`web/README.md`](web/README.md) — web build and transport details.

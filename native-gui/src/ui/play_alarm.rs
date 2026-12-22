@@ -2,7 +2,7 @@ use chrono::Local;
 use eframe::egui::{self, Color32, Context, RichText, Sense, Stroke, Ui};
 
 use untamo_core::domain::time_to_next_alarm;
-use untamo_core::models::{Alarm, CloseTask, SessionStatus};
+use untamo_core::models::{Alarm, CloseTask};
 
 use crate::app::UntamoApp;
 use crate::ui::state::{Route, TaskCalc, TaskUi};
@@ -199,9 +199,16 @@ impl UntamoApp {
     }
 
     pub(crate) fn tick_alarm_watcher(&mut self, ctx: &Context) {
-        let now = Local::now().timestamp_millis();
-        let jumped = (now - self.last_tick_ms).abs() > 6000;
+        let local_now = Local::now();
+        let now = local_now.timestamp_millis();
+        let utc_offset = local_now.offset().local_minus_utc();
+        let previous_tick = self.last_tick_ms;
+        let jumped_backward = previous_tick > 0 && now + 6000 < previous_tick;
+        let offset_changed = self
+            .last_utc_offset
+            .is_some_and(|previous| previous != utc_offset);
         self.last_tick_ms = now;
+        self.last_utc_offset = Some(utc_offset);
 
         // Leaving PlayAlarm by any route should stop ringing and clear task state.
         if self.route != Route::PlayAlarm && self.ringing_alarm.is_some() {
@@ -232,12 +239,16 @@ impl UntamoApp {
             return;
         }
 
-        if self.session != SessionStatus::Valid || self.state.current_device.is_none() {
+        if self.state.token.is_empty() || self.state.current_device.is_none() {
             self.scheduled_alarm = None;
             return;
         }
 
-        if jumped {
+        // A backwards clock jump or timezone/DST change invalidates the
+        // absolute due timestamp; recompute the next local-time occurrence.
+        // Forward jumps (suspend/resume) keep the pending due so an alarm that
+        // elapsed while asleep still rings on resume.
+        if jumped_backward || offset_changed {
             self.scheduled_alarm = None;
         }
 

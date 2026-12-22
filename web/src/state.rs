@@ -660,6 +660,9 @@ thread_local! {
     static AUDIO: RefCell<Option<HtmlAudioElement>> = const { RefCell::new(None) };
     static REFRESHING: RefCell<bool> = const { RefCell::new(false) };
     static ACTION_JSON_FALLBACK: RefCell<bool> = const { RefCell::new(false) };
+    static BACKGROUND_REFRESHING: Cell<bool> = const { Cell::new(false) };
+    static LAST_BACKGROUND_REFRESH_MS: Cell<i64> = const { Cell::new(0) };
+    static LAST_SESSION_RETRY_MS: Cell<i64> = const { Cell::new(0) };
 }
 
 fn secure_notifications(address: &str) -> bool {
@@ -852,6 +855,29 @@ impl Store {
             let _ = window
                 .add_event_listener_with_callback("resize", callback.as_ref().unchecked_ref());
             callback.forget();
+            for event_name in ["online", "focus"] {
+                let refresh_store = *self;
+                let refresh = Closure::<dyn FnMut()>::new(move || {
+                    refresh_store.background_refresh_now();
+                });
+                let _ = window
+                    .add_event_listener_with_callback(event_name, refresh.as_ref().unchecked_ref());
+                refresh.forget();
+            }
+            let visibility_store = *self;
+            let visibility = Closure::<dyn FnMut()>::new(move || {
+                let visible = web_sys::window()
+                    .and_then(|win| win.document())
+                    .is_some_and(|document| !document.hidden());
+                if visible {
+                    visibility_store.background_refresh_now();
+                }
+            });
+            let _ = window.add_event_listener_with_callback(
+                "visibilitychange",
+                visibility.as_ref().unchecked_ref(),
+            );
+            visibility.forget();
             if let Ok(Some(query)) = window.match_media("(prefers-color-scheme: dark)") {
                 let media_store = *self;
                 let listener = Closure::<dyn FnMut()>::new(move || {
@@ -1025,6 +1051,10 @@ impl Store {
     }
 
     pub async fn refresh_data(&self) {
+        self.refresh_data_inner(true).await;
+    }
+
+    async fn refresh_data_inner(&self, notify_errors: bool) {
         let client = self.client();
         self.flush_offline_alarms(&client).await;
         match client.update().await {
@@ -1033,7 +1063,7 @@ impl Store {
                 if error.is_unauthorized() {
                     self.clear_session();
                     self.navigate(Route::Login);
-                } else {
+                } else if notify_errors {
                     self.toast(ToastKind::Error, "Update", "Update failed");
                 }
             }
@@ -1046,6 +1076,74 @@ impl Store {
         }
         if let Ok(tracks) = client.audio_list().await {
             self.data.update(|data| data.audio_tracks = tracks);
+        }
+    }
+
+    fn background_refresh_now(&self) {
+        let (token_empty, status) = self
+            .data
+            .with_untracked(|data| (data.state.token.is_empty(), data.session_status));
+        if token_empty {
+            return;
+        }
+        if BACKGROUND_REFRESHING.with(|flag| flag.get()) {
+            return;
+        }
+        match status {
+            SessionStatus::Valid => {
+                let now = now_ms();
+                if now - LAST_BACKGROUND_REFRESH_MS.with(|last| last.get()) < 30_000 {
+                    return;
+                }
+                LAST_BACKGROUND_REFRESH_MS.with(|last| last.set(now));
+                BACKGROUND_REFRESHING.with(|flag| flag.set(true));
+                let store = *self;
+                spawn_local(async move {
+                    store.refresh_data_inner(false).await;
+                    BACKGROUND_REFRESHING.with(|flag| flag.set(false));
+                });
+            }
+            SessionStatus::NotValid | SessionStatus::Unknown => {
+                let now = now_ms();
+                if now - LAST_SESSION_RETRY_MS.with(|last| last.get()) < 10_000 {
+                    return;
+                }
+                LAST_SESSION_RETRY_MS.with(|last| last.set(now));
+                BACKGROUND_REFRESHING.with(|flag| flag.set(true));
+                let store = *self;
+                spawn_local(async move {
+                    let result = store.client().is_session_valid().await;
+                    match result {
+                        Ok(_) => {
+                            store
+                                .data
+                                .update(|data| data.session_status = SessionStatus::Valid);
+                            store.refresh_data_inner(false).await;
+                            if matches!(store.route.get_untracked(), Route::Login | Route::Register)
+                            {
+                                let has_device = store.data.with_untracked(|data| {
+                                    !data.state.devices.is_empty()
+                                        && data.state.current_device.is_some()
+                                });
+                                store.navigate(if has_device {
+                                    Route::Alarms
+                                } else {
+                                    Route::Welcome
+                                });
+                            }
+                            store.connect_action_socket();
+                        }
+                        Err(error) if error.is_unauthorized() => {
+                            store.clear_session();
+                            store.toast(ToastKind::Error, "Session", "Session invalid.");
+                            store.navigate(Route::Login);
+                        }
+                        Err(_) => {}
+                    }
+                    BACKGROUND_REFRESHING.with(|flag| flag.set(false));
+                });
+            }
+            SessionStatus::Validating | SessionStatus::Activate => {}
         }
     }
 
@@ -2711,6 +2809,30 @@ impl Store {
         });
         if needs_refresh {
             self.refresh_session(false);
+        }
+        if self.data.with_untracked(|data| {
+            data.session_status == SessionStatus::Valid && !data.state.token.is_empty()
+        }) {
+            let now = now_ms();
+            if now - LAST_BACKGROUND_REFRESH_MS.with(|last| last.get()) >= 5 * 60 * 1000 {
+                LAST_BACKGROUND_REFRESH_MS.with(|last| last.set(now));
+                if !BACKGROUND_REFRESHING.with(|flag| flag.get()) {
+                    BACKGROUND_REFRESHING.with(|flag| flag.set(true));
+                    let store = *self;
+                    spawn_local(async move {
+                        store.refresh_data_inner(false).await;
+                        BACKGROUND_REFRESHING.with(|flag| flag.set(false));
+                    });
+                }
+            }
+        } else if self.data.with_untracked(|data| {
+            data.session_status == SessionStatus::NotValid && !data.state.token.is_empty()
+        }) {
+            let now = now_ms();
+            if now - LAST_SESSION_RETRY_MS.with(|last| last.get()) >= 30_000 {
+                LAST_SESSION_RETRY_MS.with(|last| last.set(now));
+                self.background_refresh_now();
+            }
         }
         let admin_expired = self.data.with_untracked(|data| {
             !data.admin_token.is_empty() && data.admin_expire > 0 && data.admin_expire <= now
