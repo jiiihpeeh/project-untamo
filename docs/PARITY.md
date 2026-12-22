@@ -177,15 +177,27 @@ Implemented in the first slice:
   settings rows, HTML/CSS vs egui painting). A comparison pass aligned alarm
   card width/centering and the Log Out error-outline button with the reference.
 - `egui_kittest` wgpu snapshot harness: shared `UntamoApp::draw` plus a
-  test-only constructor drives the real app under golden snapshots. 20
+  test-only constructor drives the real app under golden snapshots. 27
   snapshots cover login, register, activate, reset password, alarm list,
   settings, device options, alarm editor (including dark mobile), welcome,
   play alarm, user menu, profile, alarm colors, about, QR login/pairing, add
-  device, and delete alarm across light/dark and desktop/mobile widths;
-  admin/owner narrow layouts have accessibility/semantic assertions. Goldens live under
+  device, delete alarm, timers, timer picker/finished popup, and stopwatch
+  across light/dark and desktop/mobile widths; admin/owner narrow layouts have
+  accessibility/semantic assertions. Goldens live under
   `native-gui/tests/snapshots` and are refreshed with
   `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`. Harness
   runs are serialized to avoid concurrent llvmpipe context crashes.
+- Desktop background reliability: Linux XDG autostart launches
+  `untamo --background` hidden in the tray at login (isolated dev sessions and
+  `UNTAMO_DISABLE_AUTOSTART=1` skip installation); persisted alarms ring even
+  when the server is unreachable; suspend/resume forward jumps keep the pending
+  due so elapsed alarms ring on wake; backwards clock jumps and timezone/DST
+  changes reschedule; hidden/background mode retries session validation and
+  refreshes snapshots periodically. Linux desktop packaging is available via
+  `native-gui/package-linux.sh`.
+- Android UX polish: haptic feedback on snooze/task-solve/turn-off, IME
+  Done/dismiss surrenders field focus, focused text fields scroll into view when
+  the IME opens, and `onPause` refreshes the alarm plan/baseline sync.
 - Android battery-optimization education and notification channel validation:
   Settings shows live Battery optimization status (`Optimized`/`Unrestricted`)
   with an Allow button opening the system ignore-battery-optimizations request
@@ -223,10 +235,11 @@ Implemented in the first slice:
   limitation: Laravel emits method-mismatch 405 HTML before route middleware, so
   that page is not transcoded even with `Accept: application/cbor`; all REST
   handler/error responses are.
-Still planned (see `EGUI_AND_ANDROID_TODO.md`): desktop visual comparison
-review using the captured TS reference baseline and colored emoji font,
-dedicated reminder scheduling, and real-device FCM/Play services smoke and Doze
-verification.
+Still planned (see `EGUI_AND_ANDROID_TODO.md` and
+`CROSS_PLATFORM_TODO.md`): desktop/reference visual comparison review using the
+captured TS reference baseline, dedicated reminder scheduling, real-device
+FCM/Play services smoke and Doze latency verification, and Android baseline
+WorkManager emulator re-verification.
 
 ## Deliberate/known divergences
 

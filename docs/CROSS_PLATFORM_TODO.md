@@ -149,10 +149,11 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       snooze, settings/colors, profile/admin/owner, notifications, audio, and WS.
 - [ ] Update `native-gui/tests/reference/capture.mjs` to capture the Leptos
       build instead of Vite; refresh manifest/README.
-- [ ] Reconcile stale checklists and notes in `docs/PARITY.md`,
+- [x] Reconcile stale checklists and notes in `docs/PARITY.md`,
       `docs/EGUI_AND_ANDROID_TODO.md`, `docs/LEPTOS_FRONTEND_TODO.md`, and
-      `README.md` (many implemented items are still unchecked or described as
-      stubbed).
+      `README.md` (updated snapshot counts, remaining-item lists, PWA/Web Push,
+      desktop background reliability, Android UX polish, push metrics, CI, and
+      deployment status).
 - [ ] Run the final verification pass: backend/core/native/web tests,
       fmt/clippy, release web build, desktop release build, Android debug +
       release builds, and snapshot tests; record results.

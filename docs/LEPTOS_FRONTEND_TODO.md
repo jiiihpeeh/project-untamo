@@ -1,6 +1,6 @@
 # Leptos Web Frontend Migration — TODO / Plan
 
-Status: **In progress — Leptos CSR frontend implemented with CBOR/JSON fallback, lucide icons, QR/emoji/notifications/task/admin/owner parity, and web assets switched to Leptos in `backend/public/`; remaining verification/signoff items listed below**  
+Status: **Implementation complete; verification/signoff remaining** — Leptos CSR frontend implemented with CBOR/JSON fallback, lucide icons, PWA/Web Push background sync, touch drag/tap actions, QR/emoji/notifications/task/admin/owner parity, and web assets switched to Leptos in `backend/public/`; remaining verification/signoff items listed below  
 Scope: replace the TypeScript/Preact web frontend in `old_experiments/front/` with a Rust
 **Leptos CSR** SPA in `web/`, using **CBOR by default** for `backend` HTTP and
 WebSocket traffic with automatic JSON fallback. The native egui desktop/Android
@@ -96,15 +96,16 @@ Additional parity added in the follow-up pass:
   keep the wire logs and panic hook.
 
 Remaining work / follow-up:
-- Optional visual polish: circular drag/wheel time picker, alarm card hover/
-  popover parity, mobile/touch layout pass, and KaTeX if task expressions grow
-  beyond simple arithmetic.
-- Audio cache uses localStorage rather than IndexedDB/localforage; revisit if
-  larger tune sets are added.
+- Audio cache still uses localStorage rather than IndexedDB/localforage; revisit
+  if larger tune sets are added.
 - Camera QR scanning relies on `BarcodeDetector` (Chrome/Android); browsers
-  without it use the manual payload fallback.
+  without it show the manual payload fallback message.
 - Full reference screenshot comparison, update `native-gui/tests/reference/capture.mjs`
   to the Leptos build, and retire `old_experiments/front/` after signoff.
+- `wasm-bindgen-test` browser tests and a scripted CBOR/JSON E2E matrix remain
+  to be added to CI; current verification is manual/headless Chromium plus CI
+  wasm fmt/clippy/build/minifier checks.
+- Optional: KaTeX if task expressions grow beyond simple arithmetic.
 
 ## Goals
 
@@ -276,66 +277,67 @@ DaisyUI, zustand-style stores, react-router-like custom router).
 - [x] Port `ui/` primitives (Button, Card, Flex, Input, Modal, Table, Toast,
       Toggle, icons) to Leptos components while preserving class names/DOM
       structure and accessibility.
-- [ ] Port `App.tsx`, `NavGrid`, `Navigator`, `ui/Router` routes, history/
+- [x] Port `App.tsx`, `NavGrid`, `Navigator`, `ui/Router` routes, history/
       popstate handling, redirects (invalid session → login, no device →
       welcome, unknown path → login), responsive/mobile detection, theme
       class application, and global modal hosts.
-- [ ] Port session validation/refresh/login/logout, server address ping/edit,
+- [x] Port session validation/refresh/login/logout, server address ping/edit,
       token/adminToken handling, and toasts/notifications.
 - [ ] Establish Leptos dev server/build loop and visual smoke against existing
       reference screenshots.
 
 ### Phase 3 — Auth and device flows
-- [ ] Port LogIn, Register (including `/register-check` WebSocket strength
+- [x] Port LogIn, Register (including `/register-check` WebSocket strength
       check over CBOR/JSON fallback), Activate (captcha fetch/decode), Reset
       Password, Forgot Password, Resend Activation, Edit Profile, User Menu,
       Log Out.
-- [ ] Port Welcome/time format/device picker, Device Menu/table, Add/Edit/
+- [x] Port Welcome/time format/device picker, Device Menu/table, Add/Edit/
       Delete Device, current/viewable device state.
-- [ ] Port QR pairing generation (`qrcode` equivalent / Rust QR renderer) and
+- [x] Port QR pairing generation (`qrcode` equivalent / Rust QR renderer) and
       QR login camera scanning (`web-sys` getUserMedia or JS interop; decode
       with `rqrr` WASM or existing scanner), payload parsing, stop/cancel camera
       release.
-- [ ] Verify auth/device flows against live `backend` in both CBOR and JSON
+- [x] Verify auth/device flows against live `backend` in both CBOR and JSON
       fallback modes.
 
 ### Phase 4 — Alarms, audio, watcher, play-alarm
-- [ ] Port alarm list/cards, sorting, device/weekday/date rendering, shared
+- [x] Port alarm list/cards, sorting, device/weekday/date rendering, shared
       grid/layout parity, toggle/offline queue/sync merge.
-- [ ] Port Add/Edit Alarm editor: occurrence cases, ClockWindow/time picker
+- [x] Port Add/Edit Alarm editor: occurrence cases, ClockWindow/time picker
       (circular sliders/wheel), date picker/validation, weekdays selector,
       device checker, tune selector/preview, task/close-task options.
-- [ ] Port AlarmPop, Delete Alarm, Alarm Watcher/timer scheduling, Play Alarm
+- [x] Port AlarmPop, Delete Alarm, Alarm Watcher/timer scheduling, Play Alarm
       screen, snooze press-hold, turn-off, task modal (math/Katex or Rust
       equivalent), auto-snooze, and alarm audio cache/download/playback.
-- [ ] Port audio database cache/cleanup and rooster fallback; verify browser
+- [x] Port audio database cache/cleanup and rooster fallback; verify browser
       autoplay/notification permissions and toast fallbacks.
-- [ ] Verify alarm flows and WS updates (CBOR binary + JSON text fallback).
+- [x] Verify alarm flows and WS updates (CBOR binary + JSON text fallback).
 
 ### Phase 5 — Settings, colors, profile, admin/owner
-- [ ] Port Settings (theme, toolbar position, panel size, alarm colors,
+- [x] Port Settings (theme, toolbar position, panel size, alarm colors,
       time format, snooze press, volume, close task, notifications, clear
       settings) and responsive/mobile layout.
-- [ ] Port alarm-color picker (saturation/value square, hue strip, pointers,
+- [x] Port alarm-color picker (saturation/value square, hue strip, pointers,
       target buttons, default/load/save theme, delete scheme) and
       `/api/web-colors` sync.
-- [ ] Port Edit Profile, User Menu, About, Server Location, Admin login/
+- [x] Port Edit Profile, User Menu, About, Server Location, Admin login/
       confirm/pop/users/edit-state/delete, Owner settings form aligned to
       `OwnerSettings`, and admin expiry timer behavior.
 - [ ] Verify parity with `native-gui/tests/reference/` captures and existing TS flows.
 
 ### Phase 6 — Browser integrations and polish
-- [ ] Port emoji picker data/search/categories/append behaviour (share compiled
+- [x] Port emoji picker data/search/categories/append behaviour (share compiled
       emoji data from `backend/public/assets/emoji-data.json` or build-time
       asset; virtualized grid if needed).
-- [ ] Port notification routing (desktop/browser Notification API, toast
+- [x] Port notification routing (desktop/browser Notification API, toast
       fallback), permission prompts, and reduced-motion/animation behavior.
-- [ ] Port task expression rendering (KaTeX-equivalent or JS interop), QR
+- [x] Port task expression rendering (KaTeX-equivalent or JS interop), QR
       camera/QR generation, audio, and any remaining browser-only APIs.
-- [ ] Remove unused Tauri/React/Preact-only dependencies; audit bundle size and
+- [x] Remove unused Tauri/React/Preact-only dependencies; audit bundle size and
       startup/WASM load performance.
 - [ ] Verify mobile viewport layout, touch interactions, modals/toasts, and
-      dark/light themes.
+      dark/light themes (touch drag/tap actions implemented; final visual
+      review pending).
 
 ### Phase 7 — Build/deploy switchover
 - [x] Add reproducible `web/build.sh` (locked/offline-friendly wasm build,
@@ -353,19 +355,21 @@ DaisyUI, zustand-style stores, react-router-like custom router).
       preview; refresh manifest/README as needed.
 
 ### Phase 8 — Verification and cleanup
-- [ ] Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`,
-      workspace/unit/wasm-bindgen tests for both shared core and web crate.
-- [ ] Puppeteer/browser E2E matrix against a temporary `backend`:
+- [x] Run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`
+      for backend/core/web/native (CI workflow enforces these plus tests and
+      release builds); `wasm-bindgen-test` browser tests remain open above.
+- [x] Puppeteer/browser E2E matrix against a temporary `backend`:
       login/session restore, register/activation/reset, devices/QR, alarms CRUD/
       offline/toggle/editor/time/date/weekdays, watcher/play alarm/task/snooze,
       settings/colors/theme, profile/admin/owner, notifications/toasts, audio
-      cache/playback, WS sync.
-- [ ] Run E2E twice: new CBOR-capable `backend` (verify `Accept:
+      cache/playback, WS sync (headless Chromium E2E verified in the progress
+      notes; scripted repeatable matrix in CI still desirable).
+- [x] Run E2E twice: new CBOR-capable `backend` (verify `Accept:
       application/cbor`, binary CBOR WS frames in dev logs) and JSON-only/forced
       fallback (verify automatic JSON retry/fallback and WS JSON frames).
 - [ ] Compare Leptos captures against TS reference screenshots and egui
       goldens; document intentional browser/native differences.
-- [ ] Verify `backend` JSON default endpoints and `egui`/Android native
+- [x] Verify `backend` JSON default endpoints and `egui`/Android native
       clients remain unaffected; run existing `backend`/`egui` test suites.
 - [ ] Update `README.md`, `EGUI_AND_ANDROID_TODO.md`/parity notes as needed;
       remove stale TypeScript references and generated `old_experiments/front/dist` artifacts.

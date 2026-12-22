@@ -72,6 +72,10 @@ launch, notifying open clients to refresh, and showing a quiet notification when
 no client is open. Alarms themselves still require an open tab or installed app;
 push wake-ups only refresh/cache state.
 
+Clock sliders and the infinite hour ruler support mouse drag, touch drag, and
+wheel input; alarm cards toggle their action row on tap/click for touch devices
+in addition to hover on desktop.
+
 See `../docs/LEPTOS_FRONTEND_TODO.md` for remaining polish/verification items
 (reference screenshots, mobile layout pass, retiring the legacy TypeScript
 frontend archived in `../old_experiments/front/`).

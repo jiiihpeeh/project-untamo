@@ -28,13 +28,14 @@ Date: 2026-12-19
       style.
 - [x] `egui_kittest` snapshot harness: `UntamoApp::draw` is shared with the
       desktop eframe loop and a test-only constructor drives the real app UI
-      under wgpu snapshots. 22 checked-in golden snapshots cover login (light
+      under wgpu snapshots. 27 checked-in golden snapshots cover login (light
       desktop/dark mobile), register, activate, reset password, alarm list
       (light desktop/dark mobile), settings (light desktop/dark mobile),
       device options (long wrapped name), alarm editor (light desktop/dark
       mobile), welcome, play alarm, user menu, profile, alarm colors, about, QR
-      login, QR pairing, add device, and delete alarm; admin/owner narrow
-      layouts are covered by accessibility/semantic kittest assertions.
+      login, QR pairing, add device, delete alarm, timers, stopwatch, and
+      related states; admin/owner narrow layouts are covered by
+      accessibility/semantic kittest assertions.
       Snapshot harness runs are serialized because concurrent wgpu/llvmpipe
       contexts can crash in-process. Update goldens with
       `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests` from
@@ -95,9 +96,24 @@ Date: 2026-12-19
       20ms debounce, 150ms 3x/4x acceleration, left-hours/right-minutes split
       and midnight wrap. Verified with headless labwc + virtual pointer
       click/drag/wheel and unit tests.
-- [ ] Remaining items: dedicated reminder scheduling, reference visual
-      comparison pass (baseline captures in place), real-device FCM smoke.
-- [!] Temporary UI simplifications are recorded in `docs/PARITY.md` (time/date pickers, toasts only, desktop audio uses backend WAV, manual QR login fallback, Android audio stubbed).
+- [x] Desktop background reliability and release/push follow-ups: XDG
+      autostart entry launching `untamo --background` hidden in the tray,
+      offline persisted-alarm ringing while the server is unreachable,
+      suspend/resume forward-jump ringing and timezone/DST rescheduling,
+      hidden/background periodic refresh + session retry, Linux desktop
+      packaging (`native-gui/package-linux.sh`), owner `GET /admin/push-status`
+      metrics/health, production `deploy/` artifacts, CI workflow, and Android
+      haptics/IME-dismiss/scroll-into-view/pause refresh. Web gained PWA/Web
+      Push background sync, touch drag/tap actions, and wheel time pickers.
+- [ ] Remaining items: dedicated reminder scheduling, desktop/reference visual
+      comparison pass, real-device FCM/Doze smoke, and emulator re-verification
+      of baseline WorkManager sync (current headless AVD launch crashed in
+      SwiftShader wgpu).
+- [!] Known simplifications are recorded in `docs/PARITY.md` (date field is
+      text input rather than native calendar popup, desktop audio uses backend
+      WAV while Android/web use Opus, browser QR scanning needs
+      `BarcodeDetector` with manual fallback; Android audio is implemented via
+      Media3 ExoPlayer).
 - [x] **CBOR native wire transport:** `backend` negotiates CBOR
       (`application/cbor`) on **every REST endpoint** (JSON APIs, `/v1/fcm/*`,
       error bodies, 404 fallback, binary captcha/audio as CBOR byte strings, and
@@ -1276,23 +1292,24 @@ Android when logged in (record in `PARITY.md`).
 - [x] **Fallback verification (partial):** verified opt-in off/server push
       disabled shows Unavailable with no Turn On action; placeholder Firebase
       shows Error/Retry without crashing; no registration/keepalive/sync jobs
-      are scheduled while opt-in is off. [ ] Baseline WorkManager periodic
-      snapshot refresh independent of push remains pending.
+      are scheduled while opt-in is off. Baseline WorkManager periodic snapshot
+      refresh was verified earlier on API 35 x86_64; re-verification in the
+      current environment is tracked in `docs/CROSS_PLATFORM_TODO.md`.
 
 ### M7 — Verification, polish, delivery
 
 - [ ] Unit tests: domain parity fixtures, formatting, storage round-trip/lock,
       API error mapping, token refresh scheduling, push client state machine.
 - [x] `egui_kittest` widget/snapshot harness with wgpu golden comparisons:
-      20 light/dark and desktop/mobile goldens covering login, register,
+      27 light/dark and desktop/mobile goldens covering login, register,
       activate, reset password, alarms, settings, device options, alarm editor,
       welcome, play alarm, user menu, profile, alarm colors, about, QR
-      login/pairing, add device, and delete alarm, plus admin/owner narrow
-      semantic tests (see progress snapshot). [ ] Complete the remaining
-      manual/pixel comparison pass against the captured TS reference baseline
-      (alarm-card width/centering and Log Out outline already aligned); document
-      tolerance for font rasterisation/antialiasing; Android-only push rows
-      tested separately.
+      login/pairing, add device, delete alarm, timers, and stopwatch, plus
+      admin/owner narrow semantic tests (see progress snapshot). [ ] Complete
+      the remaining manual/pixel comparison pass against the captured TS
+      reference baseline (alarm-card width/centering and Log Out outline
+      already aligned); document tolerance for font
+      rasterisation/antialiasing; Android-only push rows tested separately.
 - [ ] Integration tests against a temp `backend` instance covering all REST
       endpoints, auth/activation/reset/QR, offline alarms, two-session WS sync,
       audio downloads, admin/owner flows, and push config/subscription flows.
