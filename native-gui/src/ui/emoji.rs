@@ -140,6 +140,12 @@ impl UntamoApp {
     /// thread; spreading it one glyph per frame avoids a first-open
     /// rasterization spike.
     pub(crate) fn tick_emoji_prewarm(&mut self, ctx: &Context) {
+        if cfg!(target_os = "android") {
+            // Android color emoji glyphs are large bitmap atlas entries; do
+            // not grow the atlas on the alarms screen before the picker is
+            // opened. Visible glyphs still rasterize on demand.
+            return;
+        }
         if self.desktop_hidden || self.emoji.picker_open {
             return;
         }

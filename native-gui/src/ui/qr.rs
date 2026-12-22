@@ -357,6 +357,9 @@ impl UntamoApp {
         if outcome.close {
             self.qr.pair_open = false;
             self.qr.fetching = false;
+            self.qr.texture = None;
+            self.qr.token.clear();
+            self.qr.pair_server.clear();
         }
     }
 

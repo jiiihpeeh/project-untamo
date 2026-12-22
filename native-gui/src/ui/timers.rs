@@ -166,7 +166,7 @@ impl UntamoApp {
                 }
             }
         }
-        if play_sound && let Some(bytes) = self.audio_cache.get("rooster").cloned() {
+        if play_sound && let Some(bytes) = self.cached_audio("rooster") {
             let volume = self.state.volume.clamp(0.0, 1.0);
             self.audio.play("rooster", bytes, volume, false);
             self.audio_playing = true;

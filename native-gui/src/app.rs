@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -190,7 +189,6 @@ pub struct UntamoApp {
     pub(crate) applied_light: Option<bool>,
     pub(crate) tracks: Vec<String>,
     pub(crate) audio: AudioHandle,
-    pub(crate) audio_cache: HashMap<String, Vec<u8>>,
     pub(crate) audio_dir: PathBuf,
     pub(crate) audio_playing: bool,
     pub(crate) audio_track: String,
@@ -282,20 +280,6 @@ impl UntamoApp {
             .parent()
             .unwrap_or_else(|| std::path::Path::new("."))
             .join("audio");
-        let mut audio_cache = HashMap::new();
-        if let Ok(entries) = fs::read_dir(&audio_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|ext| ext.to_str()) == Some(AUDIO_EXTENSION)
-                    && let (Some(stem), Ok(bytes)) = (
-                        path.file_stem().and_then(|stem| stem.to_str()),
-                        fs::read(&path),
-                    )
-                {
-                    audio_cache.insert(stem.to_owned(), bytes);
-                }
-            }
-        }
         let initial_light = match state.theme {
             ColorMode::Light => true,
             ColorMode::Dark => false,
@@ -319,7 +303,6 @@ impl UntamoApp {
             applied_light: Some(initial_light),
             tracks: vec!["rooster".to_owned()],
             audio,
-            audio_cache,
             audio_dir,
             audio_playing: false,
             audio_track: String::new(),
@@ -403,6 +386,20 @@ impl UntamoApp {
             tracing::warn!("failed to save state: {err}");
         }
         crate::platform::android_reschedule_alarm();
+    }
+
+    /// Read a cached tune from disk only when it is actually needed instead of
+    /// keeping every cached track resident in memory for the whole session.
+    pub(crate) fn cached_audio(&self, name: &str) -> Option<Vec<u8>> {
+        fs::read(self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}"))).ok()
+    }
+
+    pub(crate) fn cache_audio(&self, name: &str, bytes: &[u8]) {
+        let _ = fs::create_dir_all(&self.audio_dir);
+        let _ = fs::write(
+            self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}")),
+            bytes,
+        );
     }
 
     pub(crate) fn notify(
@@ -634,7 +631,6 @@ impl UntamoApp {
             {
                 self.stop_ws();
                 self.stop_audio();
-                self.audio_cache.clear();
                 let _ = fs::remove_dir_all(&self.audio_dir);
                 self.scheduled_alarm = None;
                 self.ringing_alarm = None;
@@ -667,7 +663,6 @@ impl UntamoApp {
     pub(crate) fn logout_local(&mut self, ctx: &Context, notify_failure: bool) {
         self.stop_ws();
         self.stop_audio();
-        self.audio_cache.clear();
         let _ = fs::remove_dir_all(&self.audio_dir);
         self.scheduled_alarm = None;
         self.ringing_alarm = None;
@@ -1690,12 +1685,7 @@ impl UntamoApp {
             }
             AppEvent::AudioLoaded { name, result } => match result {
                 Ok(bytes) => {
-                    self.audio_cache.insert(name.clone(), bytes.clone());
-                    let _ = fs::create_dir_all(&self.audio_dir);
-                    let _ = fs::write(
-                        self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}")),
-                        &bytes,
-                    );
+                    self.cache_audio(&name, &bytes);
                     if self.route == Route::PlayAlarm && !self.audio_playing {
                         let should_play = self
                             .ringing_alarm
@@ -2678,7 +2668,6 @@ impl UntamoApp {
             applied_light: Some(initial_light),
             tracks: vec!["rooster".to_owned()],
             audio,
-            audio_cache: HashMap::new(),
             audio_dir,
             audio_playing: false,
             audio_track: String::new(),

@@ -5680,6 +5680,7 @@ dependencies = [
  "jni 0.21.1",
  "ksni",
  "libc",
+ "memmap2",
  "notify-rust",
  "paranoid-android",
  "qrcode",

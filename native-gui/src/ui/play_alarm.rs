@@ -19,7 +19,7 @@ impl UntamoApp {
     }
 
     pub(crate) fn play_alarm_tune(&mut self, tune: &str) {
-        if let Some(bytes) = self.audio_cache.get(tune).cloned() {
+        if let Some(bytes) = self.cached_audio(tune) {
             let volume = self.state.volume.clamp(0.0, 1.0);
             self.audio.play(tune, bytes, volume, true);
             self.audio_playing = true;
@@ -35,7 +35,7 @@ impl UntamoApp {
             self.stop_audio();
             return;
         }
-        if let Some(bytes) = self.audio_cache.get(tune).cloned() {
+        if let Some(bytes) = self.cached_audio(tune) {
             let volume = self.state.volume.clamp(0.0, 1.0);
             self.audio.play(tune, bytes, volume, false);
             self.audio_playing = true;

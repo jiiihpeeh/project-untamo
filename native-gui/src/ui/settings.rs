@@ -1116,6 +1116,7 @@ impl UntamoApp {
         if outcome.close {
             self.colors.open = false;
             self.colors.show_load = false;
+            self.colors.picker.clear_textures();
         }
     }
 
