@@ -83,7 +83,20 @@ fn mark_json_fallback(base: &str) {
         .insert(normalize_base(base));
 }
 
+/// Diagnostics/testing hook: setting `localStorage["untamo-force-json"] = "1"`
+/// forces the web client to use JSON REST and JSON WebSocket fallback even
+/// when the server supports CBOR.
+pub fn force_json_fallback_requested() -> bool {
+    window()
+        .and_then(|win| win.local_storage().ok().flatten())
+        .and_then(|storage| storage.get_item("untamo-force-json").ok().flatten())
+        .is_some_and(|value| matches!(value.trim(), "1" | "true" | "TRUE" | "yes"))
+}
+
 fn is_json_fallback(base: &str) -> bool {
+    if force_json_fallback_requested() {
+        return true;
+    }
     fallback_bases()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -388,12 +401,22 @@ impl WebClient {
 
     pub async fn request_bytes(&self, path: &str) -> Result<Vec<u8>, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let headers = self.auth_headers(WireFormat::Cbor, false);
-        dev_log(format!("HTTP GET {} wire=cbor body_bytes=0", path));
+        let format = if is_json_fallback(&self.base) {
+            WireFormat::Json
+        } else {
+            WireFormat::Cbor
+        };
+        let headers = self.auth_headers(format, false);
+        dev_log(format!(
+            "HTTP GET {} wire={} body_bytes=0",
+            path,
+            format.label()
+        ));
         let reply = fetch_raw(&url, "GET", &headers, None).await?;
         dev_log(format!(
-            "HTTP GET {} wire=cbor -> status={} resp={} resp_ct={} resp_bytes={}",
+            "HTTP GET {} wire={} -> status={} resp={} resp_ct={} resp_bytes={}",
             path,
+            format.label(),
             reply.status,
             response_format_label(reply.content_type.as_deref()),
             reply.content_type.as_deref().unwrap_or("-"),
@@ -879,6 +902,18 @@ mod wasm_tests {
             decode_error_message(Some("application/json"), br#"{"message":"Bad request"}"#),
             Some("Bad request".to_owned())
         );
+
+        let storage = window().and_then(|win| win.local_storage().ok().flatten());
+        if let Some(storage) = storage {
+            let _ = storage.remove_item("untamo-force-json");
+            assert!(!force_json_fallback_requested());
+            assert!(!is_json_fallback("http://legacy.example"));
+            let _ = storage.set_item("untamo-force-json", "1");
+            assert!(force_json_fallback_requested());
+            assert!(is_json_fallback("http://legacy.example"));
+            let _ = storage.remove_item("untamo-force-json");
+            assert!(!force_json_fallback_requested());
+        }
     }
 
     fn encoded_error(message: &str) -> Vec<u8> {

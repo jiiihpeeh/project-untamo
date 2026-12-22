@@ -9,6 +9,8 @@
 //
 // Usage:
 //   UNTAMO_E2E_SERVER=http://127.0.0.1:3001 node web/e2e-smoke.mjs
+//   UNTAMO_E2E_SERVER=http://127.0.0.1:3001 UNTAMO_E2E_FORCE_JSON=1 \
+//     node web/e2e-smoke.mjs
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -19,6 +21,7 @@ const SERVER = (process.env.UNTAMO_E2E_SERVER ?? 'http://127.0.0.1:3001').replac
 const EMAIL = process.env.UNTAMO_E2E_EMAIL ?? 'demo@example.com';
 const PASSWORD = process.env.UNTAMO_E2E_PASSWORD ?? 'Correct-Horse-Battery-Staple-77!';
 const CHROME = process.env.UNTAMO_CHROME ?? 'chromium';
+const FORCE_JSON = /^(1|true|yes)$/i.test(process.env.UNTAMO_E2E_FORCE_JSON ?? '');
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function findChrome() {
@@ -54,6 +57,9 @@ let ws;
 let nextId = 1;
 const pending = new Map();
 const exceptions = [];
+const networkResponses = new Map();
+let wsHandshakeSeen = false;
+let wsProtocol = null;
 
 function send(method, params = {}) {
     const id = nextId++;
@@ -103,6 +109,25 @@ async function waitForFile(file, timeoutMs = 15000) {
     throw new Error(`timed out waiting for ${file}`);
 }
 
+async function waitForCondition(predicate, label, timeoutMs = 10000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (predicate()) return;
+        await delay(100);
+    }
+    throw new Error(`timed out waiting for ${label}`);
+}
+
+function headerValue(headers, name) {
+    if (!headers) return null;
+    const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
+    return key ? String(headers[key]) : null;
+}
+
+function responseContentType(response) {
+    return String(response.mimeType ?? headerValue(response.headers, 'content-type') ?? '').toLowerCase();
+}
+
 async function main() {
     const activePort = path.join(userDataDir, 'DevToolsActivePort');
     const lines = (await waitForFile(activePort)).split('\n');
@@ -125,11 +150,27 @@ async function main() {
             else entry.resolve(message.result ?? {});
         } else if (message.method === 'Runtime.exceptionThrown') {
             exceptions.push(message.params?.exceptionDetails?.text ?? 'page exception');
+        } else if (message.method === 'Network.responseReceived') {
+            const response = message.params?.response;
+            if (response?.url?.startsWith(SERVER)) {
+                const pathname = new URL(response.url).pathname;
+                networkResponses.set(pathname, response);
+            }
+        } else if (message.method === 'Network.webSocketHandshakeResponseReceived') {
+            const response = message.params?.response;
+            wsHandshakeSeen = true;
+            wsProtocol = headerValue(response?.headers, 'sec-websocket-protocol');
         }
     });
 
     await send('Page.enable');
     await send('Runtime.enable');
+    await send('Network.enable');
+    if (FORCE_JSON) {
+        await send('Page.addScriptToEvaluateOnNewDocument', {
+            source: `try { localStorage.setItem('untamo-force-json', '1'); } catch {}`,
+        });
+    }
     await send('Page.navigate', { url: `${SERVER}/login` });
     await waitFor(`!!document.querySelector('#email')`, 'login form');
 
@@ -165,6 +206,32 @@ async function main() {
     );
     const alarmCount = await evaluate(`document.querySelectorAll('[id^="alarmCardContainer"]').length`);
     if (alarmCount < 1) throw new Error('expected at least one alarm card');
+
+    // Verify the negotiated REST and WebSocket wire format.
+    try {
+        await waitForCondition(
+            () => networkResponses.has('/login') && networkResponses.has('/api/update') && wsHandshakeSeen,
+            'wire negotiation responses',
+        );
+    } catch (error) {
+        throw new Error(
+            `${error.message} (responses=${[...networkResponses.keys()].join(',')}, ws=${wsHandshakeSeen})`,
+        );
+    }
+    const expectedContentType = FORCE_JSON ? 'application/json' : 'application/cbor';
+    for (const pathname of ['/login', '/api/update']) {
+        const contentType = responseContentType(networkResponses.get(pathname));
+        if (!contentType.includes(expectedContentType)) {
+            throw new Error(`${pathname} expected ${expectedContentType}, got ${contentType || 'none'}`);
+        }
+    }
+    if (FORCE_JSON) {
+        if (wsProtocol) {
+            throw new Error(`forced JSON expected no WebSocket subprotocol, got ${wsProtocol}`);
+        }
+    } else if (wsProtocol !== 'untamo.cbor') {
+        throw new Error(`expected untamo.cbor WebSocket subprotocol, got ${wsProtocol || 'none'}`);
+    }
 
     // Tap/click toggles the action row (touch parity).
     await evaluate(`document.querySelector('[id^="alarmCardContainer"]').click()`);
@@ -213,8 +280,58 @@ async function main() {
         `(() => { const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm')); return card && card.classList.contains('expanded'); })()`,
         'created alarm expanded',
     );
+
+    // Edit the temporary alarm label and save.
     await evaluate(`(() => {
         const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm'));
+        const button = card.querySelector('[aria-label="Edit alarm"]');
+        if (!button) throw new Error('Edit alarm button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(`!!document.querySelector('#edit_alarm_modal')`, 'edit alarm dialog');
+    await evaluate(`(() => {
+        const input = document.querySelector('#edit_alarm_modal input[type="text"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'E2E smoke alarm edited');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+    })()`);
+    await evaluate(`(() => {
+        const button = [...document.querySelectorAll('#edit_alarm_modal button')].find((el) => el.textContent.trim() === 'Save');
+        if (!button) throw new Error('Save edited alarm button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(
+        `!document.querySelector('#edit_alarm_modal') && document.body.innerText.includes('E2E smoke alarm edited')`,
+        'edited alarm card',
+    );
+
+    // Expand the edited card if needed, toggle it inactive, then delete it.
+    await evaluate(`(() => {
+        const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm edited'));
+        if (!card) throw new Error('edited alarm card not found');
+        if (!card.classList.contains('expanded')) card.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => { const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm edited')); return card && card.classList.contains('expanded'); })()`,
+        'edited alarm expanded',
+    );
+    await evaluate(`(() => {
+        const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm edited'));
+        const toggle = card.querySelector('input[type="checkbox"].toggle');
+        if (!toggle) throw new Error('Active alarm toggle not found');
+        toggle.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => { const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm edited')); const toggle = card && card.querySelector('input[type="checkbox"].toggle'); return toggle && !toggle.checked; })()`,
+        'edited alarm toggled inactive',
+    );
+    await evaluate(`(() => {
+        const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm edited'));
         const button = card.querySelector('[aria-label="Delete alarm"]');
         if (!button) throw new Error('Delete alarm button not found');
         button.click();
@@ -231,8 +348,8 @@ async function main() {
         return true;
     })()`);
     await waitFor(
-        `!document.body.innerText.includes('E2E smoke alarm')`,
-        'created alarm deleted',
+        `!document.body.innerText.includes('E2E smoke alarm edited')`,
+        'edited alarm deleted',
     );
 
     // Edit Alarm opens from the expanded card action row.
@@ -275,7 +392,9 @@ async function main() {
     if (exceptions.length > 0) {
         throw new Error(`uncaught page exceptions: ${exceptions.join('; ')}`);
     }
-    console.log(`E2E smoke passed against ${SERVER} (${alarmCount} alarm cards)`);
+    console.log(
+        `E2E smoke passed against ${SERVER} (${alarmCount} alarm cards, ${FORCE_JSON ? 'forced JSON' : 'CBOR'} wire)`,
+    );
 }
 
 try {

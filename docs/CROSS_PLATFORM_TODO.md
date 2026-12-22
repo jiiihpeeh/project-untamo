@@ -195,6 +195,12 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       flows, devices/QR, full alarm CRUD/offline/editor/time, watcher/play
       alarm/task/snooze, settings/colors, profile/admin/owner, notifications,
       audio, and WS sync.
+      `web/e2e-smoke.mjs` now runs in both CBOR and forced-JSON modes (via
+      `localStorage["untamo-force-json"]` / `UNTAMO_E2E_FORCE_JSON=1`),
+      verifies REST `Content-Type` and WebSocket subprotocol negotiation, and
+      covers login, alarm list/create/edit/toggle/delete, Settings/Edit/Add
+      dialogs, Device Options, and Stopwatch/Timers routes; remaining flows
+      listed above are still pending.
 - [x] Update `native-gui/tests/reference/capture.mjs` to capture the Leptos
       build instead of Vite; refresh manifest/README.
       Rewrote the capture script as a dependency-free Node/CDP runner against

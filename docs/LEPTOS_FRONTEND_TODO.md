@@ -102,9 +102,11 @@ Remaining work / follow-up:
   without it show the manual payload fallback message.
 - Full reference screenshot comparison and retire `old_experiments/front/`
   after signoff.
-- A scripted CBOR/JSON E2E matrix remains to be added to CI; current
-  verification is manual/headless Chromium plus CI wasm fmt/clippy/tests/build/
-  minifier checks.
+- A scripted CBOR/JSON E2E matrix remains to be expanded/added to CI; the
+  dependency-free smoke (`web/e2e-smoke.mjs`) now runs in both CBOR and
+  forced-JSON modes and covers login/alarm CRUD/dialogs/routes, while the full
+  flow matrix remains manual/headless Chromium plus CI wasm fmt/clippy/tests/
+  build/minifier checks.
 - Optional: KaTeX if task expressions grow beyond simple arithmetic.
 
 ## Goals

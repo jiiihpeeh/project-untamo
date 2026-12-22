@@ -26,6 +26,20 @@ Chromium/Chrome):
 UNTAMO_E2E_SERVER=http://127.0.0.1:3001 node web/e2e-smoke.mjs
 ```
 
+Run the same smoke against forced JSON REST/WebSocket fallback:
+
+```sh
+UNTAMO_E2E_SERVER=http://127.0.0.1:3001 UNTAMO_E2E_FORCE_JSON=1 \
+  node web/e2e-smoke.mjs
+```
+
+The forced-JSON diagnostic is enabled in the web client by setting
+`localStorage["untamo-force-json"] = "1"` before the app boots; it makes REST
+and `/action` WebSocket traffic use JSON even when the server supports CBOR.
+The smoke checks the negotiated REST `Content-Type` and WebSocket subprotocol,
+covers login, alarm create/edit/toggle/delete, dialogs, device options, and
+route navigation, and fails on uncaught page exceptions.
+
 The build uses `wasm-bindgen` (matching the pinned `wasm-bindgen` crate
 version) and copies `index.html`, `style.css`, `extra.css`, fonts, logo/favicon,
 `assets/emoji-data.cbor`, and `pkg/untamo_web.js` + `pkg/untamo_web_bg.wasm` into

@@ -2647,7 +2647,8 @@ impl Store {
         if token.len() < 10 || ws_token.len() < 10 || ws_pair.is_empty() {
             return;
         }
-        let use_json = ACTION_JSON_FALLBACK.with(|flag| *flag.borrow());
+        let use_json = crate::api::force_json_fallback_requested()
+            || ACTION_JSON_FALLBACK.with(|flag| *flag.borrow());
         let url = websocket_url(&base, &format!("/action/{ws_token}"));
         let ws = if use_json {
             WebSocket::new(&url)
@@ -2758,7 +2759,10 @@ impl Store {
             if token.is_empty() {
                 return;
             }
-            if !opened_close.get() && !ACTION_JSON_FALLBACK.with(|flag| *flag.borrow()) {
+            if !opened_close.get()
+                && !crate::api::force_json_fallback_requested()
+                && !ACTION_JSON_FALLBACK.with(|flag| *flag.borrow())
+            {
                 ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = true);
                 if cfg!(debug_assertions) {
                     web_sys::console::log_1(&JsValue::from_str(
