@@ -694,9 +694,14 @@ impl UntamoApp {
                     .to_owned();
                 ui.scope(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(16.0, 16.0);
+                    // Leave room for the selected target button's outer focus ring; without it the
+                    // ring on the first row (Odd) is clipped by the scroll area's top edge.
+                    ui.add_space(3.0);
+                    let two_columns =
+                        ctx.viewport_rect().width() >= 560.0 && ui.available_width() >= 440.0;
                     let mut render_columns = |ui: &mut Ui| {
                         let available = ui.available_width();
-                        let narrow = available < 430.0;
+                        let narrow = !two_columns || available < 440.0;
                         let picker_width = if narrow { available } else { 200.0 };
                         let target_width = if narrow { available } else { 192.0 };
                         // Left column: react-colorful-style HexColorPicker plus
@@ -839,7 +844,7 @@ impl UntamoApp {
                             },
                         );
                     };
-                    if ui.available_width() < 430.0 {
+                    if !two_columns || ui.available_width() < 440.0 {
                         ui.vertical(|ui| render_columns(ui));
                     } else {
                         ui.horizontal_top(|ui| render_columns(ui));
