@@ -100,8 +100,8 @@ Remaining work / follow-up:
   if larger tune sets are added.
 - Camera QR scanning relies on `BarcodeDetector` (Chrome/Android); browsers
   without it show the manual payload fallback message.
-- Full reference screenshot comparison, update `native-gui/tests/reference/capture.mjs`
-  to the Leptos build, and retire `old_experiments/front/` after signoff.
+- Full reference screenshot comparison and retire `old_experiments/front/`
+  after signoff.
 - A scripted CBOR/JSON E2E matrix remains to be added to CI; current
   verification is manual/headless Chromium plus CI wasm fmt/clippy/tests/build/
   minifier checks.
@@ -352,9 +352,12 @@ DaisyUI, zustand-style stores, react-router-like custom router).
       assets to Leptos only after parity signoff, then archive the TypeScript
       frontend under `old_experiments/front/` and remove node_modules build
       dependencies from the active build.
-- [ ] Update reference capture pipeline (`native-gui/tests/reference/capture.mjs`) to
+- [x] Update reference capture pipeline (`native-gui/tests/reference/capture.mjs`) to
       serve the Leptos build (or `backend` public output) instead of Vite
-      preview; refresh manifest/README as needed.
+      preview; refresh manifest/README as needed. Rewritten as a
+      dependency-free Node/CDP capture against the backend-served Leptos build,
+      outputting 13 PNGs + `manifest.json` under `native-gui/tests/reference/leptos/`
+      and documenting both capture sets in the reference README.
 
 ### Phase 8 — Verification and cleanup
 - [x] Run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`

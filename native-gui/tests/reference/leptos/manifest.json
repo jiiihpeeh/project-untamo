@@ -1,0 +1,147 @@
+{
+  "reference": "web/ (Leptos 0.8 CSR, served by backend)",
+  "frontendUrl": "http://127.0.0.1:3002",
+  "serverUrl": "http://127.0.0.1:3002",
+  "capturedAt": "2026-12-22T14:00:27.085Z",
+  "seed": {
+    "user": "demo@example.com",
+    "devices": [
+      "Desktop",
+      "Phone"
+    ],
+    "currentDevice": "Desktop",
+    "alarms": [
+      {
+        "label": "Morning alarm",
+        "occurrence": "once",
+        "time": "07:30",
+        "date": "2099-01-01",
+        "devices": [
+          "Desktop"
+        ]
+      },
+      {
+        "label": "Evening alarm",
+        "occurrence": "once",
+        "time": "19:10",
+        "date": "2099-01-02",
+        "devices": [
+          "Desktop"
+        ]
+      }
+    ]
+  },
+  "notes": [
+    "Animations and transitions are disabled via injected CSS for deterministic captures.",
+    "Captured from the Leptos web build served by backend (no Vite or Node frontend build dependency).",
+    "Legacy TypeScript baseline PNGs and manifest remain in the parent directory for migration comparison.",
+    "Goldens for native egui states live in native-gui/tests/snapshots/.",
+    "Pixel-perfect comparison is not automated because the web UI uses HTML/CSS/Tailwind and egui paints widgets itself; compare layout/copy/spacing manually."
+  ],
+  "screenshots": [
+    {
+      "name": "login_light_desktop",
+      "file": "login_light_desktop.png",
+      "width": 900,
+      "height": 700,
+      "theme": "light",
+      "state": "logged out"
+    },
+    {
+      "name": "alarms_light_desktop",
+      "file": "alarms_light_desktop.png",
+      "width": 900,
+      "height": 700,
+      "theme": "light",
+      "state": "logged in, Desktop current device"
+    },
+    {
+      "name": "settings_light_desktop",
+      "file": "settings_light_desktop.png",
+      "width": 900,
+      "height": 760,
+      "theme": "light",
+      "state": "Settings modal open"
+    },
+    {
+      "name": "alarm_colors_light_desktop",
+      "file": "alarm_colors_light_desktop.png",
+      "width": 900,
+      "height": 760,
+      "theme": "light",
+      "state": "Alarm colors modal open"
+    },
+    {
+      "name": "alarm_editor_light_desktop",
+      "file": "alarm_editor_light_desktop.png",
+      "width": 900,
+      "height": 760,
+      "theme": "light",
+      "state": "Add alarm modal open"
+    },
+    {
+      "name": "about_light_desktop",
+      "file": "about_light_desktop.png",
+      "width": 900,
+      "height": 700,
+      "theme": "light",
+      "state": "About modal open"
+    },
+    {
+      "name": "alarms_dark_mobile",
+      "file": "alarms_dark_mobile.png",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "state": "logged in, Desktop current device"
+    },
+    {
+      "name": "settings_dark_mobile",
+      "file": "settings_dark_mobile.png",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "state": "Settings modal open"
+    },
+    {
+      "name": "device_options_dark_mobile",
+      "file": "device_options_dark_mobile.png",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "state": "Device Options modal open"
+    },
+    {
+      "name": "profile_dark_mobile",
+      "file": "profile_dark_mobile.png",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "state": "Edit profile modal open"
+    },
+    {
+      "name": "user_menu_light_mobile",
+      "file": "user_menu_light_mobile.png",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "state": "User Actions modal open"
+    },
+    {
+      "name": "add_device_light_mobile",
+      "file": "add_device_light_mobile.png",
+      "width": 390,
+      "height": 844,
+      "theme": "light",
+      "state": "Add device modal open"
+    },
+    {
+      "name": "register_dark_mobile",
+      "file": "register_dark_mobile.png",
+      "width": 390,
+      "height": 844,
+      "theme": "dark",
+      "state": "Register page, logged out"
+    }
+  ]
+}

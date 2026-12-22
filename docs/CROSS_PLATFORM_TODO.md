@@ -189,8 +189,13 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       flows, devices/QR, full alarm CRUD/offline/editor/time, watcher/play
       alarm/task/snooze, settings/colors, profile/admin/owner, notifications,
       audio, and WS sync.
-- [ ] Update `native-gui/tests/reference/capture.mjs` to capture the Leptos
+- [x] Update `native-gui/tests/reference/capture.mjs` to capture the Leptos
       build instead of Vite; refresh manifest/README.
+      Rewrote the capture script as a dependency-free Node/CDP runner against
+      the backend-served Leptos build, writing 13 PNGs + `manifest.json` to
+      `native-gui/tests/reference/leptos/` while preserving the legacy TS
+      baseline in the parent directory; verified locally against a temporary
+      seeded backend.
 - [x] Reconcile stale checklists and notes in `docs/PARITY.md`,
       `docs/EGUI_AND_ANDROID_TODO.md`, `docs/LEPTOS_FRONTEND_TODO.md`, and
       `README.md` (updated snapshot counts, remaining-item lists, PWA/Web Push,
