@@ -138,8 +138,11 @@ testing. On Linux it installs an XDG autostart entry (`untamo --background`) so
 the alarm watcher starts hidden in the tray at login; alarms ring from the
 persisted snapshot even if the server is unreachable, survive suspend/resume
 (ringing on wake if elapsed), and reschedule on timezone/DST changes. Use
-`UNTAMO_DISABLE_AUTOSTART=1` to skip autostart installation. Choosing Quit stops
-the process until the next login or manual launch.
+`UNTAMO_DISABLE_AUTOSTART=1` to skip autostart installation. Choosing Quit
+launches a detached `untamo --scheduler` process (when signed in) that keeps
+watching the persisted snapshot, syncs periodically, and relaunches the app in
+alarm-ring mode (`--ring <alarm-id>`) when an alarm is due or normally when a
+countdown timer finishes; reopening the app stops the scheduler automatically.
 
 ## Android
 

@@ -98,7 +98,10 @@ Date: 2026-12-19
       click/drag/wheel and unit tests.
 - [x] Desktop background reliability and release/push follow-ups: XDG
       autostart entry launching `untamo --background` hidden in the tray,
-      offline persisted-alarm ringing while the server is unreachable,
+      detached headless `untamo --scheduler` handoff on explicit Quit (periodic
+      baseline sync, alarm/timer due detection, `--ring` foreground relaunch,
+      GUI/scheduler file locks), offline persisted-alarm ringing while the
+      server is unreachable,
       suspend/resume forward-jump ringing and timezone/DST rescheduling,
       hidden/background periodic refresh + session retry, Linux desktop
       packaging (`native-gui/package-linux.sh`), owner `GET /admin/push-status`

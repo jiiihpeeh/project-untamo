@@ -5679,6 +5679,7 @@ dependencies = [
  "image",
  "jni 0.21.1",
  "ksni",
+ "libc",
  "notify-rust",
  "paranoid-android",
  "qrcode",

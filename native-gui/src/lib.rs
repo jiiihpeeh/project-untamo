@@ -5,6 +5,7 @@ pub mod platform;
 pub mod push_bridge;
 pub mod qr_camera;
 pub mod qr_engine;
+pub mod scheduler;
 pub mod ui;
 
 #[cfg(test)]

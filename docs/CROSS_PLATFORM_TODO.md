@@ -16,7 +16,8 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       Implemented on Linux via an XDG autostart entry launching
       `untamo --background` into the tray/background; isolated dev sessions
       (`UNTAMO_EGUI_STATE`) and `UNTAMO_DISABLE_AUTOSTART=1` skip installation.
-      Explicit Quit stops the process until the next login/manual launch.
+      Explicit Quit hands off to a detached headless scheduler so alarms/timers
+      and periodic syncs continue.
 - [x] Desktop: verify alarm scheduling across suspend/resume, clock changes, and
       timezone/DST changes.
       Forward wall-clock jumps keep the pending due so elapsed alarms ring on
@@ -44,9 +45,16 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       5 minutes while open, with session retry after transient startup failures.
 - [x] Closed web client: remote alarm/device changes arrive via Web Push while
       the installed PWA is closed, and cached updates are applied on next launch.
-- [ ] Desktop: optional OS background service/scheduler that continues alarms
+- [x] Desktop: optional OS background service/scheduler that continues alarms
       and updates after the user explicitly chooses Quit (normal login autostart
       covers reboot/login while the tray process remains alive).
+      Added a detached headless `untamo --scheduler` process spawned on Quit
+      (when a persisted session exists). It watches the persisted snapshot,
+      syncs via `sync_baseline` every 5 minutes (30-second retry), and launches
+      the foreground app with `--ring <alarm-id>` when an alarm is due or
+      normally when an applicable countdown timer finishes. File locks stop the
+      scheduler when the GUI reopens and prevent duplicate schedulers; scheduler
+      and launched-app logs go beside `state.json` (`scheduler.log`/`app.log`).
 - [ ] Android: verify the always-available 15-minute WorkManager baseline sync
       independent of opt-in push, including offline queue flush and
       `AlarmManager` rescheduling. Core `sync_baseline` tests pass and the

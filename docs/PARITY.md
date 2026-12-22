@@ -196,12 +196,15 @@ Implemented in the first slice:
   runs are serialized to avoid concurrent llvmpipe context crashes.
 - Desktop background reliability: Linux XDG autostart launches
   `untamo --background` hidden in the tray at login (isolated dev sessions and
-  `UNTAMO_DISABLE_AUTOSTART=1` skip installation); persisted alarms ring even
-  when the server is unreachable; suspend/resume forward jumps keep the pending
-  due so elapsed alarms ring on wake; backwards clock jumps and timezone/DST
-  changes reschedule; hidden/background mode retries session validation and
-  refreshes snapshots periodically. Linux desktop packaging is available via
-  `native-gui/package-linux.sh`.
+  `UNTAMO_DISABLE_AUTOSTART=1` skip installation); explicit Quit hands off to a
+  detached `untamo --scheduler` process that syncs periodically and relaunches
+  the app with `--ring <alarm-id>` on due alarms or normally for finished
+  timers, with file locks for GUI handoff and duplicate prevention; persisted
+  alarms ring even when the server is unreachable; suspend/resume forward jumps
+  keep the pending due so elapsed alarms ring on wake; backwards clock jumps and
+  timezone/DST changes reschedule; hidden/background mode retries session
+  validation and refreshes snapshots periodically. Linux desktop packaging is
+  available via `native-gui/package-linux.sh`.
 - Android UX polish: haptic feedback on snooze/task-solve/turn-off, IME
   Done/dismiss surrenders field focus, focused text fields scroll into view when
   the IME opens, and `onPause` refreshes the alarm plan/baseline sync.

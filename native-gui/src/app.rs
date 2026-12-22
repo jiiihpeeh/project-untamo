@@ -36,6 +36,17 @@ async fn fetch_audio_bytes(api: &ApiClient, name: &str) -> Result<Vec<u8>, untam
     }
 }
 
+pub(crate) fn state_path() -> PathBuf {
+    std::env::var_os("UNTAMO_EGUI_STATE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::data_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("untamo-egui")
+                .join("state.json")
+        })
+}
+
 pub enum AppEvent {
     Login(Result<LoginResponse, untamo_core::ApiError>),
     SessionChecked(Result<(), untamo_core::ApiError>),
@@ -235,6 +246,8 @@ pub struct UntamoApp {
     pub(crate) desktop_window_detached: bool,
     pub(crate) desktop_show_requested: bool,
     pub(crate) desktop_start_hidden_pending: bool,
+    pub(crate) desktop_quit_requested: bool,
+    pub(crate) launch_ring_alarm: Option<String>,
 }
 
 impl UntamoApp {
@@ -242,14 +255,7 @@ impl UntamoApp {
         theme::install_fonts(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
-        let state_path = std::env::var_os("UNTAMO_EGUI_STATE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                dirs::data_dir()
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join("untamo-egui")
-                    .join("state.json")
-            });
+        let state_path = state_path();
         let mut state = load_state(&state_path);
         if state.fingerprint.is_empty() {
             state.fingerprint = untamo_core::state::generate_fingerprint();
@@ -368,6 +374,8 @@ impl UntamoApp {
             desktop_window_detached: false,
             desktop_show_requested: false,
             desktop_start_hidden_pending: false,
+            desktop_quit_requested: false,
+            launch_ring_alarm: None,
         };
         if !app.state.token.is_empty() {
             app.session = SessionStatus::Validating;
@@ -2723,11 +2731,36 @@ impl UntamoApp {
             desktop_window_detached: false,
             desktop_show_requested: false,
             desktop_start_hidden_pending: false,
+            desktop_quit_requested: false,
+            launch_ring_alarm: None,
         }
     }
 }
 
 impl UntamoApp {
+    pub(crate) fn handle_launch_ring_alarm(&mut self, ctx: &Context) {
+        let Some(alarm_id) = self.launch_ring_alarm.take() else {
+            return;
+        };
+        let current_device = self.state.current_device.clone();
+        let Some(alarm) = self
+            .state
+            .alarms
+            .iter()
+            .find(|alarm| {
+                alarm.id == alarm_id
+                    && alarm.active
+                    && current_device
+                        .as_ref()
+                        .is_some_and(|device| alarm.devices.contains(device))
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.start_ringing(ctx, alarm);
+    }
+
     pub(crate) fn tick_background(&mut self, ctx: &Context) {
         self.poll_emoji_search();
         self.tick_emoji_prewarm(ctx);
@@ -2816,6 +2849,7 @@ impl UntamoApp {
         {
             self.start_ringing(ctx, alarm);
         }
+        self.handle_launch_ring_alarm(ctx);
 
         self.tick_desktop_window(ctx);
 
@@ -2939,14 +2973,14 @@ impl UntamoApp {
                     }
                     crate::platform::TrayAction::Quit => {
                         self.save();
-                        std::process::exit(0);
+                        self.desktop_quit_requested = true;
                     }
                 }
             }
             return;
         }
         if tray_ready {
-            if close_requested {
+            if close_requested && !self.desktop_quit_requested {
                 if recreate {
                     // Let the window close so it disappears from the taskbar
                     // and alt-tab list; run_desktop keeps the app alive and
@@ -2972,7 +3006,8 @@ impl UntamoApp {
                     crate::platform::TrayAction::Show => self.show_desktop_window(ctx),
                     crate::platform::TrayAction::Quit => {
                         self.save();
-                        std::process::exit(0);
+                        self.desktop_quit_requested = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
             }
@@ -3136,6 +3171,26 @@ pub fn launch_test_session() -> Result<(), String> {
     }
 }
 
+fn parse_ring_alarm<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg == "--ring" {
+            return args.next().filter(|value| !value.is_empty());
+        }
+        if let Some(value) = arg.strip_prefix("--ring=") {
+            let value = value.trim();
+            if !value.is_empty() {
+                return Some(value.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn ring_alarm_from_args() -> Option<String> {
+    parse_ring_alarm(std::env::args().skip(1))
+}
+
 pub fn run_desktop() -> eframe::Result {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -3147,6 +3202,9 @@ pub fn run_desktop() -> eframe::Result {
         )
         .init();
     crate::platform::ensure_desktop_integration();
+    let state_path = state_path();
+    let mut gui_lock = crate::scheduler::acquire_gui_lock(&state_path);
+    let ring_alarm = ring_alarm_from_args();
     let start_hidden = std::env::args()
         .skip(1)
         .any(|arg| arg == "--background" || arg == "--hidden");
@@ -3161,6 +3219,7 @@ pub fn run_desktop() -> eframe::Result {
     loop {
         let initial_launch = app_cell.borrow().is_none();
         let hide_initial = start_hidden && initial_launch;
+        let initial_ring = ring_alarm.clone();
         let mut viewport = egui::ViewportBuilder::default()
             .with_title("Untamo")
             .with_app_id("untamo")
@@ -3190,8 +3249,14 @@ pub fn run_desktop() -> eframe::Result {
                     existing
                 } else {
                     let app = Arc::new(std::sync::Mutex::new(UntamoApp::new(cc)));
-                    if hide_initial {
-                        lock_app(&app).desktop_start_hidden_pending = true;
+                    {
+                        let mut guard = lock_app(&app);
+                        if hide_initial {
+                            guard.desktop_start_hidden_pending = true;
+                        }
+                        if let Some(alarm_id) = initial_ring.clone() {
+                            guard.launch_ring_alarm = Some(alarm_id);
+                        }
                     }
                     *cell.borrow_mut() = Some(app.clone());
                     app
@@ -3209,10 +3274,15 @@ pub fn run_desktop() -> eframe::Result {
         let Some(shared) = app_cell.borrow().clone() else {
             return Ok(());
         };
-        let should_hide = {
+        let (should_hide, quit_requested) = {
             let guard = lock_app(&shared);
-            guard.desktop_hidden
+            (guard.desktop_hidden, guard.desktop_quit_requested)
         };
+        if quit_requested {
+            drop(gui_lock.take());
+            crate::scheduler::spawn_after_quit(&state_path);
+            return Ok(());
+        }
         if !should_hide {
             return Ok(());
         }
@@ -3227,14 +3297,23 @@ pub fn run_desktop() -> eframe::Result {
         }
         crate::platform::set_desktop_tray_context(None);
         loop {
-            let wait = {
+            let (wait, show_requested, quit_requested) = {
                 let mut guard = lock_app(&shared);
                 guard.tick_background(&dummy_ctx);
-                if guard.desktop_show_requested {
-                    break;
-                }
-                guard.hidden_sleep_duration()
+                (
+                    guard.hidden_sleep_duration(),
+                    guard.desktop_show_requested,
+                    guard.desktop_quit_requested,
+                )
             };
+            if quit_requested {
+                drop(gui_lock.take());
+                crate::scheduler::spawn_after_quit(&state_path);
+                return Ok(());
+            }
+            if show_requested {
+                break;
+            }
             std::thread::sleep(wait);
         }
     }
@@ -3396,5 +3475,68 @@ mod tests {
         ));
         app.tick_alarm_watcher(&ctx);
         assert_eq!(app.ringing_alarm.as_deref(), Some("offline-alarm"));
+    }
+
+    #[test]
+    fn parse_ring_alarm_supports_split_and_equals_flags() {
+        assert_eq!(
+            parse_ring_alarm(["--ring".to_owned(), "alarm-1".to_owned()]),
+            Some("alarm-1".to_owned())
+        );
+        assert_eq!(
+            parse_ring_alarm(["--ring=alarm-2".to_owned()]),
+            Some("alarm-2".to_owned())
+        );
+        assert_eq!(parse_ring_alarm(["--ring".to_owned()]), None);
+        assert_eq!(parse_ring_alarm(["--background".to_owned()]), None);
+    }
+
+    #[test]
+    fn launch_ring_alarm_opens_play_alarm_on_first_tick() {
+        let ctx = Context::default();
+        let mut state = PersistedState {
+            token: "persisted-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            devices: vec![Device {
+                id: "dev-1".to_owned(),
+                device_name: "Desktop".to_owned(),
+                device_type: DeviceType::Desktop,
+            }],
+            ..Default::default()
+        };
+        let mut alarm = Alarm::new_draft(Some("dev-1"), Local::now());
+        alarm.id = "ring-alarm".to_owned();
+        state.alarms = vec![alarm];
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.launch_ring_alarm = Some("ring-alarm".to_owned());
+        app.handle_launch_ring_alarm(&ctx);
+        assert_eq!(app.route, Route::PlayAlarm);
+        assert_eq!(app.ringing_alarm.as_deref(), Some("ring-alarm"));
+        assert!(app.launch_ring_alarm.is_none());
+    }
+
+    #[test]
+    fn launch_ring_alarm_ignores_inactive_alarm() {
+        let ctx = Context::default();
+        let mut state = PersistedState {
+            token: "persisted-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            devices: vec![Device {
+                id: "dev-1".to_owned(),
+                device_name: "Desktop".to_owned(),
+                device_type: DeviceType::Desktop,
+            }],
+            ..Default::default()
+        };
+        let mut alarm = Alarm::new_draft(Some("dev-1"), Local::now());
+        alarm.id = "inactive-alarm".to_owned();
+        alarm.active = false;
+        state.alarms = vec![alarm];
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.launch_ring_alarm = Some("inactive-alarm".to_owned());
+        app.handle_launch_ring_alarm(&ctx);
+        assert_eq!(app.ringing_alarm, None);
+        assert_ne!(app.route, Route::PlayAlarm);
+        assert!(app.launch_ring_alarm.is_none());
     }
 }
