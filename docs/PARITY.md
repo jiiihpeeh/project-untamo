@@ -188,8 +188,9 @@ Implemented in the first slice:
   across light/dark and desktop/mobile widths; admin/owner narrow layouts have
   accessibility/semantic assertions. Harnesses run with egui_kittest's
   accessible-name check enabled; custom widgets and text inputs expose
-  AccessKit labels/roles, with keyboard tests for Escape modal close,
-  checkbox/button activation, and slider arrow keys. Goldens live under
+  AccessKit labels/roles, with tests for tab order/wrap, Escape modal close,
+  checkbox/button activation, slider arrow keys, WCAG AA text/input/form/
+  disabled token contrast, and 2x DPI/1.5x zoom layouts. Goldens live under
   `native-gui/tests/snapshots` and are refreshed with
   `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`. Harness
   runs are serialized to avoid concurrent llvmpipe context crashes.

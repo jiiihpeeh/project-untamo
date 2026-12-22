@@ -1340,10 +1340,11 @@ Android when logged in (record in `PARITY.md`).
       order, Escape/Enter handling, screen reader labels on Android where
       supported, contrast check against tokens, test at font scale/large DPI.
       Native custom controls/text inputs now expose AccessKit names and roles,
-      kittest harnesses enforce the unnamed-input check, and keyboard tests
-      cover Escape modal close, checkbox/button activation, and slider arrow
-      keys; remaining: full focus-order audit, Android screen-reader pass,
-      contrast token check, and large font/DPI testing.
+      kittest harnesses enforce the unnamed-input check, and tests cover tab
+      order/wrap, Escape modal close, checkbox/button activation, slider arrow
+      keys, WCAG AA palette/input/form/disabled token contrast, and 2x DPI/1.5x
+      zoom mobile layouts; remaining: Android screen-reader pass on device and
+      manual large-font/DPI review.
 - [ ] Update top-level `README.md` with egui desktop/Android build/run
       instructions and opt-in push setup (autopush-rs deploy + Firebase +
       backend env), keeping existing web/backend docs intact; add helper

@@ -157,10 +157,12 @@ fn build_harness(
     harness
 }
 
-fn build_harness_with_app(
+fn build_harness_with_app_scaled(
     state: PersistedState,
     setup: impl FnOnce(&mut UntamoApp) + 'static,
     size: egui::Vec2,
+    pixels_per_point: f32,
+    zoom_factor: Option<f32>,
 ) -> (Harness<'static, ()>, Rc<RefCell<Option<UntamoApp>>>) {
     let state_slot = RefCell::new(Some(state));
     let app_slot: Rc<RefCell<Option<UntamoApp>>> = Rc::new(RefCell::new(None));
@@ -168,11 +170,14 @@ fn build_harness_with_app(
     let mut setup = Some(setup);
     let harness = Harness::builder()
         .with_size(size)
-        .with_pixels_per_point(1.0)
+        .with_pixels_per_point(pixels_per_point)
         .with_accessibility_check(true)
-        .with_context_setup(|ctx| {
+        .with_context_setup(move |ctx| {
             crate::ui::theme::install_fonts(ctx);
             egui_extras::install_image_loaders(ctx);
+            if let Some(zoom_factor) = zoom_factor {
+                ctx.set_zoom_factor(zoom_factor);
+            }
         })
         .build_ui(move |ui| {
             let mut slot = app_handle.borrow_mut();
@@ -187,6 +192,14 @@ fn build_harness_with_app(
             slot.as_mut().expect("app").draw(ui);
         });
     (harness, app_slot)
+}
+
+fn build_harness_with_app(
+    state: PersistedState,
+    setup: impl FnOnce(&mut UntamoApp) + 'static,
+    size: egui::Vec2,
+) -> (Harness<'static, ()>, Rc<RefCell<Option<UntamoApp>>>) {
+    build_harness_with_app_scaled(state, setup, size, 1.0, None)
 }
 
 #[test]
@@ -655,6 +668,96 @@ fn owner_page_renders_on_narrow_screen() {
     let _ = harness.get_by_label("Session Length");
     let _ = harness.get_by_label("Apply");
     let _ = harness.get_by_label("Cancel");
+}
+
+#[test]
+fn login_tab_order_follows_form_fields() {
+    let _guard = test_guard();
+    let state = PersistedState {
+        theme: ColorMode::Light,
+        is_light: true,
+        ..PersistedState::default()
+    };
+    let (mut harness, _app_slot) = build_harness_with_app(
+        state,
+        |app| {
+            app.session = SessionStatus::NotValid;
+            app.route = Route::Login;
+        },
+        egui::vec2(900.0, 700.0),
+    );
+    harness.run();
+
+    let order = [
+        (egui::Role::Button, "Open settings"),
+        (egui::Role::Button, "About"),
+        (egui::Role::Button, "Server Location"),
+        (egui::Role::Button, "Register"),
+        (egui::Role::TextInput, "Email"),
+        (egui::Role::PasswordInput, "Password"),
+        (egui::Role::Button, "Forgot Password?"),
+        (egui::Role::Button, "Reset Password"),
+        (egui::Role::Button, "Didn't receive an activation email?"),
+        (egui::Role::Button, "Scan QR code"),
+    ];
+    for (index, (role, label)) in order.into_iter().enumerate() {
+        harness.key_press(egui::Key::Tab);
+        harness.run();
+        assert!(
+            harness.get_by_role_and_label(role, label).is_focused(),
+            "tab stop {index} should be {label}"
+        );
+    }
+    harness.key_press(egui::Key::Tab);
+    harness.run();
+    assert!(
+        harness
+            .get_by_role_and_label(egui::Role::Button, "Open settings")
+            .is_focused(),
+        "tab order should wrap back to the first control"
+    );
+}
+
+#[test]
+fn high_dpi_mobile_layout_keeps_controls_accessible() {
+    let _guard = test_guard();
+    let state = with_alarms(base_state(ColorMode::Dark));
+    let (mut harness, _app_slot) = build_harness_with_app_scaled(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.settings.show = true;
+        },
+        egui::vec2(390.0, 844.0),
+        2.0,
+        None,
+    );
+    harness.run();
+    let _ = harness.get_by_role_and_label(egui::Role::Slider, "Panel Size");
+    let _ = harness.get_by_label("Set Alarm Colors");
+    let _ = harness.get_by_role_and_label(egui::Role::ComboBox, "Close Task");
+}
+
+#[test]
+fn large_ui_zoom_keeps_controls_accessible() {
+    let _guard = test_guard();
+    let state = with_alarms(base_state(ColorMode::Dark));
+    let (mut harness, _app_slot) = build_harness_with_app_scaled(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.settings.show = true;
+        },
+        egui::vec2(390.0, 844.0),
+        1.0,
+        Some(1.5),
+    );
+    harness.run();
+    let _ = harness.get_by_role_and_label(egui::Role::Slider, "Panel Size");
+    let _ = harness.get_by_label("Set Alarm Colors");
+    let _ = harness.get_by_role_and_label(egui::Role::ComboBox, "Notification");
 }
 
 #[test]

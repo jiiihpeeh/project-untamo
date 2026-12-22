@@ -70,7 +70,7 @@ impl Palette {
                 primary: Color32::from_rgb(0x42, 0x2a, 0xd5),
                 primary_content: Color32::from_rgb(0xe0, 0xe7, 0xff),
                 secondary: Color32::from_rgb(0xf4, 0x30, 0x98),
-                secondary_content: Color32::from_rgb(0xf9, 0xe4, 0xf0),
+                secondary_content: Color32::from_rgb(0x2e, 0x07, 0x1c),
                 accent: Color32::from_rgb(0x00, 0xd3, 0xbb),
                 accent_content: Color32::from_rgb(0x08, 0x4d, 0x49),
                 neutral: Color32::from_rgb(0x09, 0x09, 0x0b),
@@ -95,9 +95,9 @@ impl Palette {
                 base_300: Color32::from_rgb(0x15, 0x19, 0x1e),
                 base_content: Color32::from_rgb(0xec, 0xf9, 0xff),
                 primary: Color32::from_rgb(0x60, 0x5d, 0xff),
-                primary_content: Color32::from_rgb(0xed, 0xf1, 0xfe),
+                primary_content: Color32::from_rgb(0xff, 0xff, 0xff),
                 secondary: Color32::from_rgb(0xf4, 0x30, 0x98),
-                secondary_content: Color32::from_rgb(0xf9, 0xe4, 0xf0),
+                secondary_content: Color32::from_rgb(0x2e, 0x07, 0x1c),
                 accent: Color32::from_rgb(0x00, 0xd3, 0xbb),
                 accent_content: Color32::from_rgb(0x08, 0x4d, 0x49),
                 neutral: Color32::from_rgb(0x09, 0x09, 0x0b),
@@ -419,6 +419,109 @@ mod tests {
         let la = relative_luminance(a);
         let lb = relative_luminance(b);
         (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    fn composite_over(fg: Color32, bg: Color32) -> Color32 {
+        let alpha = fg.a() as f32 / 255.0;
+        Color32::from_rgb(
+            (fg.r() as f32 * alpha + bg.r() as f32 * (1.0 - alpha)).round() as u8,
+            (fg.g() as f32 * alpha + bg.g() as f32 * (1.0 - alpha)).round() as u8,
+            (fg.b() as f32 * alpha + bg.b() as f32 * (1.0 - alpha)).round() as u8,
+        )
+    }
+
+    #[test]
+    fn palette_text_tokens_meet_wcag_aa_contrast_in_both_themes() {
+        for light in [true, false] {
+            let palette = Palette::new(light);
+            let form_bg = composite_over(palette.form_bg(), palette.base_100);
+            let checks = [
+                (
+                    "base_content on base_100",
+                    palette.base_content,
+                    palette.base_100,
+                ),
+                (
+                    "base_content on base_200",
+                    palette.base_content,
+                    palette.base_200,
+                ),
+                (
+                    "base_content on base_300",
+                    palette.base_content,
+                    palette.base_300,
+                ),
+                (
+                    "primary_content on primary",
+                    palette.primary_content,
+                    palette.primary,
+                ),
+                (
+                    "secondary_content on secondary",
+                    palette.secondary_content,
+                    palette.secondary,
+                ),
+                (
+                    "accent_content on accent",
+                    palette.accent_content,
+                    palette.accent,
+                ),
+                (
+                    "neutral_content on neutral",
+                    palette.neutral_content,
+                    palette.neutral,
+                ),
+                ("info_content on info", palette.info_content, palette.info),
+                (
+                    "success_content on success",
+                    palette.success_content,
+                    palette.success,
+                ),
+                (
+                    "warning_content on warning",
+                    palette.warning_content,
+                    palette.warning,
+                ),
+                (
+                    "error_content on error",
+                    palette.error_content,
+                    palette.error,
+                ),
+                (
+                    "disabled_fg on disabled_bg",
+                    palette.disabled_fg,
+                    palette.disabled_bg,
+                ),
+                (
+                    "muted_text on base_100",
+                    palette.muted_text(),
+                    palette.base_100,
+                ),
+                (
+                    "muted_text on base_200",
+                    palette.muted_text(),
+                    palette.base_200,
+                ),
+                ("form_text on form_bg", palette.form_text(), form_bg),
+                (
+                    "input_text on input_bg",
+                    palette.input_text(),
+                    palette.input_bg(),
+                ),
+                (
+                    "input_placeholder on input_bg",
+                    palette.input_placeholder(),
+                    palette.input_bg(),
+                ),
+            ];
+            for (name, fg, bg) in checks {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "{name} contrast for light={light} was {ratio:.2}, expected >= 4.5"
+                );
+            }
+        }
     }
 
     #[test]

@@ -127,14 +127,14 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 - [x] Web keyboard basics: alarm cards are focusable and toggle their action
       row with Enter/Space; modals have dialog semantics, Escape closes the top
       modal/alarm popover, and toasts use a polite live region.
-- [ ] Accessibility pass remaining: AccessKit labels, focus order, full
-      keyboard/Escape/Enter audit, contrast checks, and large font/DPI testing.
-      Native custom controls and text inputs now expose AccessKit names/roles
-      (buttons, switches, checkboxes, radio buttons, sliders, combo boxes, and
-      text inputs); all kittest harnesses run with accessibility checks enabled
-      and include keyboard tests for Escape modal close, checkbox/button
-      activation, and slider arrow keys. Remaining: full focus-order audit,
-      contrast checks, and large font/DPI testing.
+- [x] Accessibility pass: AccessKit labels and roles on custom native controls
+      and text inputs; all kittest harnesses enforce egui_kittest's
+      accessible-name check. Keyboard tests cover tab order (including wrap),
+      Escape modal close, checkbox/button activation, and slider arrow keys;
+      WCAG AA contrast tests cover palette, input, form, muted, and disabled
+      tokens in both themes; high-DPI (2x) and 1.5x zoom mobile layout checks
+      keep controls accessible. Remaining manual device screen-reader and
+      large-font review is tracked in `docs/EGUI_AND_ANDROID_TODO.md`.
 - [x] Performance: web fast tick only updates the reactive clock/timer state
       while the stopwatch or a countdown timer is running (or an alarm is
       ringing), avoiding idle 30 Hz signal updates; desktop windowless tray
