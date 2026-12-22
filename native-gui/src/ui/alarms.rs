@@ -740,12 +740,16 @@ impl UntamoApp {
             },
         );
 
-        // Floating add button
+        // Floating add button. Include Android system/navigation insets so the
+        // FAB stays above the gesture bar (and the bottom navbar when present).
         let nav_height = self.state.height.max(32) as f32;
+        let insets = crate::platform::system_insets();
+        let safe_bottom = insets.bottom.max(insets.ime).max(0.0);
+        let safe_right = insets.right.max(0.0);
         let offset_y = if self.state.nav_bar_top {
-            -24.0
+            -(24.0 + safe_bottom)
         } else {
-            -(nav_height + 24.0)
+            -(nav_height + safe_bottom + 24.0)
         };
         let variant = if p.light {
             ButtonVariant::Success
@@ -753,7 +757,7 @@ impl UntamoApp {
             ButtonVariant::Primary
         };
         egui::Area::new(Id::unique("add_alarm_fab"))
-            .anchor(Align2::RIGHT_BOTTOM, [-24.0, offset_y])
+            .anchor(Align2::RIGHT_BOTTOM, [-(24.0 + safe_right), offset_y])
             .order(Order::Foreground)
             .show(&ctx, |ui| {
                 if widgets::circle_icon_button(ui, p, Icon::Plus, variant, 52.0).clicked() {
