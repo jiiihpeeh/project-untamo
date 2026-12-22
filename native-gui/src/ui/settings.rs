@@ -1538,15 +1538,30 @@ impl UntamoApp {
                         ui.scope(|ui| {
                             ui.spacing_mut().interact_size.y = 40.0;
                             ui.spacing_mut().button_padding = egui::vec2(12.0, 8.0);
+                            let input_text = p.input_text();
                             egui::ComboBox::from_id_salt("change_colors_scheme")
                                 .selected_text(
                                     RichText::new(selected_label)
                                         .font(theme::regular_font(16.0))
-                                        .color(p.input_text()),
+                                        .color(input_text),
                                 )
                                 .width(content_width)
                                 .truncate()
                                 .height(220.0)
+                                .icon(move |ui, rect, _visuals, _is_open| {
+                                    // Match the web select's chevron and right-edge placement.
+                                    let icon_rect = egui::Rect::from_center_size(
+                                        rect.center() + egui::vec2(9.0, 0.0),
+                                        egui::Vec2::splat(16.0),
+                                    );
+                                    icons::paint(
+                                        ui.painter(),
+                                        ui.ctx(),
+                                        icon_rect,
+                                        Icon::ChevronDown,
+                                        input_text,
+                                    );
+                                })
                                 .show_ui(ui, |ui| {
                                     ui.spacing_mut().interact_size.y = 32.0;
                                     ui.spacing_mut().item_spacing.y = 4.0;
