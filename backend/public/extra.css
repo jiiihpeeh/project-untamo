@@ -231,7 +231,8 @@ body.dark {
   cursor: pointer;
   transition: box-shadow 0.22s ease;
 }
-.alarm-card:hover {
+.alarm-card:hover,
+.alarm-card.expanded {
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
 }
 .alarm-card .alarm-countdown {
@@ -246,7 +247,8 @@ body.dark {
     opacity 0.2s ease,
     transform 0.24s ease;
 }
-.alarm-card:hover .alarm-countdown {
+.alarm-card:hover .alarm-countdown,
+.alarm-card.expanded .alarm-countdown {
   max-width: 16rem;
   opacity: 0.7;
   transform: none;
@@ -270,7 +272,8 @@ body.dark {
     transform 0.24s ease,
     visibility 0s linear 0.28s;
 }
-.alarm-card:hover .alarm-actions {
+.alarm-card:hover .alarm-actions,
+.alarm-card.expanded .alarm-actions {
   max-height: 8rem;
   margin-top: 0.5rem;
   padding-top: 0.5rem;

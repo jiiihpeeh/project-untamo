@@ -64,6 +64,7 @@ mod android {
         pub text: String,
         pub selection_start: usize,
         pub selection_end: usize,
+        pub dismiss: bool,
     }
 
     #[derive(Clone, Debug)]
@@ -165,7 +166,7 @@ mod android {
         selection_end: jint,
         _composing_start: jint,
         _composing_end: jint,
-        _dismiss: jboolean,
+        dismiss: jboolean,
     ) {
         let text: String = match env.get_string(&text) {
             Ok(value) => value.into(),
@@ -175,6 +176,7 @@ mod android {
             text,
             selection_start: selection_start.max(0) as usize,
             selection_end: selection_end.max(0) as usize,
+            dismiss: dismiss != 0,
         };
         if let Ok(mut pending) = IME_PENDING.lock() {
             *pending = Some(state);
@@ -1050,6 +1052,9 @@ mod android {
                         selection_end: state.selection_end,
                         password,
                     });
+                }
+                if state.dismiss {
+                    ctx.memory_mut(|memory| memory.surrender_focus(id));
                 }
                 ctx.request_repaint();
                 return;

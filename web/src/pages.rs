@@ -583,6 +583,7 @@ pub fn WelcomePage() -> impl IntoView {
 #[component]
 pub fn AlarmsPage() -> impl IntoView {
     let store = expect_context::<Store>();
+    let expanded = RwSignal::new(None::<String>);
 
     view! {
         <div>
@@ -607,6 +608,15 @@ pub fn AlarmsPage() -> impl IntoView {
                     let id_toggle = alarm.id.clone();
                     let id_edit = alarm.id.clone();
                     let id_delete = alarm.id.clone();
+                    let id_card = alarm.id.clone();
+                    let id_tap = alarm.id.clone();
+                    let card_class = move || {
+                        if expanded.get().as_deref() == Some(id_card.as_str()) {
+                            "card shadow-sm mb-1 cursor-pointer alarm-card expanded".to_owned()
+                        } else {
+                            "card shadow-sm mb-1 cursor-pointer alarm-card".to_owned()
+                        }
+                    };
                     let bg = if !alarm.active {
                         card_colors.inactive.clone()
                     } else if index % 2 == 0 {
@@ -639,8 +649,17 @@ pub fn AlarmsPage() -> impl IntoView {
                     };
                     let active = alarm.active;
                     view! {
-                        <div class="card shadow-sm mb-1 cursor-pointer alarm-card" id=format!("alarmCardContainer-{index}")
-                            style=format!("background-color: {bg}; margin-bottom: 8px;")>
+                        <div class=card_class id=format!("alarmCardContainer-{index}")
+                            style=format!("background-color: {bg}; margin-bottom: 8px;")
+                            on:click=move |_| {
+                                expanded.update(|current| {
+                                    if current.as_deref() == Some(id_tap.as_str()) {
+                                        *current = None;
+                                    } else {
+                                        *current = Some(id_tap.clone());
+                                    }
+                                });
+                            }>
                             <div class="card-body p-2">
                                 <div class="text-sm">
                                     {occurrence} <strong>{label}</strong>
@@ -661,7 +680,10 @@ pub fn AlarmsPage() -> impl IntoView {
                                     <div class="flex flex-col items-center gap-1">
                                         <span class="text-xs font-semibold uppercase">"Edit"</span>
                                         <button class="btn btn-xs btn-warning" aria-label="Edit alarm" title="Edit alarm"
-                                            on:click=move |_| store.open_edit_alarm(id_edit.clone())>
+                                            on:click=move |ev: web_sys::MouseEvent| {
+                                                ev.stop_propagation();
+                                                store.open_edit_alarm(id_edit.clone());
+                                            }>
                                             <LucideIcon icon=Icon::Pencil size=12 />
                                         </button>
                                     </div>
@@ -669,12 +691,16 @@ pub fn AlarmsPage() -> impl IntoView {
                                         <span class="text-xs font-semibold uppercase">"Active"</span>
                                         <input type="checkbox" class="toggle toggle-sm"
                                             prop:checked=active
+                                            on:click=move |ev: web_sys::MouseEvent| ev.stop_propagation()
                                             on:change=move |_| store.toggle_alarm(id_toggle.clone()) />
                                     </div>
                                     <div class="flex flex-col items-center gap-1">
                                         <span class="text-xs font-semibold uppercase">"Delete"</span>
                                         <button class="btn btn-xs btn-error" aria-label="Delete alarm" title="Delete alarm"
-                                            on:click=move |_| store.open_modal(Modal::DeleteAlarm(id_delete.clone()))>
+                                            on:click=move |ev: web_sys::MouseEvent| {
+                                                ev.stop_propagation();
+                                                store.open_modal(Modal::DeleteAlarm(id_delete.clone()));
+                                            }>
                                             <LucideIcon icon=Icon::Trash size=12 />
                                         </button>
                                     </div>
