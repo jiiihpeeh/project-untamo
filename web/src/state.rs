@@ -3625,5 +3625,22 @@ pub fn init_browser_navigation(store: Store) {
         });
         let _ = win.add_event_listener_with_callback("popstate", callback.as_ref().unchecked_ref());
         callback.forget();
+        let key_callback = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(
+            move |event: web_sys::KeyboardEvent| {
+                if event.key() != "Escape" {
+                    return;
+                }
+                if store.modal.get_untracked().is_some() {
+                    store.modal.set(None);
+                    event.prevent_default();
+                } else if store.alarm_pop_open.get_untracked() {
+                    store.alarm_pop_open.set(false);
+                    event.prevent_default();
+                }
+            },
+        );
+        let _ =
+            win.add_event_listener_with_callback("keydown", key_callback.as_ref().unchecked_ref());
+        key_callback.forget();
     }
 }

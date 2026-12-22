@@ -118,8 +118,12 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       `MediaStyleNotificationHelper.MediaStyle` on the foreground playback
       notification (system media controls/lockscreen).
 - [ ] Android: optional Keystore encryption for session token fields.
-- [ ] Accessibility pass: AccessKit labels, focus order, keyboard/Escape/Enter
-      handling, contrast checks, and large font/DPI testing.
+- [x] Web accessibility basics: all modals expose `role="dialog"
+      aria-modal="true"`, toast host is an `aria-live="polite"` status region,
+      and Escape closes the top modal or alarm popover.
+- [ ] Accessibility pass remaining: AccessKit labels, focus order,
+      keyboard/Escape/Enter handling audit, contrast checks, and large
+      font/DPI testing.
 - [ ] Performance/battery pass: idle repaint rate, memory/texture leak checks,
       APK size/startup time, and push/worker battery/network impact.
 

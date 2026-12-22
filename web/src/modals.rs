@@ -252,7 +252,7 @@ fn AddDeviceModal() -> impl IntoView {
         }
     });
     view! {
-        <div class="modal modal-open" style="z-index: 1010;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
             <div class="modal-box max-w-sm">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -315,7 +315,7 @@ fn EditDeviceModal(device: Device) -> impl IntoView {
     let changed =
         move || name.get() != initial.device_name || device_type.get() != initial.device_type;
     view! {
-        <div class="modal modal-open" style="z-index: 1010;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
             <div class="modal-box max-w-sm">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -364,7 +364,7 @@ fn DeleteDeviceModal(device: Device) -> impl IntoView {
     let name = device.device_name.clone();
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1010;" id="DeviceDeletePopUp">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;" id="DeviceDeletePopUp">
             <div class="modal-box max-w-sm">
                 <h3 class="font-bold text-lg mb-4">
                     "Delete device " <strong>{name}</strong> "?"
@@ -385,7 +385,7 @@ fn DeviceMenuModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -477,7 +477,7 @@ fn AlarmModal(editing: bool) -> impl IntoView {
     };
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1000;" id=if editing { "edit_alarm_modal" } else { "add_alarm_modal" }>
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;" id=if editing { "edit_alarm_modal" } else { "add_alarm_modal" }>
             <div class="modal-box alarm-modal">
                 <div class="flex items-center justify-between mb-4">
                     <h2 class="text-lg font-bold">{title}</h2>
@@ -1031,7 +1031,7 @@ fn TimePickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
         on_close.run(());
     };
     view! {
-        <div class="modal modal-open" style="z-index: 1020;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1020;">
             <div class="modal-box clock-modal">
                 <div class="clock-modal-header">
                     "Set Time"
@@ -1418,7 +1418,7 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8)
     );
     on_cleanup(move || key_handle.remove());
     view! {
-        <div class="modal modal-open" style="z-index: 1020;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1020;">
             <div class="modal-box clock-modal timer-picker-modal">
                 <div class="clock-modal-header">
                     "Set Timer"
@@ -1587,7 +1587,7 @@ fn DeleteAlarmModal(id: String) -> impl IntoView {
             .unwrap_or_else(|| "Delete alarm?".to_owned())
     };
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box max-w-sm">
                 <h3 class="font-bold text-lg mb-4">{summary}</h3>
                 <p>"Are you sure?"</p>
@@ -1673,7 +1673,7 @@ fn SettingsModal() -> impl IntoView {
         }
     });
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box max-w-lg overflow-y-auto">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2089,7 +2089,7 @@ fn AlarmColorsModal() -> impl IntoView {
     };
 
     view! {
-        <div class="modal modal-open" style="z-index: 1010;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
             <div class="modal-box" style="max-width: min(560px, 92vw);">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2269,7 +2269,7 @@ fn SaveColorSchemeModal() -> impl IntoView {
         }
     };
     view! {
-        <div class="modal modal-open" style="z-index: 1020;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1020;">
             <div class="modal-box max-w-sm">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| back_to_colors()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2319,7 +2319,7 @@ fn ChangeAlarmColorsModal() -> impl IntoView {
         store.open_modal(Modal::Settings);
     };
     view! {
-        <div class="modal modal-open" style="z-index: 1020;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1020;">
             <div class="modal-box max-w-sm">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| cancel()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2364,7 +2364,7 @@ fn ClearSettingsModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1010;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
             <div class="modal-box max-w-sm">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2386,7 +2386,7 @@ fn AboutModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2417,7 +2417,7 @@ fn ServerLocationModal() -> impl IntoView {
     let address = RwSignal::new(store.data.with(|data| data.state.address.clone()));
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2481,7 +2481,7 @@ fn ProfileModal() -> impl IntoView {
                 && new_password.get() != password.get())
     };
     view! {
-        <div class="modal modal-open" style="z-index: 1000;" id="edit_profile_modal">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;" id="edit_profile_modal">
             <div class="modal-box max-w-lg">
                 <div class="flex items-center justify-between mb-4">
                     <h2 class="text-lg font-bold">"Edit profile"</h2>
@@ -2558,7 +2558,7 @@ fn AdminLoginModal() -> impl IntoView {
     let password = RwSignal::new(String::new());
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box max-w-sm">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2605,7 +2605,7 @@ fn AdminConfirmModal(action: AdminAction, user: AdminUser) -> impl IntoView {
         ),
     };
     view! {
-        <div class="modal modal-open" style="z-index: 1020;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1020;">
             <div class="modal-box max-w-sm">
                 <h3 class="font-bold text-lg mb-4">{title}</h3>
                 <p>{text}</p>
@@ -2637,7 +2637,7 @@ fn AdminPopModal() -> impl IntoView {
         })
     };
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box max-w-xs">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2667,7 +2667,7 @@ fn UserMenuModal() -> impl IntoView {
             .with(|data| data.session_status == SessionStatus::Valid)
     };
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box max-w-xs">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2705,7 +2705,7 @@ fn ForgotPasswordModal() -> impl IntoView {
     let email = RwSignal::new(String::new());
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2740,7 +2740,7 @@ fn ResendActivationModal() -> impl IntoView {
     let email = RwSignal::new(String::new());
     let close = move || store.close_modal();
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -2994,7 +2994,7 @@ fn QrLoginModal() -> impl IntoView {
     };
 
     view! {
-        <div class="modal modal-open" style="z-index: 1000;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
             <div class="modal-box max-w-sm">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -3075,7 +3075,7 @@ fn QrPairingModal() -> impl IntoView {
     });
 
     view! {
-        <div class="modal modal-open" style="z-index: 1010;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
             <div class="modal-box max-w-sm">
                 <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
                     <LucideIcon icon=Icon::Close size=16 />
@@ -3154,7 +3154,7 @@ fn TaskModal() -> impl IntoView {
     };
 
     view! {
-        <div class="modal modal-open" style="z-index: 1020;">
+        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1020;">
             <div class="modal-box max-w-sm">
                 <h3 class="font-bold text-lg mb-4">"Solve this"</h3>
                 <div class="flex flex-col items-center gap-4 py-2">

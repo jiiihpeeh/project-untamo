@@ -527,7 +527,7 @@ fn TimerFinishedPop() -> impl IntoView {
 fn ToastHost() -> impl IntoView {
     let store = expect_context::<Store>();
     view! {
-        <div class="toast toast-top toast-end z-[9999]">
+        <div class="toast toast-top toast-end z-[9999]" role="status" aria-live="polite" aria-atomic="true">
             {move || {
                 store.data.with(|data| data.toasts.clone()).into_iter().map(|toast| {
                     let class = match toast.kind {
