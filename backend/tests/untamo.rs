@@ -576,13 +576,11 @@ async fn owner_settings_secrets_are_masked_and_preserved(app: Application) -> la
         .header("adminToken", &admin_token)
         .json(json!({
             "password": "smtp-secret",
-            "passwordDb": "db-secret",
             "email": "mail@example.com"
         }))
         .await;
     saved.assert_ok();
     assert_eq!(saved.json()["password"], "");
-    assert_eq!(saved.json()["passwordDb"], "");
 
     let fetched = app
         .get("/admin/owner-settings")
@@ -591,15 +589,15 @@ async fn owner_settings_secrets_are_masked_and_preserved(app: Application) -> la
         .await;
     fetched.assert_ok();
     assert_eq!(fetched.json()["password"], "");
-    assert_eq!(fetched.json()["passwordDb"], "");
+    assert_eq!(fetched.json()["databaseType"], "turso-local");
+    assert_eq!(fetched.json()["databaseAuthConfigured"], false);
 
-    // Saving other fields with blank password fields keeps stored secrets.
+    // Saving other fields with a blank password keeps the stored SMTP secret.
     app.post("/admin/owner-settings")
         .header("token", &token)
         .header("adminToken", &admin_token)
         .json(json!({
             "password": "",
-            "passwordDb": "",
             "email": "new-mail@example.com"
         }))
         .await
@@ -609,7 +607,6 @@ async fn owner_settings_secrets_are_masked_and_preserved(app: Application) -> la
         .await;
     let snapshot = settings.snapshot();
     assert_eq!(snapshot.password, "smtp-secret");
-    assert_eq!(snapshot.password_db, "db-secret");
     assert_eq!(snapshot.email, "new-mail@example.com");
     Ok(())
 }

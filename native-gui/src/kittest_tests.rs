@@ -596,11 +596,6 @@ fn owner_page_renders_on_narrow_screen() {
             app.owner = OwnerUi {
                 config: Some(OwnerConfig {
                     owner_id: "owner-id".to_owned(),
-                    url_db: "sqlite:///tmp/untamo.sqlite".to_owned(),
-                    custom_uri: String::new(),
-                    user_db: String::new(),
-                    use_custom_uri: false,
-                    password_db: String::new(),
                     email: "demo@example.com".to_owned(),
                     email_identity: "Demo".to_owned(),
                     password: String::new(),
@@ -611,20 +606,20 @@ fn owner_page_renders_on_narrow_screen() {
                     activate_email: false,
                     session_length: 31_536_000_000,
                     database_path: "/tmp/untamo.sqlite".to_owned(),
-                    database_type: "sqlite".to_owned(),
+                    database_type: "turso-local".to_owned(),
+                    database_auth_configured: false,
                 }),
                 error: None,
                 timing: OwnerTiming::from_ms(31_536_000_000),
                 port_text: "587".to_owned(),
                 show_owner_id: false,
-                show_custom_uri: false,
-                show_password_db: false,
                 show_password_email: false,
             };
         },
         egui::vec2(390.0, 844.0),
     );
-    let _ = harness.get_by_label("Database Type: SQLite");
+    let _ = harness.get_by_label("Server Configuration");
+    let _ = harness.get_by_label("Turso (local)");
     let _ = harness.get_by_label("Session Length");
     let _ = harness.get_by_label("Apply");
     let _ = harness.get_by_label("Cancel");

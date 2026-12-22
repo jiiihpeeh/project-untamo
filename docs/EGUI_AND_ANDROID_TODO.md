@@ -210,7 +210,8 @@ sender (disabled unless configured).
   in egui, frontend CSV and `/api/stopwatch/export.xlsx` in web) through native
   save dialogs on desktop, File System Access save picker on web, and SAF
   `ACTION_CREATE_DOCUMENT` on Android.
-- No MongoDB support (already dropped in `backend/`).
+- Database storage migrated to Turso/libSQL for embedded local and networked
+  deployments; legacy Mongo-era admin fields removed.
 - No web/WASM egui build required.
 - No push for the web or desktop frontends; they keep their existing
   WebSocket sync. No APNs/iOS work. No use of Mozilla's hosted push
@@ -956,16 +957,14 @@ Android when logged in (record in `PARITY.md`).
       closes; admin timer expiry clears access and leaves Admin page.
 - [ ] Owner page: owner-only guard (else Admin); load GET
       `/admin/owner-settings`; editable fields from backend `OwnerSettings`:
-      ownerId, useCustomUri/customUri, urlDB/userDb/passwordDb (when not custom
-      URI), Email Address/Identity/Server/Port, email password,
+      read-only Turso database type/location/auth-configured summary,
+      Email Address/Identity/Server/Port, email password,
       PlainAuth/Activate Automatically/Email Activation (disabled when auto),
       Session Length (Years/Months/Days/Hours/Minutes with -/+ steppers and
       conversions), Apply POSTs settings then returns Admin, Cancel returns
       Admin; show-password toggles; success/failure toasts.
-- [ ] Owner DB presentation adapted to `backend`: SQLite only, no Mongo
-      `databaseType` in response; do not require/send Mongo-only fields that
-      backend rejects. Preserve remaining layout/fields; note divergence in
-      PARITY.md.
+- [x] Owner DB presentation adapted to Turso/libSQL: local and networked modes
+      shown; Mongo-only fields removed.
 - [ ] Ensure admin/owner screens work with long lists and narrow Android
       widths (scrollable modal/page, no clipped controls).
 

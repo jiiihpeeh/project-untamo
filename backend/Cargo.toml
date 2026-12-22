@@ -8,6 +8,9 @@ publish = false
 [lib]
 name = "app"
 
+[patch.crates-io]
+laravel-rust-database = { path = "vendor/laravel-rust-database" }
+
 [dependencies]
 laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite"] }
 mimalloc = "0.1"

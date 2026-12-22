@@ -452,8 +452,6 @@ pub struct OwnerUi {
     pub timing: OwnerTiming,
     pub port_text: String,
     pub show_owner_id: bool,
-    pub show_custom_uri: bool,
-    pub show_password_db: bool,
     pub show_password_email: bool,
 }
 

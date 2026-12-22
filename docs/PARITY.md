@@ -127,7 +127,7 @@ Implemented in the first slice:
   buffers), with `untamo.desktop` + hicolor `untamo.png` under `$XDG_DATA_HOME`
   written as fallback when missing; Windows/macOS keep direct window icons.
 - User menu, edit profile, about modal, admin login/users/confirm flow, owner
-  settings form aligned to backend `OwnerSettings` (SQLite only).
+  settings form aligned to backend `OwnerSettings` (Turso local/remote).
 - Action WebSocket loop (connect, wsPair handshake, heartbeat, broadcast
   handling, reconnect).
 - QR pairing dialog (generated 228x228 QR, 15s refresh) and QR login modal
@@ -281,9 +281,12 @@ verification.
   consistently (today's weekday selected).
 - **Non-2xx handling:** registration/password reset now report HTTP failures
   instead of the TS `fetch` quirk that could show success on non-2xx.
-- **Owner screen:** backend is SQLite-only and does not expose Mongo
-  `databaseType`; UI shows `Database Type: SQLite` and only exposes fields
-  supported by `OwnerSettings`.
+- **Owner screen:** backend uses Turso/libSQL in local (`sqlite:`/`file:`) or
+  networked (`libsql://`) mode and exposes `databaseType`, sanitized
+  `databasePath`, and `databaseAuthConfigured` (never the token). The Mongo-era
+  URI/user/password fields were removed; UI shows read-only Turso configuration
+  plus the editable Owner ID, SMTP, and session fields supported by
+  `OwnerSettings`.
 - **Desktop tray & window backend:** the Tauri reference uses a tray icon
   (`Show/Hide`, `Quit`, double-click show/focus) and prevents exit on window
   close. Our desktop app adds the taskbar/window icon and equivalent tray

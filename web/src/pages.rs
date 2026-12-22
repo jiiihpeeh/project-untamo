@@ -1486,8 +1486,6 @@ pub fn OwnerPage() -> impl IntoView {
     let hours = RwSignal::new(0i64);
     let minutes = RwSignal::new(0i64);
     let show_owner_id = RwSignal::new(false);
-    let show_custom_uri = RwSignal::new(false);
-    let show_password_db = RwSignal::new(false);
     let show_password_email = RwSignal::new(false);
 
     Effect::new(move |_| {
@@ -1556,11 +1554,49 @@ pub fn OwnerPage() -> impl IntoView {
                     }.into_any();
                 };
                 let password_type = if show_owner_id.get() { "text" } else { "password" };
-                let custom_uri_type = if show_custom_uri.get() { "text" } else { "password" };
-                let db_password_type = if show_password_db.get() { "text" } else { "password" };
+                let db_is_remote = config.database_type == "turso-remote";
+                let db_type_label = if db_is_remote { "Turso (networked)" } else { "Turso (local)" };
+                let db_location_label = if db_is_remote { "Database URL" } else { "Database Path" };
                 let email_password_type = if show_password_email.get() { "text" } else { "password" };
                 view! {
-                    <h2 class="text-xl font-bold">"Database Type: " {config.database_type.clone()}</h2>
+                    <div class="flex items-center gap-3 flex-wrap">
+                        <h1 class="text-2xl font-bold">"Server Configuration"</h1>
+                        <span class="admin-badge admin-badge-admin">{db_type_label}</span>
+                    </div>
+                    <div class="card bg-base-200 p-4 flex flex-col gap-3">
+                        <div class="flex items-center gap-2">
+                            <h2 class="text-lg font-semibold">"Turso Database"</h2>
+                        </div>
+                        <div class="form-control">
+                            <label class="label"><span class="label-text font-medium">"Database Type"</span></label>
+                            <input class="input input-bordered w-full" type="text" disabled=true
+                                prop:value=config.database_type.clone() />
+                        </div>
+                        <div class="form-control">
+                            <label class="label"><span class="label-text font-medium">{db_location_label}</span></label>
+                            <input class="input input-bordered w-full" type="text" disabled=true
+                                prop:value=config.database_path.clone() />
+                        </div>
+                        {if db_is_remote {
+                            view! {
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="label-text font-medium">"Auth Token"</span>
+                                    <span class="text-sm opacity-70">
+                                        {if config.database_auth_configured { "Configured" } else { "Not configured" }}
+                                    </span>
+                                </div>
+                            }.into_any()
+                        } else {
+                            view! {
+                                <p class="text-sm opacity-60">
+                                    "Embedded Turso database stored locally. No auth token is required."
+                                </p>
+                            }.into_any()
+                        }}
+                        <p class="text-sm opacity-60">
+                            "Database mode is set by the server environment (TURSO_DATABASE_URL / TURSO_AUTH_TOKEN)."
+                        </p>
+                    </div>
                     <div class="card bg-base-200 p-4 flex flex-col gap-3">
                         <div class="form-control">
                             <label class="label"><span class="label-text font-medium">"Owner ID"</span></label>
@@ -1573,62 +1609,6 @@ pub fn OwnerPage() -> impl IntoView {
                                 </button>
                             </div>
                         </div>
-                        <label class="flex items-center gap-2 cursor-pointer">
-                            <input type="checkbox" class="checkbox" prop:checked=config.use_custom_uri
-                                on:change=move |ev| {
-                                    let checked = input_checked(&ev);
-                                    store.data.update(|data| {
-                                        if let Some(config) = data.owner_config.as_mut() {
-                                            config.use_custom_uri = checked;
-                                        }
-                                    });
-                                } />
-                            <span>"Use Custom URI"</span>
-                        </label>
-                        {if config.use_custom_uri {
-                            view! {
-                                <div class="form-control">
-                                    <label class="label"><span class="label-text font-medium">"Custom URI"</span></label>
-                                    <div class="flex gap-2">
-                                        <input class="input input-bordered w-full" type=custom_uri_type
-                                            prop:value=config.custom_uri.clone()
-                                            on:input=field(|c, v| c.custom_uri = v) />
-                                        <button class="btn btn-sm" on:click=move |_| show_custom_uri.update(|v| *v = !*v)>
-                                            {move || if show_custom_uri.get() { "Hide" } else { "Show" }}
-                                        </button>
-                                    </div>
-                                </div>
-                            }.into_any()
-                        } else {
-                            view! {
-                                <div class="flex flex-col gap-3">
-                                    <div class="form-control">
-                                        <label class="label"><span class="label-text font-medium">"DB base URI"</span></label>
-                                        <input class="input input-bordered w-full" type="text"
-                                            prop:value=config.url_db.clone()
-                                            on:input=field(|c, v| c.url_db = v) />
-                                    </div>
-                                    <div class="form-control">
-                                        <label class="label"><span class="label-text font-medium">"User for DB"</span></label>
-                                        <input class="input input-bordered w-full" type="text"
-                                            prop:value=config.user_db.clone()
-                                            on:input=field(|c, v| c.user_db = v) />
-                                    </div>
-                                    <div class="form-control">
-                                        <label class="label"><span class="label-text font-medium">"Password"</span></label>
-                                        <div class="flex gap-2">
-                                            <input class="input input-bordered w-full" type=db_password_type
-                                                prop:value=config.password_db.clone()
-                                                on:input=field(|c, v| c.password_db = v) />
-                                            <button class="btn btn-sm" on:click=move |_| show_password_db.update(|v| *v = !*v)>
-                                                {move || if show_password_db.get() { "Hide" } else { "Show" }}
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            }.into_any()
-                        }}
-                        <p class="text-sm opacity-60">"DB configuration"</p>
                     </div>
                     <div class="card bg-base-200 p-4 flex flex-col gap-3">
                         <div class="form-control">

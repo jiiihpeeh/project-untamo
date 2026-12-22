@@ -15,6 +15,9 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
+        .with_config(|config, env| {
+            apply_turso_config(config, env);
+        })
         .with_services(|app| {
             app.singleton(async |app| {
                 let config = app.config();
@@ -63,4 +66,78 @@ pub fn configure() -> ApplicationBuilder {
 
 pub fn create() -> Application {
     configure().create()
+}
+
+fn apply_turso_config(config: &mut laravel::config::Config, env: &laravel::config::Env) {
+    let turso_url = env.get::<String>("TURSO_DATABASE_URL");
+    let turso_token = env.get::<String>("TURSO_AUTH_TOKEN");
+
+    if let Some(url) = turso_url {
+        let default = config.database.default.clone();
+        if let Some(connection) = config.database.connections.get_mut(&default) {
+            connection.source = Source::Url(url);
+        } else {
+            config
+                .database
+                .add_connection(default, laravel::config::database::ConnectionConfig::new(url));
+        }
+    }
+
+    let Some(token) = turso_token else {
+        return;
+    };
+    let Some(connection) = config.database.connections.get_mut(&config.database.default) else {
+        return;
+    };
+    let Source::Url(url) = &mut connection.source else {
+        return;
+    };
+    if is_network_database_url(url) {
+        *url = append_auth_token(url, &token);
+    }
+}
+
+fn is_network_database_url(url: &str) -> bool {
+    url.starts_with("libsql://") || url.starts_with("https://") || url.starts_with("http://")
+}
+
+fn append_auth_token(url: &str, token: &str) -> String {
+    if token.is_empty() {
+        return url.to_owned();
+    }
+    let Ok(mut parsed) = url::Url::parse(url) else {
+        return url.to_owned();
+    };
+    let has_token = parsed
+        .query_pairs()
+        .any(|(key, _)| matches!(key.as_ref(), "auth_token" | "authToken" | "token"));
+    if !has_token {
+        parsed.query_pairs_mut().append_pair("auth_token", token);
+    }
+    parsed.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_token_is_appended_once_to_remote_urls() {
+        let url = append_auth_token("libsql://demo.turso.io", "secret-token");
+        assert_eq!(url, "libsql://demo.turso.io?auth_token=secret-token");
+        assert_eq!(append_auth_token(&url, "other-token"), url);
+        assert_eq!(
+            append_auth_token("https://demo.turso.io?authToken=existing", "secret-token"),
+            "https://demo.turso.io/?authToken=existing"
+        );
+    }
+
+    #[test]
+    fn network_urls_are_detected() {
+        assert!(is_network_database_url("libsql://demo.turso.io"));
+        assert!(is_network_database_url("https://demo.turso.io"));
+        assert!(is_network_database_url("http://127.0.0.1:8080"));
+        assert!(!is_network_database_url("sqlite://storage/app/untamo.db"));
+        assert!(!is_network_database_url("file:local.db"));
+    }
 }

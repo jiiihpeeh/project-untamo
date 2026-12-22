@@ -265,11 +265,6 @@ mod tests {
 
         let owner = OwnerConfig {
             owner_id: "user-1".to_owned(),
-            url_db: "sqlite://db".to_owned(),
-            custom_uri: String::new(),
-            user_db: "user".to_owned(),
-            use_custom_uri: false,
-            password_db: "pass".to_owned(),
             email: "mail@example.com".to_owned(),
             email_identity: "mail".to_owned(),
             password: "secret".to_owned(),
@@ -279,8 +274,9 @@ mod tests {
             activate_auto: false,
             activate_email: true,
             session_length: 60_000,
-            database_path: "db".to_owned(),
-            database_type: "sqlite".to_owned(),
+            database_path: "sqlite://db".to_owned(),
+            database_type: "turso-local".to_owned(),
+            database_auth_configured: false,
         };
         let owner_expected = serde_json::to_value(&owner).unwrap();
         let decoded_owner: OwnerConfig = decode_cbor(&encode_cbor(&owner).unwrap()).unwrap();

@@ -8,7 +8,7 @@ stack.
 
 | Path | Purpose |
 | --- | --- |
-| `backend/` | Rust backend (Axum via Laravel for Rust, SQLite, Argon2id, REST + WebSocket, CBOR/JSON negotiation, embedded web assets, push/FCM bridge, synced alarms/devices/timers). |
+| `backend/` | Rust backend (Axum via Laravel for Rust, Turso/libSQL local or networked, Argon2id, REST + WebSocket, CBOR/JSON negotiation, embedded web assets, push/FCM bridge, synced alarms/devices/timers). |
 | `core/` | Shared `untamo-core` crate: headless API client, models, alarm-time/domain logic, persistence and WebSocket sync, used by both native and web clients. |
 | `native-gui/` | Native desktop crate `untamo-egui` (eframe/egui 0.38 + wgpu app), built on `core/`. |
 | `android/` | Gradle/Kotlin GameActivity host for the shared `untamo-egui`/`untamo-core` crates (wgpu Vulkan, IME/insets/Back bridges, notifications, FCM/WorkManager). |
@@ -36,6 +36,21 @@ self-contained). Dynamic REST responses (JSON/CBOR and generated HTML) are
 compressed on the fly with Brotli when the client sends `Accept-Encoding: br`;
 precompressed sidecars and already-compressed media (PNG, audio, fonts) are
 delivered as-is and never re-compressed.
+
+### Database (Turso)
+
+The backend uses Turso/libSQL for both embedded local and networked databases
+(through the patched `backend/vendor/laravel-rust-database` driver):
+
+- **Local (default):** `DATABASE_URL=sqlite://storage/app/untamo.db?mode=rwc`
+  (or `file:storage/app/untamo.db`). No network or auth token is required.
+- **Networked Turso:** set `TURSO_DATABASE_URL=libsql://your-db.turso.io` (or
+  `DATABASE_URL=libsql://...`) and `TURSO_AUTH_TOKEN=...`. `TURSO_DATABASE_URL`
+  overrides `DATABASE_URL`; the token is sent on each libSQL connection and is
+  never exposed through the admin settings API.
+
+Existing SQLite files from the old Go backend remain compatible with local
+libSQL storage; point `DATABASE_URL` in `backend/.env` at the file.
 
 Both frontends compress non-empty JSON/CBOR request bodies: the Leptos web client
 uses gzip through the browser's native `CompressionStream` (avoiding a WASM

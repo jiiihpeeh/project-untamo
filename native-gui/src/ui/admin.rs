@@ -389,7 +389,7 @@ impl UntamoApp {
                 Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.set_width(width);
-                    widgets::heading(ui, p, "Database Type: SQLite", 20.0);
+                    widgets::heading(ui, p, "Server Configuration", 20.0);
                     ui.add_space(8.0);
                     if let Some(error) = self.owner.error.clone() {
                         ui.label(
@@ -413,7 +413,14 @@ impl UntamoApp {
                         self.owner.port_text = config.email_port.to_string();
                     }
 
-                    // DB configuration
+                    let db_is_remote = config.database_type == "turso-remote";
+                    let db_type_label = if db_is_remote {
+                        "Turso (networked)"
+                    } else {
+                        "Turso (local)"
+                    };
+
+                    // Owner identity
                     widgets::card_frame(p).show(ui, |ui| {
                         ui.set_width((width - 32.0).max(120.0));
                         widgets::field_label(ui, p, "Owner ID");
@@ -423,37 +430,55 @@ impl UntamoApp {
                             &mut config.owner_id,
                             &mut self.owner.show_owner_id,
                         );
-                        ui.add_space(4.0);
+                    });
+                    ui.add_space(8.0);
+
+                    // Database configuration
+                    widgets::card_frame(p).show(ui, |ui| {
+                        ui.set_width((width - 32.0).max(120.0));
                         ui.horizontal(|ui| {
-                            let _ = widgets::checkbox(ui, p, &mut config.use_custom_uri, true);
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            widgets::label_bold(ui, p, "Turso Database");
                             ui.label(
-                                RichText::new("Use Custom URI")
-                                    .font(theme::regular_font(14.0))
-                                    .color(p.base_content),
+                                RichText::new(db_type_label)
+                                    .font(theme::regular_font(13.0))
+                                    .color(p.primary),
                             );
                         });
-                        if config.use_custom_uri {
-                            widgets::field_label(ui, p, "Custom URI");
-                            owner_secret_field(
+                        ui.add_space(4.0);
+                        widgets::field_label(
+                            ui,
+                            p,
+                            if db_is_remote {
+                                "Database URL"
+                            } else {
+                                "Database Path"
+                            },
+                        );
+                        owner_read_only_value(ui, p, &config.database_path);
+                        if db_is_remote {
+                            widgets::field_label(ui, p, "Auth Token");
+                            owner_read_only_value(
                                 ui,
                                 p,
-                                &mut config.custom_uri,
-                                &mut self.owner.show_custom_uri,
+                                if config.database_auth_configured {
+                                    "Configured"
+                                } else {
+                                    "Not configured"
+                                },
                             );
                         } else {
-                            widgets::field_label(ui, p, "DB base URI");
-                            owner_field(ui, p, &mut config.url_db, false);
-                            widgets::field_label(ui, p, "User for DB");
-                            owner_field(ui, p, &mut config.user_db, false);
-                            widgets::field_label(ui, p, "Password");
-                            owner_secret_field(
+                            widgets::small(
                                 ui,
                                 p,
-                                &mut config.password_db,
-                                &mut self.owner.show_password_db,
+                                "Embedded Turso database stored locally. No auth token is required.",
                             );
                         }
-                        widgets::small(ui, p, "DB configuration");
+                        widgets::small(
+                            ui,
+                            p,
+                            "Configured by the server environment (TURSO_DATABASE_URL / TURSO_AUTH_TOKEN).",
+                        );
                     });
                     ui.add_space(8.0);
 
@@ -656,6 +681,19 @@ impl UntamoApp {
 fn owner_field(ui: &mut Ui, p: &Palette, value: &mut String, password: bool) {
     let width = ui.available_width().max(80.0);
     widgets::text_input(ui, p, value, "", password, width);
+}
+
+fn owner_read_only_value(ui: &mut Ui, p: &Palette, value: &str) {
+    let value = if value.trim().is_empty() {
+        "—"
+    } else {
+        value
+    };
+    ui.label(
+        RichText::new(value)
+            .font(theme::regular_font(14.0))
+            .color(p.muted_text()),
+    );
 }
 
 fn owner_secret_field(ui: &mut Ui, p: &Palette, value: &mut String, show: &mut bool) {

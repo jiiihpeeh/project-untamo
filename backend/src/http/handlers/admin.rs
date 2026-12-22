@@ -234,7 +234,6 @@ pub async fn get_owner_settings(settings: Inject<Settings>, request: Request) ->
 
     let mut snapshot = current_owner_settings(&settings).await;
     snapshot.password.clear();
-    snapshot.password_db.clear();
     data(snapshot)
 }
 
@@ -254,11 +253,7 @@ pub async fn set_owner_settings(settings: Inject<Settings>, request: Request) ->
     if next.password.is_empty() {
         next.password = current.password;
     }
-    if next.password_db.is_empty() {
-        next.password_db = current.password_db;
-    }
     let mut updated = settings.update(next);
     updated.password.clear();
-    updated.password_db.clear();
     data(updated)
 }

@@ -693,11 +693,6 @@ pub struct ApiMessage {
 #[serde(default, rename_all = "camelCase")]
 pub struct OwnerConfig {
     pub owner_id: String,
-    pub url_db: String,
-    pub custom_uri: String,
-    pub user_db: String,
-    pub use_custom_uri: bool,
-    pub password_db: String,
     pub email: String,
     pub email_identity: String,
     pub password: String,
@@ -709,6 +704,7 @@ pub struct OwnerConfig {
     pub session_length: i64,
     pub database_path: String,
     pub database_type: String,
+    pub database_auth_configured: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
