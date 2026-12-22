@@ -30,6 +30,11 @@ class MainActivity : GameActivity() {
         @Volatile
         private var instance: MainActivity? = null
 
+        @Volatile
+        private var foreground = false
+
+        fun isInForeground(): Boolean = foreground
+
         fun clearAlarmLockScreenIfAny() {
             instance?.clearAlarmOverLockScreen()
         }
@@ -96,6 +101,8 @@ class MainActivity : GameActivity() {
 
     private external fun nativeOnAlarmLaunch(alarmId: String)
 
+    private external fun nativeOnNotificationRoute(route: String, reminderId: String)
+
     private external fun nativeOnPermissionStatus(statusJson: String)
 
     private external fun nativeOnExportSaveResult(result: String, location: String)
@@ -146,8 +153,10 @@ class MainActivity : GameActivity() {
         )
 
         handleAlarmLaunch(intent)
+        handleNotificationRoute(intent)
         AlarmScheduler.ensureAlarmChannel(this)
         AlarmScheduler.sync(this)
+        ReminderScheduler.sync(this)
         BaselineSync.ensureScheduled(this)
         PushManager.start(applicationContext)
         requestNotificationPermissionIfNeeded()
@@ -156,15 +165,18 @@ class MainActivity : GameActivity() {
 
     override fun onResume() {
         super.onResume()
+        foreground = true
         PushManager.emitStatus(applicationContext)
         emitPermissionStatus()
     }
 
     override fun onPause() {
         super.onPause()
+        foreground = false
         // Persisted Rust state is saved on every mutation; re-sync the native
-        // alarm plan and periodic baseline job when the UI backgrounds.
+        // alarm/reminder plans and periodic baseline job when the UI backgrounds.
         AlarmScheduler.sync(this)
+        ReminderScheduler.sync(this)
         BaselineSync.ensureScheduled(this)
     }
 
@@ -176,6 +188,7 @@ class MainActivity : GameActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleAlarmLaunch(intent)
+        handleNotificationRoute(intent)
     }
 
     override fun onDestroy() {
@@ -197,6 +210,15 @@ class MainActivity : GameActivity() {
             showAlarmOverLockScreen()
             nativeOnAlarmLaunch(alarmId)
         }
+    }
+
+    private fun handleNotificationRoute(intent: Intent?) {
+        val route = intent?.getStringExtra(AppNotifications.EXTRA_ROUTE) ?: return
+        if (route.isBlank()) return
+        val reminderId = intent.getStringExtra(AppNotifications.EXTRA_REMINDER_ID).orEmpty()
+        intent.removeExtra(AppNotifications.EXTRA_ROUTE)
+        intent.removeExtra(AppNotifications.EXTRA_REMINDER_ID)
+        nativeOnNotificationRoute(route, reminderId)
     }
 
     private fun qrPreviewParent(): ViewGroup? =
@@ -322,6 +344,7 @@ class MainActivity : GameActivity() {
 
     fun rescheduleAlarm() {
         AlarmScheduler.sync(this)
+        ReminderScheduler.sync(this)
     }
 
     fun clearAlarmNotification() {

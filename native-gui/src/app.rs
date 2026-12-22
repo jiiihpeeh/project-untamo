@@ -248,6 +248,7 @@ pub struct UntamoApp {
     pub(crate) desktop_start_hidden_pending: bool,
     pub(crate) desktop_quit_requested: bool,
     pub(crate) launch_ring_alarm: Option<String>,
+    pub(crate) pending_notification_route: Option<Route>,
 }
 
 impl UntamoApp {
@@ -376,6 +377,7 @@ impl UntamoApp {
             desktop_start_hidden_pending: false,
             desktop_quit_requested: false,
             launch_ring_alarm: None,
+            pending_notification_route: None,
         };
         if !app.state.token.is_empty() {
             app.session = SessionStatus::Validating;
@@ -2733,11 +2735,31 @@ impl UntamoApp {
             desktop_start_hidden_pending: false,
             desktop_quit_requested: false,
             launch_ring_alarm: None,
+            pending_notification_route: None,
         }
     }
 }
 
 impl UntamoApp {
+    pub(crate) fn handle_notification_route(&mut self) {
+        if let Some((route_name, _reminder_id)) = crate::platform::take_notification_route()
+            && let Some(route) = notification_route_from_name(&route_name)
+        {
+            self.pending_notification_route = Some(route);
+        }
+        let Some(route) = self.pending_notification_route else {
+            return;
+        };
+        if self.state.token.is_empty() {
+            self.pending_notification_route = None;
+            return;
+        }
+        if self.session == SessionStatus::Valid {
+            self.pending_notification_route = None;
+            self.navigate(route);
+        }
+    }
+
     pub(crate) fn handle_launch_ring_alarm(&mut self, ctx: &Context) {
         let Some(alarm_id) = self.launch_ring_alarm.take() else {
             return;
@@ -2850,6 +2872,7 @@ impl UntamoApp {
             self.start_ringing(ctx, alarm);
         }
         self.handle_launch_ring_alarm(ctx);
+        self.handle_notification_route();
 
         self.tick_desktop_window(ctx);
 
@@ -3187,6 +3210,15 @@ fn parse_ring_alarm<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
     None
 }
 
+fn notification_route_from_name(name: &str) -> Option<Route> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "alarms" => Some(Route::Alarms),
+        "timers" => Some(Route::Timers),
+        "stopwatch" => Some(Route::Stopwatch),
+        _ => None,
+    }
+}
+
 fn ring_alarm_from_args() -> Option<String> {
     parse_ring_alarm(std::env::args().skip(1))
 }
@@ -3489,6 +3521,42 @@ mod tests {
         );
         assert_eq!(parse_ring_alarm(["--ring".to_owned()]), None);
         assert_eq!(parse_ring_alarm(["--background".to_owned()]), None);
+    }
+
+    #[test]
+    fn notification_route_names_are_allowlisted() {
+        assert_eq!(notification_route_from_name("timers"), Some(Route::Timers));
+        assert_eq!(
+            notification_route_from_name(" Stopwatch "),
+            Some(Route::Stopwatch)
+        );
+        assert_eq!(notification_route_from_name("alarms"), Some(Route::Alarms));
+        assert_eq!(notification_route_from_name("settings"), None);
+        assert_eq!(notification_route_from_name(""), None);
+    }
+
+    #[test]
+    fn pending_notification_route_navigates_after_session_is_valid() {
+        let ctx = Context::default();
+        let state = PersistedState {
+            token: "persisted-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            devices: vec![Device {
+                id: "dev-1".to_owned(),
+                device_name: "Desktop".to_owned(),
+                device_type: DeviceType::Desktop,
+            }],
+            ..Default::default()
+        };
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.pending_notification_route = Some(Route::Timers);
+        app.session = SessionStatus::Validating;
+        app.handle_notification_route();
+        assert_eq!(app.pending_notification_route, Some(Route::Timers));
+        app.session = SessionStatus::Valid;
+        app.handle_notification_route();
+        assert_eq!(app.route, Route::Timers);
+        assert_eq!(app.pending_notification_route, None);
     }
 
     #[test]

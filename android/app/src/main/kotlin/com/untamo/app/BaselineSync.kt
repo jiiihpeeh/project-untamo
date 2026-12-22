@@ -130,17 +130,20 @@ class BaselineSyncWorker(
                 val pending = result.optInt("pending", 0)
                 BaselineSync.recordResult(app, "ok", "", pending)
                 AlarmScheduler.sync(app)
+                ReminderScheduler.sync(app)
                 if (pending > 0 && runAttemptCount < 5) Result.retry() else Result.success()
             }
             "unauthorized" -> {
                 BaselineSync.recordResult(app, "unauthorized", "Session expired", 0)
                 PushManager.handleSessionExpired(app)
                 AlarmScheduler.sync(app)
+                ReminderScheduler.sync(app)
                 Result.success()
             }
             "no_session" -> {
                 BaselineSync.recordResult(app, "no_session", "", 0)
                 BaselineSync.cancel(app)
+                ReminderScheduler.sync(app)
                 Result.success()
             }
             else -> {

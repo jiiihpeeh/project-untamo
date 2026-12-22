@@ -86,6 +86,7 @@ mod android {
     static CAMERA_PERMISSION_RESULT: AtomicI32 = AtomicI32::new(0);
     static LAUNCH_ALARM_ID: Mutex<Option<String>> = Mutex::new(None);
     static ALARM_ACTION: Mutex<Option<super::AndroidAlarmAction>> = Mutex::new(None);
+    static NOTIFICATION_ROUTE: Mutex<Option<(String, String)>> = Mutex::new(None);
     static PERMISSION_STATUS: Mutex<Option<String>> = Mutex::new(None);
     static EXPORT_SAVE_RESULTS: Mutex<Vec<super::SaveExportOutcome>> = Mutex::new(Vec::new());
 
@@ -444,6 +445,73 @@ mod android {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_MainActivity_nativeOnNotificationRoute(
+        mut env: JNIEnv,
+        _this: JObject,
+        route: JString,
+        reminder_id: JString,
+    ) {
+        let route: String = env
+            .get_string(&route)
+            .map(|value| value.into())
+            .unwrap_or_default();
+        if route.trim().is_empty() {
+            return;
+        }
+        let reminder_id: String = env
+            .get_string(&reminder_id)
+            .map(|value| value.into())
+            .unwrap_or_default();
+        if let Ok(mut slot) = NOTIFICATION_ROUTE.lock() {
+            *slot = Some((route, reminder_id));
+        }
+        request_repaint();
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeComputeNextReminder(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_json: JString,
+    ) -> jstring {
+        let Ok(state_json) = env.get_string(&state_json) else {
+            return std::ptr::null_mut();
+        };
+        let state_json: String = state_json.into();
+        let result = crate::alarm_bridge::next_reminder_json(
+            &state_json,
+            chrono::Local::now().timestamp_millis(),
+        );
+        match env.new_string(result) {
+            Ok(value) => value.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeReminderDue(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_json: JString,
+        timer_id: JString,
+    ) -> jboolean {
+        let Ok(state_json) = env.get_string(&state_json) else {
+            return 0;
+        };
+        let Ok(timer_id) = env.get_string(&timer_id) else {
+            return 0;
+        };
+        let state_json: String = state_json.into();
+        let timer_id: String = timer_id.into();
+        let due = crate::alarm_bridge::reminder_due(
+            &state_json,
+            &timer_id,
+            chrono::Local::now().timestamp_millis(),
+        );
+        if due { 1 } else { 0 }
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeComputeNextAlarm(
         mut env: JNIEnv,
         _class: JClass,
@@ -701,6 +769,13 @@ mod android {
 
     pub(super) fn take_launch_alarm() -> Option<String> {
         LAUNCH_ALARM_ID.lock().ok().and_then(|mut slot| slot.take())
+    }
+
+    pub(super) fn take_notification_route() -> Option<(String, String)> {
+        NOTIFICATION_ROUTE
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 
     pub(super) fn take_alarm_action() -> Option<super::AndroidAlarmAction> {
@@ -1303,6 +1378,17 @@ pub fn take_launch_alarm() -> Option<String> {
     #[cfg(target_os = "android")]
     {
         android::take_launch_alarm()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+pub fn take_notification_route() -> Option<(String, String)> {
+    #[cfg(target_os = "android")]
+    {
+        android::take_notification_route()
     }
     #[cfg(not(target_os = "android"))]
     {

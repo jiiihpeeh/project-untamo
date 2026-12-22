@@ -108,7 +108,7 @@ Date: 2026-12-19
       metrics/health, production `deploy/` artifacts, CI workflow, and Android
       haptics/IME-dismiss/scroll-into-view/pause refresh. Web gained PWA/Web
       Push background sync, touch drag/tap actions, and wheel time pickers.
-- [ ] Remaining items: dedicated reminder scheduling, desktop/reference visual
+- [ ] Remaining items: desktop/reference visual
       comparison pass, real-device FCM/Doze smoke, and emulator re-verification
       of baseline WorkManager sync (current headless AVD launch crashed in
       SwiftShader wgpu).
@@ -1166,8 +1166,15 @@ Android when logged in (record in `PARITY.md`).
       implemented/verified on API 35 x86_64. Remote Snooze/Stop works both with
       the egui UI attached (Rust updates state + server) and headlessly from a
       killed process (Rust snapshot update + PUT + AlarmManager reschedule),
-      with a recent-dismissal guard against duplicate launch intents. [ ] Still
-      pending: dedicated reminder scheduling/validation.
+      with a recent-dismissal guard against duplicate launch intents.
+      Dedicated countdown-timer reminders use shared Rust validation
+      (`next_timer_reminder_at`/`timer_reminder_due`) and headless completion
+      (`complete_timer_reminder`), with Kotlin `ReminderScheduler`/
+      `ReminderReceiver` scheduling a separate exact AlarmManager intent,
+      validating stale broadcasts against persisted state, and posting a
+      `CATEGORY_REMINDER` notification on `untamo_notifications` with a Timers
+      deep link (rescheduled on state saves, boot/time/timezone/package events,
+      baseline/push sync, and activity lifecycle).
 - [x] **Exact alarm scheduling:** `AlarmScheduler` uses
       `AlarmManager.setExactAndAllowWhileIdle` (`USE_EXACT_ALARM` +
       `SCHEDULE_EXACT_ALARM` maxSdk 32 fallback), computes earliest active alarm
@@ -1218,7 +1225,9 @@ Android when logged in (record in `PARITY.md`).
 - [x] Android Back and notification/alarm deep links: Back closes top
       modal/popover/history then backgrounds; alarm deep link (cold start from
       notification/receiver and `onNewIntent`) restores state and enters
-      PlayAlarm. [ ] Non-alarm notification deep links (reminders) pending.
+      PlayAlarm. Non-alarm reminder notification taps pass an allowlisted route
+      (`timers`, `stopwatch`, `alarms`) through `nativeOnNotificationRoute` and
+      navigate after session restore; timer reminders open the Timers route.
 - [x] Release packaging: adaptive launcher icon, versioning
       (`version.properties` + env/Gradle overrides), R8 minify/resource
       shrinking with ProGuard keep rules for JNI/GameActivity/WorkManager/Room,

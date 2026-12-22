@@ -298,6 +298,16 @@ settings intents), `AppStateStore` (shared `untamo-egui` paths), and
   (`canUseFullScreenIntent`), and Exact alarms (`canScheduleExactAlarms`)
   statuses with Allow buttons opening system settings; denied full-screen
   intent falls back to the high-priority heads-up notification.
+- **Countdown timer reminders:** `ReminderScheduler` mirrors the running
+  countdown timers via Rust `nativeComputeNextReminder`/`nativeReminderDue`
+  (shared core validation for the current device), schedules a separate exact
+  AlarmManager intent, validates due state at fire time, completes the timer
+  headlessly (`nativeCompleteTimerReminder`, snapshot save + server PUT with
+  offline baseline-sync retry), and posts a `CATEGORY_REMINDER` notification on
+  `untamo_notifications` with a Timers deep link. It reschedules on state
+  saves, boot/time/timezone/package events, baseline/push syncs, and activity
+  lifecycle; foreground Rust timer completion remains authoritative to avoid
+  duplicate notifications.
 - **Release packaging:** adaptive launcher icon, `version.properties` with
   env/Gradle overrides, R8 minify + resource shrinking with JNI/GameActivity/
   WorkManager keep rules, optional release signing via env, and per-ABI split
@@ -317,6 +327,5 @@ settings intents), `AppStateStore` (shared `untamo-egui` paths), and
   and aligns user controls, and Owner stretches inputs, stacks Server/Port and
   SMTP toggles, uses a responsive Session Length grid with touch-safe value
   boxes on Android, and full-width Apply/Cancel actions.
-- **Still planned:** dedicated reminder scheduling, a reference visual
-  comparison pass, and real-device FCM/Doze verification (see
-  `../docs/EGUI_AND_ANDROID_TODO.md`).
+- **Still planned:** a reference visual comparison pass and real-device
+  FCM/Doze verification (see `../docs/EGUI_AND_ANDROID_TODO.md`).

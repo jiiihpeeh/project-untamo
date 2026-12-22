@@ -1,18 +1,35 @@
 package com.untamo.app
 
 private external fun nativeComputeNextAlarm(stateJson: String): String
+private external fun nativeComputeNextReminder(stateJson: String): String
+private external fun nativeReminderDue(stateJson: String, timerId: String): Boolean
 private external fun nativeOnAlarmAction(action: String, alarmId: String): Boolean
 private external fun nativeApplyAlarmAction(
     statePath: String,
     action: String,
     alarmId: String,
 ): String
+private external fun nativeCompleteTimerReminder(statePath: String, timerId: String): String
 
 internal fun computeNextAlarmJson(stateJson: String): String {
     // Ensure the cdylib is loaded even when this runs in a BroadcastReceiver
     // process that has not created MainActivity yet.
     NativeLibrary.ensureLoaded()
     return nativeComputeNextAlarm(stateJson)
+}
+
+internal fun computeNextReminderJson(stateJson: String): String {
+    NativeLibrary.ensureLoaded()
+    return nativeComputeNextReminder(stateJson)
+}
+
+internal fun isReminderDue(stateJson: String, timerId: String): Boolean {
+    NativeLibrary.ensureLoaded()
+    return try {
+        nativeReminderDue(stateJson, timerId)
+    } catch (_: Throwable) {
+        false
+    }
 }
 
 /**
@@ -37,4 +54,10 @@ internal fun applyAlarmActionNative(
 ): String {
     NativeLibrary.ensureLoaded()
     return nativeApplyAlarmAction(statePath, action, alarmId)
+}
+
+/** Marks a due countdown timer finished in the persisted snapshot and syncs it. */
+internal fun completeTimerReminderNative(statePath: String, timerId: String): String {
+    NativeLibrary.ensureLoaded()
+    return nativeCompleteTimerReminder(statePath, timerId)
 }

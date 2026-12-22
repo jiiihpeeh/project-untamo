@@ -102,11 +102,13 @@ class PushSyncWorker(
             "updated" -> {
                 PushManager.setLastSynced(applicationContext, System.currentTimeMillis())
                 AlarmScheduler.sync(applicationContext)
+                ReminderScheduler.sync(applicationContext)
                 Result.success()
             }
             "unauthorized" -> {
                 PushManager.handleSessionExpired(applicationContext)
                 AlarmScheduler.sync(applicationContext)
+                ReminderScheduler.sync(applicationContext)
                 Result.success()
             }
             else -> {

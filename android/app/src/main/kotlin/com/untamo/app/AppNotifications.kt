@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * playback and ring notifications.
  */
 object AppNotifications {
+    const val EXTRA_ROUTE = "untamo_notification_route"
+    const val EXTRA_REMINDER_ID = "untamo_notification_reminder_id"
     private const val CHANNEL_ID = "untamo_notifications"
     private const val CHANNEL_NAME = "App notifications"
     private const val BASE_NOTIFICATION_ID = 4300
@@ -43,7 +45,33 @@ object AppNotifications {
         return true
     }
 
-    fun show(context: Context, title: String, body: String): Boolean {
+    fun show(context: Context, title: String, body: String): Boolean =
+        show(context, title, body, route = null, reminderId = null, category = null)
+
+    fun showReminder(
+        context: Context,
+        title: String,
+        body: String,
+        route: String,
+        reminderId: String,
+    ): Boolean =
+        show(
+            context,
+            title,
+            body,
+            route = route,
+            reminderId = reminderId,
+            category = NotificationCompat.CATEGORY_REMINDER,
+        )
+
+    private fun show(
+        context: Context,
+        title: String,
+        body: String,
+        route: String?,
+        reminderId: String?,
+        category: String?,
+    ): Boolean {
         if (!areEnabled(context)) return false
         createChannel(context)
         val id = BASE_NOTIFICATION_ID + Math.floorMod(nextId.getAndIncrement(), 1000)
@@ -53,6 +81,12 @@ object AppNotifications {
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP,
             )
+            if (!route.isNullOrBlank()) {
+                putExtra(EXTRA_ROUTE, route)
+                if (!reminderId.isNullOrBlank()) {
+                    putExtra(EXTRA_REMINDER_ID, reminderId)
+                }
+            }
         }
         val contentIntent = PendingIntent.getActivity(
             context,
@@ -69,6 +103,9 @@ object AppNotifications {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
+        if (!category.isNullOrBlank()) {
+            builder.setCategory(category)
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.notify(id, builder.build())
         return true

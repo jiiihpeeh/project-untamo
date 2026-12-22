@@ -247,9 +247,9 @@ Implemented in the first slice:
   handler/error responses are.
 Still planned (see `EGUI_AND_ANDROID_TODO.md` and
 `CROSS_PLATFORM_TODO.md`): desktop/reference visual comparison review using the
-captured TS reference baseline, dedicated reminder scheduling, real-device
-FCM/Play services smoke and Doze latency verification, and Android baseline
-WorkManager emulator re-verification.
+captured TS reference baseline, real-device FCM/Play services smoke and Doze
+latency verification, and Android baseline WorkManager emulator
+re-verification.
 
 ## Deliberate/known divergences
 
@@ -336,7 +336,11 @@ WorkManager emulator re-verification.
   through `AppNotifications`/JNI, falls back to an in-app toast when
   notifications are blocked/unavailable, and asks for POST_NOTIFICATIONS when
   the user opts into System/Both (alarm firing keeps its separate
-  `untamo_alarms` channel).
+  `untamo_alarms` channel). Running countdown timers are scheduled as dedicated
+  non-alarm reminders (`ReminderScheduler`/`ReminderReceiver`) on a separate
+  exact AlarmManager intent; due timers are validated and completed headlessly,
+  posted as `CATEGORY_REMINDER` notifications on `untamo_notifications`, and
+  tapping them deep-links to the Timers route after session restore.
 - **Audio format:** desktop downloads cached `.wav` tracks (rodio WAV only);
   Android matches the frontend `.opus` path and plays cached Ogg Opus through
   Media3 ExoPlayer in a foreground `mediaPlayback` service using

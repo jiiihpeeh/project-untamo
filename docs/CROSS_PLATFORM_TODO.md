@@ -94,8 +94,19 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 
 ## P1 — Feature parity and polish
 
-- [ ] Implement dedicated reminder scheduling/validation and non-alarm
+- [x] Implement dedicated reminder scheduling/validation and non-alarm
       notification deep links.
+      Added shared core reminder validation/scheduling for countdown timers
+      (`validate_timer_reminder`, `next_timer_reminder_at`,
+      `due_timer_reminder_at`, `timer_reminder_due`) plus headless completion
+      (`complete_timer_reminder`) that persists finished timers and best-effort
+      PUTs them. Android now has a separate `ReminderScheduler`/`ReminderReceiver`
+      exact AlarmManager path (distinct from ringing alarms), validates stale
+      broadcasts against persisted state, posts a `CATEGORY_REMINDER`
+      notification on `untamo_notifications`, and deep-links taps to the Timers
+      route via `nativeOnNotificationRoute`; desktop scheduler uses the shared
+      reminder selection for due-timer handoff. Android x86_64 debug build and
+      core/native tests pass; device/emulator verification remains pending.
 - [x] Web: finish the circular drag/wheel time picker. Added wheel adjustment
       to `ClockCircularSlider` with per-field steps (hours/minutes/seconds) for
       both alarm time and timer pickers.

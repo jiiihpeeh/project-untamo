@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use crate::api::ApiClient;
-use crate::models::{UpdateResponse, UserColors};
+use crate::domain::reminder::timer_reminder_due;
+use crate::models::{Timer, UpdateResponse, UserColors};
 use crate::state::{PersistedState, load_state, merge_web_colors, save_state};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,6 +195,105 @@ pub async fn apply_alarm_notification_action(
             }
             AlarmActionOutcome::Updated { offline: true }
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TimerReminderOutcome {
+    Completed { offline: bool },
+    NotFound,
+    NotDue,
+    Error { message: String },
+}
+
+impl TimerReminderOutcome {
+    pub fn to_json(&self) -> String {
+        match self {
+            Self::Completed { offline } => serde_json::json!({
+                "status": "completed",
+                "offline": offline,
+            })
+            .to_string(),
+            Self::NotFound => serde_json::json!({
+                "status": "not_found",
+                "message": "Timer not found",
+            })
+            .to_string(),
+            Self::NotDue => serde_json::json!({
+                "status": "not_due",
+                "message": "Timer is not due",
+            })
+            .to_string(),
+            Self::Error { message } => serde_json::json!({
+                "status": "error",
+                "message": message,
+            })
+            .to_string(),
+        }
+    }
+}
+
+/// Marks a due countdown timer finished in the persisted snapshot. Returns
+/// `NotDue` for stale reminder broadcasts (paused, deleted, foreign-device, or
+/// rescheduled timers) so notifications are only posted for live reminders.
+pub fn apply_timer_reminder_completion_to_state(
+    state: &mut PersistedState,
+    timer_id: &str,
+    now_ms: i64,
+) -> Result<Timer, TimerReminderOutcome> {
+    let current_device = state.current_device.clone();
+    let Some(index) = state.timers.iter().position(|timer| timer.id == timer_id) else {
+        return Err(TimerReminderOutcome::NotFound);
+    };
+    if !timer_reminder_due(&state.timers[index], current_device.as_deref(), now_ms) {
+        return Err(TimerReminderOutcome::NotDue);
+    }
+    let timer = &mut state.timers[index];
+    timer.running = false;
+    timer.remaining_ms = 0;
+    timer.ends_at = 0;
+    timer.updated = now_ms;
+    Ok(timer.clone())
+}
+
+/// Headless timer-reminder completion for a backgrounded/killed UI: validates
+/// the timer is still due, persists the finished state, and best-effort PUTs it
+/// to the server.
+pub async fn complete_timer_reminder(state_path: &Path, timer_id: &str) -> TimerReminderOutcome {
+    let now_ms = chrono::Local::now().timestamp_millis();
+    let mut snapshot = load_state(state_path);
+    let timer = match apply_timer_reminder_completion_to_state(&mut snapshot, timer_id, now_ms) {
+        Ok(timer) => timer,
+        Err(outcome) => return outcome,
+    };
+    if let Err(error) = save_state(state_path, &snapshot) {
+        return TimerReminderOutcome::Error {
+            message: format!("Failed to save state: {error}"),
+        };
+    }
+    if snapshot.token.is_empty() {
+        return TimerReminderOutcome::Completed { offline: true };
+    }
+
+    let mut api = ApiClient::new(snapshot.address.clone());
+    api.set_token(snapshot.token.clone());
+    match api.update_timer(&timer).await {
+        Ok(updated) => {
+            let mut latest = load_state(state_path);
+            if latest.token == snapshot.token
+                && let Some(existing) = latest.timers.iter_mut().find(|item| item.id == updated.id)
+                && existing.updated == now_ms
+            {
+                *existing = updated;
+                if let Err(error) = save_state(state_path, &latest) {
+                    return TimerReminderOutcome::Error {
+                        message: format!("Failed to save state: {error}"),
+                    };
+                }
+            }
+            TimerReminderOutcome::Completed { offline: false }
+        }
+        Err(_) => TimerReminderOutcome::Completed { offline: true },
     }
 }
 
@@ -481,7 +581,7 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Alarm, Device, DeviceType, UserInfo};
+    use crate::models::{Alarm, Device, DeviceType, Timer, TimerKind, UserInfo};
 
     fn alarm(id: &str, label: &str) -> Alarm {
         Alarm {
@@ -814,6 +914,119 @@ mod tests {
         let state = load_state(&path);
         assert_eq!(state.alarms[0].snooze, vec![0]);
         assert!(state.alarms[0].offline);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn timer_reminder(id: &str, ends_at: i64, devices: Vec<&str>) -> Timer {
+        Timer {
+            id: id.to_owned(),
+            title: format!("Timer {id}"),
+            kind: TimerKind::Countdown,
+            duration_ms: 10_000,
+            remaining_ms: 5_000,
+            running: true,
+            ends_at,
+            devices: devices.into_iter().map(str::to_owned).collect(),
+            ..Timer::default()
+        }
+    }
+
+    #[test]
+    fn timer_reminder_completion_validates_and_mutates_state() {
+        let now = 5_000_000_i64;
+        let mut state = PersistedState {
+            current_device: Some("dev-1".to_owned()),
+            timers: vec![
+                timer_reminder("due", now - 1000, vec!["dev-1"]),
+                timer_reminder("future", now + 10_000, vec!["dev-1"]),
+                timer_reminder("foreign", now - 1000, vec!["dev-2"]),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            apply_timer_reminder_completion_to_state(&mut state, "missing", now),
+            Err(TimerReminderOutcome::NotFound)
+        );
+        assert_eq!(
+            apply_timer_reminder_completion_to_state(&mut state, "future", now),
+            Err(TimerReminderOutcome::NotDue)
+        );
+        assert_eq!(
+            apply_timer_reminder_completion_to_state(&mut state, "foreign", now),
+            Err(TimerReminderOutcome::NotDue)
+        );
+        let completed = apply_timer_reminder_completion_to_state(&mut state, "due", now)
+            .expect("due timer completes");
+        assert!(!completed.running);
+        assert_eq!(completed.remaining_ms, 0);
+        assert_eq!(completed.ends_at, 0);
+        assert_eq!(completed.updated, now);
+        assert_eq!(
+            apply_timer_reminder_completion_to_state(&mut state, "due", now),
+            Err(TimerReminderOutcome::NotDue)
+        );
+    }
+
+    #[tokio::test]
+    async fn timer_reminder_syncs_server_and_falls_back_offline() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-timer-reminder-sync-{}.json",
+            std::process::id()
+        ));
+        let now = chrono::Local::now().timestamp_millis();
+        let mut initial = PersistedState {
+            token: "session-token".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            timers: vec![timer_reminder("timer-1", now - 1000, vec!["dev-1"])],
+            ..Default::default()
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("PUT /api/timer/timer-1 "));
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .contains("token: session-token")
+            );
+            let sent: Timer = decode_request_body(&headers, &body);
+            assert!(!sent.running);
+            assert_eq!(sent.ends_at, 0);
+            write_cbor_response(&mut socket, "200 OK", &sent).await;
+        });
+
+        assert_eq!(
+            complete_timer_reminder(&path, "timer-1").await,
+            TimerReminderOutcome::Completed { offline: false }
+        );
+        server.await.unwrap();
+        let state = load_state(&path);
+        assert!(!state.timers[0].running);
+        assert_eq!(state.timers[0].ends_at, 0);
+        assert_eq!(
+            complete_timer_reminder(&path, "missing").await,
+            TimerReminderOutcome::NotFound
+        );
+        assert_eq!(
+            complete_timer_reminder(&path, "timer-1").await,
+            TimerReminderOutcome::NotDue
+        );
+
+        let mut offline_state = load_state(&path);
+        offline_state.set_address("http://127.0.0.1:9");
+        offline_state.timers[0] = timer_reminder("timer-1", now - 1000, vec!["dev-1"]);
+        save_state(&path, &offline_state).unwrap();
+        assert_eq!(
+            complete_timer_reminder(&path, "timer-1").await,
+            TimerReminderOutcome::Completed { offline: true }
+        );
+        let state = load_state(&path);
+        assert!(!state.timers[0].running);
         let _ = std::fs::remove_file(&path);
     }
 

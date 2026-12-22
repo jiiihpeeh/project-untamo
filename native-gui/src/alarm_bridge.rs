@@ -1,6 +1,7 @@
 use chrono::{DateTime, Local};
 use untamo_core::PersistedState;
-use untamo_core::domain::time_to_next_alarm_at;
+use untamo_core::domain::alarm_time::time_to_next_alarm_at;
+use untamo_core::domain::reminder::{next_timer_reminder_at, timer_reminder_due};
 use untamo_core::models::Alarm;
 
 /// Computes the earliest active alarm for the current device from persisted
@@ -51,10 +52,49 @@ pub(crate) fn next_alarm_json(state_json: &str, now: DateTime<Local>) -> String 
     .to_string()
 }
 
+/// Computes the earliest running countdown-timer reminder for the current
+/// device from the persisted snapshot. Returns an empty string when no
+/// reminder should be scheduled.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn next_reminder_json(state_json: &str, now_ms: i64) -> String {
+    let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
+        return String::new();
+    };
+    if state.token.is_empty() {
+        return String::new();
+    }
+    let Some(reminder) =
+        next_timer_reminder_at(&state.timers, state.current_device.as_deref(), now_ms)
+    else {
+        return String::new();
+    };
+    serde_json::json!({
+        "id": reminder.id,
+        "title": reminder.title,
+        "dueAt": reminder.due_at,
+    })
+    .to_string()
+}
+
+/// Validates that a reminder broadcast still refers to a due timer for the
+/// current device (guards against stale broadcasts after pause/delete/sync).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn reminder_due(state_json: &str, timer_id: &str, now_ms: i64) -> bool {
+    let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
+        return false;
+    };
+    if state.token.is_empty() {
+        return false;
+    }
+    state.timers.iter().any(|timer| {
+        timer.id == timer_id && timer_reminder_due(timer, state.current_device.as_deref(), now_ms)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
-    use untamo_core::models::{AlarmCases, Device, DeviceType};
+    use untamo_core::models::{AlarmCases, Device, DeviceType, Timer, TimerKind};
 
     use super::*;
 
@@ -113,6 +153,63 @@ mod tests {
         let mut logged_out = state_with_alarm(true, vec!["dev-phone"]);
         logged_out.token.clear();
         assert!(next_alarm_json(&serde_json::to_string(&logged_out).unwrap(), now).is_empty());
+    }
+
+    #[test]
+    fn computes_next_reminder_for_current_device_and_validates_due() {
+        let now = 1_000_000_i64;
+        let mut state = state_with_alarm(true, vec!["dev-phone"]);
+        state.timers = vec![
+            Timer {
+                id: "later".to_owned(),
+                title: "Later".to_owned(),
+                kind: TimerKind::Countdown,
+                duration_ms: 10_000,
+                remaining_ms: 5_000,
+                running: true,
+                ends_at: now + 8_000,
+                devices: vec!["dev-phone".to_owned()],
+                ..Timer::default()
+            },
+            Timer {
+                id: "sooner".to_owned(),
+                title: "  Sooner  ".to_owned(),
+                kind: TimerKind::Countdown,
+                duration_ms: 10_000,
+                remaining_ms: 2_000,
+                running: true,
+                ends_at: now + 2_000,
+                devices: vec!["dev-phone".to_owned()],
+                ..Timer::default()
+            },
+            Timer {
+                id: "foreign".to_owned(),
+                title: "Foreign".to_owned(),
+                kind: TimerKind::Countdown,
+                duration_ms: 10_000,
+                remaining_ms: 1_000,
+                running: true,
+                ends_at: now + 1_000,
+                devices: vec!["other-device".to_owned()],
+                ..Timer::default()
+            },
+        ];
+        let json = serde_json::to_string(&state).unwrap();
+        let result = next_reminder_json(&json, now);
+        let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(parsed["id"], "sooner");
+        assert_eq!(parsed["title"], "Sooner");
+        assert_eq!(parsed["dueAt"], now + 2_000);
+
+        assert!(!reminder_due(&json, "sooner", now + 1_000));
+        assert!(reminder_due(&json, "sooner", now + 2_000));
+        assert!(!reminder_due(&json, "foreign", now + 5_000));
+
+        let mut logged_out = state.clone();
+        logged_out.token.clear();
+        let logged_out_json = serde_json::to_string(&logged_out).unwrap();
+        assert!(next_reminder_json(&logged_out_json, now).is_empty());
+        assert!(!reminder_due(&logged_out_json, "sooner", now + 2_000));
     }
 
     #[test]

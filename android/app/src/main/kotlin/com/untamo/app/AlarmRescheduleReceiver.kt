@@ -13,6 +13,7 @@ class AlarmRescheduleReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED,
             -> {
                 AlarmScheduler.sync(context.applicationContext)
+                ReminderScheduler.sync(context.applicationContext)
                 BaselineSync.ensureScheduled(context.applicationContext)
             }
         }

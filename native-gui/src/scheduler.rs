@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use untamo_core::domain::alarm_time::time_to_next_alarm_at;
+use untamo_core::domain::reminder::{due_timer_reminder_at, next_timer_reminder_at};
 use untamo_core::{BaselineSyncOutcome, PersistedState, load_state};
 
 const SYNC_INTERVAL_MS: i64 = 5 * 60 * 1000;
@@ -262,14 +263,9 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
             return Ok(());
         }
 
-        if let Some(timer) = state.timers.iter().find(|timer| {
-            timer.is_countdown()
-                && timer.running
-                && timer.ends_at > 0
-                && timer.ends_at <= now
-                && timer.applies_to(current_device.as_deref())
-        }) {
-            tracing::info!(timer = %timer.id, "timer due; launching foreground app");
+        if let Some(reminder) = due_timer_reminder_at(&state.timers, current_device.as_deref(), now)
+        {
+            tracing::info!(timer = %reminder.id, "timer due; launching foreground app");
             spawn_foreground(&state_path, None)?;
             return Ok(());
         }
@@ -285,14 +281,10 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
         if let Some(scheduled) = &scheduled_alarm {
             wait_ms = wait_ms.min((scheduled.due_ms - now).max(0) as u64);
         }
-        for timer in &state.timers {
-            if timer.is_countdown()
-                && timer.running
-                && timer.ends_at > 0
-                && timer.applies_to(current_device.as_deref())
-            {
-                wait_ms = wait_ms.min((timer.ends_at - now).max(0) as u64);
-            }
+        if let Some(reminder) =
+            next_timer_reminder_at(&state.timers, current_device.as_deref(), now)
+        {
+            wait_ms = wait_ms.min((reminder.due_at - now).max(0) as u64);
         }
         if sync_task.is_none() {
             wait_ms = wait_ms.min((next_sync_ms - now).max(0) as u64);
