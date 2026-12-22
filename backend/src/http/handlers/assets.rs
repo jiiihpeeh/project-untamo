@@ -92,16 +92,23 @@ pub async fn index(request: Request) -> Response {
         return message(500, "Failed to read index.html");
     };
 
-    let uri = request.header("x-forwarded-uri").unwrap_or_default().to_owned();
+    let uri = sanitize_forwarded_uri(request.header("x-forwarded-uri").unwrap_or_default());
     if !uri.is_empty() {
-        html = html.replace("href=\"", &format!("href=\"{uri}"));
-        html = html.replace("src=\"", &format!("src=\"{uri}"));
+        let escaped_uri = escape_attribute(&uri);
+        html = html.replace("href=\"", &format!("href=\"{escaped_uri}"));
+        html = html.replace("src=\"", &format!("src=\"{escaped_uri}"));
         html = add_meta_attribute(&html, "url", "extend", &uri);
     }
 
     let host = request.header("x-forwarded-host").unwrap_or_default();
     let proto = request.header("x-forwarded-proto").unwrap_or_default();
-    if !proto.is_empty() && !host.is_empty() {
+    if !proto.is_empty()
+        && !host.is_empty()
+        && matches!(proto, "http" | "https")
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':' | b'[' | b']'))
+    {
         let address = format!("{proto}://{host}{uri}");
         html = add_meta_attribute(&html, "server", "address", &address);
     }
@@ -109,8 +116,31 @@ pub async fn index(request: Request) -> Response {
     Response::new(html).with_header("content-type", "text/html; charset=utf-8")
 }
 
+fn sanitize_forwarded_uri(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || !trimmed.starts_with('/')
+        || trimmed.len() > 2048
+        || trimmed.bytes().any(|byte| {
+            !(byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'/' | b'-' | b'_' | b'.' | b'~' | b'@' | b':' | b',' | b';' | b'=' | b'&' | b'+' | b'%' | b'#'
+                ))
+        })
+    {
+        return String::new();
+    }
+    trimmed.to_owned()
+}
+
 fn escape_attribute(value: &str) -> String {
-    value.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;")
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn add_meta_attribute(html: &str, property: &str, attribute: &str, value: &str) -> String {

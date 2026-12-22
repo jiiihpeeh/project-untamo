@@ -915,15 +915,13 @@ impl UntamoApp {
         let api = self.api.clone();
         let events = self.events.clone();
         let verification = self.activate.verification.clone();
-        let captcha = self.activate.captcha.clone();
+        let captcha = self.activate.captcha.trim().to_owned();
         if verification.trim().is_empty() {
             self.notify(ToastKind::Error, "Activate", "Enter the activation code");
             return;
         }
         if captcha.len() < 4 {
-            self.notify(ToastKind::Error, "Activate", "Captcha is not ready yet");
-            self.activate.captcha_loaded = false;
-            self.spawn_captcha();
+            self.notify(ToastKind::Error, "Activate", "Enter the captcha code");
             return;
         }
         self.runtime.spawn(async move {
@@ -1291,12 +1289,12 @@ impl UntamoApp {
                 self.activate.fetching_captcha = false;
                 match result {
                     Ok(bytes) => {
-                        use sha2::{Digest, Sha512};
-                        let digest = hex::encode(Sha512::digest(&bytes));
-                        self.activate.captcha = digest.get(5..9).unwrap_or("").to_owned();
+                        self.activate.captcha_image = bytes;
+                        self.activate.captcha.clear();
                         self.activate.captcha_loaded = true;
                     }
                     Err(_) => {
+                        self.activate.captcha_image.clear();
                         self.activate.captcha_loaded = false;
                     }
                 }
@@ -1314,7 +1312,13 @@ impl UntamoApp {
                     self.spawn_audio_list();
                     self.save();
                 }
-                Err(_) => self.notify(ToastKind::Error, "Activate", "Account activation failed"),
+                Err(_) => {
+                    self.notify(ToastKind::Error, "Activate", "Account activation failed");
+                    self.activate.captcha_loaded = false;
+                    self.activate.captcha.clear();
+                    self.activate.captcha_image.clear();
+                    self.spawn_captcha();
+                }
             },
             AppEvent::LoggedOut(result) => {
                 if result.is_err() {

@@ -29,9 +29,32 @@ pub fn save_state(path: &Path, state: &PersistedState) -> io::Result<()> {
         .and_then(|name| name.to_str())
         .unwrap_or("state.json");
     let tmp_path = path.with_file_name(format!(".{file_name}.tmp"));
-    fs::write(&tmp_path, serialized)?;
+    write_private_file(&tmp_path, &serialized)?;
     fs::rename(&tmp_path, path)?;
     Ok(())
+}
+
+#[cfg(unix)]
+fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fs::write(path, bytes)
 }
 
 #[cfg(test)]
@@ -66,5 +89,25 @@ mod tests {
         let state = load_state(&path);
         assert_eq!(state.address, crate::state::DEFAULT_SERVER);
         assert!(!state.fingerprint.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn state_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = std::env::temp_dir().join(format!(
+            "untamo-state-permissions-test-{}.json",
+            std::process::id()
+        ));
+        let state = PersistedState::default();
+        save_state(&path, &state).expect("save state");
+        let mode = fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = fs::remove_file(&path);
     }
 }

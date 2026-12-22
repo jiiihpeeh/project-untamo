@@ -2,7 +2,7 @@ use laravel::http::{Next, Request, Response, middleware};
 
 use crate::http::auth::{AdminContext, SessionContext, find_admin_for_user, find_session};
 use crate::http::response::message;
-use crate::support::now_ms;
+use crate::support::{constant_time_eq, now_ms};
 
 pub fn session_context(request: &Request) -> Option<&SessionContext> {
     request.extension::<SessionContext>()
@@ -64,10 +64,10 @@ async fn authenticate_admin(request: &Request) -> Option<AdminContext> {
         return None;
     }
 
-    if let Some(admin_token) = request.header("adminToken")
-        && !admin_token.is_empty()
-        && admin_token != admin.token
-    {
+    let Some(admin_token) = request.header("adminToken") else {
+        return None;
+    };
+    if admin_token.is_empty() || !constant_time_eq(admin_token, &admin.token) {
         return None;
     }
 

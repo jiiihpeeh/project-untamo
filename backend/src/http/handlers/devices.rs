@@ -95,9 +95,13 @@ pub async fn update(
     .update()
     .await;
 
-    if let Err(error) = result {
-        tracing::error!(%error, "failed to edit device");
-        return message(500, "Failed to edit device in db");
+    match result {
+        Ok(0) => return message(404, "Device not found"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to edit device");
+            return message(500, "Failed to edit device in db");
+        }
     }
 
     let out = crate::models::DeviceOut {
@@ -126,9 +130,13 @@ pub async fn destroy(
         .delete()
         .await;
 
-    if let Err(error) = result {
-        tracing::error!(%error, "failed to delete device");
-        return message(500, "Failed to delete device from db");
+    match result {
+        Ok(0) => return message(404, "Device not found"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to delete device");
+            return message(500, "Failed to delete device from db");
+        }
     }
 
     ws_hub.broadcast(

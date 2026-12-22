@@ -1,7 +1,6 @@
 use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::json;
-use sha2::{Digest, Sha512};
 
 #[laravel::test]
 async fn registration_uses_argon2_and_login_creates_a_session(app: Application) -> laravel::Result<()> {
@@ -243,7 +242,7 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
 }
 
 #[laravel::test]
-async fn activation_checks_the_captcha_hash_and_activates_the_user(app: Application) -> laravel::Result<()> {
+async fn activation_requires_server_side_captcha_and_activates_the_user(app: Application) -> laravel::Result<()> {
     let email = "pending@example.com";
     let password = "Another-Strong-Password-99!";
     app.post("/register")
@@ -264,20 +263,33 @@ async fn activation_checks_the_captcha_hash_and_activates_the_user(app: Applicat
 
     app.get("/api/user").header("token", &token).await.assert_unauthorized();
 
-    let captcha = app.get("/api/activation-captcha").header("token", &token).await;
-    captcha.assert_ok();
-    let digest = hex::encode(Sha512::digest(captcha.bytes()));
-    let answer = &digest[5..9];
-
     let row = db::query!("SELECT ID, Activate FROM users WHERE Email = {email}")
         .select_one()
         .await?
         .unwrap();
     let activate: String = row.try_get("Activate")?;
 
+    // An empty captcha must not pass when no challenge exists for the session.
     app.post("/api/activate-account")
         .header("token", &token)
-        .json(json!({ "verification": activate, "captcha": answer, "accepted": true }))
+        .json(json!({ "verification": activate, "captcha": "", "accepted": true }))
+        .await
+        .assert_bad_request();
+
+    let captcha_response = app.get("/api/activation-captcha").header("token", &token).await;
+    captcha_response.assert_ok();
+    assert!(captcha_response.bytes().starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    // Tests cannot read the random server-side answer, so inject a known
+    // challenge for this session using the app's CaptchaStore.
+    let store = app
+        .resolve::<app::services::captcha_store::CaptchaStore>()
+        .await;
+    store.insert(token.clone(), "24680".to_owned());
+
+    app.post("/api/activate-account")
+        .header("token", &token)
+        .json(json!({ "verification": activate, "captcha": "24680", "accepted": true }))
         .await
         .assert_ok()
         .assert_json(json!({ "message": "User activated" }));
@@ -366,5 +378,330 @@ async fn owner_can_manage_users_and_settings(app: Application) -> laravel::Resul
             "active": true
         }]));
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn admin_and_owner_routes_require_matching_admin_token(app: Application) -> laravel::Result<()> {
+    let email = "admin-token@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "A", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login.assert_ok();
+    let token = login.json()["token"].as_str().unwrap().to_owned();
+
+    app.get("/admin/users").header("token", &token).await.assert_unauthorized();
+
+    let admin = app
+        .post("/api/admin")
+        .header("token", &token)
+        .json(json!({ "password": password }))
+        .await;
+    admin.assert_ok();
+    let admin_token = admin.json()["adminToken"].as_str().unwrap().to_owned();
+
+    // Omitting adminToken or sending an empty/wrong one must not be accepted.
+    app.get("/admin/users").header("token", &token).await.assert_unauthorized();
+    app.get("/admin/users")
+        .header("token", &token)
+        .header("adminToken", "")
+        .await
+        .assert_unauthorized();
+    app.get("/admin/users")
+        .header("token", &token)
+        .header("adminToken", "wrong")
+        .await
+        .assert_unauthorized();
+    app.get("/admin/owner-settings")
+        .header("token", &token)
+        .await
+        .assert_unauthorized();
+    app.get("/admin/users")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await
+        .assert_ok();
+    Ok(())
+}
+
+#[laravel::test]
+async fn forwarded_uri_header_cannot_inject_markup(app: Application) -> laravel::Result<()> {
+    let attack = "/\"><script>alert(1)</script>";
+    let response = app.get("/").header("x-forwarded-uri", attack).await;
+    response.assert_ok();
+    let html = response.text();
+    assert!(!html.contains("<script>alert(1)"), "raw markup leaked into index: {html}");
+
+    let prefixed = app.get("/").header("x-forwarded-uri", "/untamo").await;
+    prefixed.assert_ok();
+    let html = prefixed.text();
+    assert!(html.contains("href=\"/untamo/style.css\""), "{html}");
+    assert!(html.contains("extend=\"/untamo\""), "{html}");
+    Ok(())
+}
+
+#[laravel::test]
+async fn login_and_recovery_do_not_enumerate_accounts(app: Application) -> laravel::Result<()> {
+    let email = "enum@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "E", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+
+    let unknown = app
+        .post("/login")
+        .json(json!({ "email": "missing@example.com", "password": password }))
+        .await;
+    unknown.assert_unauthorized();
+    let wrong = app
+        .post("/login")
+        .json(json!({ "email": email, "password": "Wrong-Horse-Battery-Staple-77!" }))
+        .await;
+    wrong.assert_unauthorized();
+    assert_eq!(unknown.json()["message"], wrong.json()["message"]);
+
+    app.put("/forgot-password/missing@example.com")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "message": "Reset token sent" }));
+    app.put("/resend-activation/missing@example.com")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "message": "Activation code sent" }));
+    Ok(())
+}
+
+#[laravel::test]
+async fn password_reset_revokes_sessions_and_qr_token_is_single_use(app: Application) -> laravel::Result<()> {
+    let email = "recovery@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "R", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let first_login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    first_login.assert_ok();
+    let first_token = first_login.json()["token"].as_str().unwrap().to_owned();
+    let second_login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    second_login.assert_ok();
+
+    let qr = app
+        .get("/api/qr-token")
+        .header("token", &first_token)
+        .await
+        .json()["qrToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.post("/qr-login")
+        .json(json!({ "qrToken": qr }))
+        .await
+        .assert_ok();
+    app.post("/qr-login")
+        .json(json!({ "qrToken": qr }))
+        .await
+        .assert_not_found();
+
+    app.put(format!("/forgot-password/{email}"))
+        .await
+        .assert_ok();
+    let row = db::query!("SELECT PasswordResetToken FROM users WHERE Email = {email}")
+        .select_one()
+        .await?
+        .unwrap();
+    let reset_token: String = row.try_get("PasswordResetToken")?;
+    let new_password = "Brand-New-Strong-Password-88!";
+    app.post("/reset-password")
+        .json(json!({
+            "email": email,
+            "passwordResetToken": reset_token,
+            "password": new_password,
+            "confirmPassword": new_password,
+        }))
+        .await
+        .assert_ok();
+
+    app.get("/api/user")
+        .header("token", &first_token)
+        .await
+        .assert_unauthorized();
+    let second_token = second_login.json()["token"].as_str().unwrap().to_owned();
+    app.get("/api/user")
+        .header("token", &second_token)
+        .await
+        .assert_unauthorized();
+    app.post("/login")
+        .json(json!({ "email": email, "password": new_password }))
+        .await
+        .assert_ok();
+    Ok(())
+}
+
+#[laravel::test]
+async fn owner_settings_secrets_are_masked_and_preserved(app: Application) -> laravel::Result<()> {
+    let email = "owner-settings@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "O", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    let token = login.json()["token"].as_str().unwrap().to_owned();
+    let admin = app
+        .post("/api/admin")
+        .header("token", &token)
+        .json(json!({ "password": password }))
+        .await;
+    let admin_token = admin.json()["adminToken"].as_str().unwrap().to_owned();
+
+    let saved = app
+        .post("/admin/owner-settings")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .json(json!({
+            "password": "smtp-secret",
+            "passwordDb": "db-secret",
+            "email": "mail@example.com"
+        }))
+        .await;
+    saved.assert_ok();
+    assert_eq!(saved.json()["password"], "");
+    assert_eq!(saved.json()["passwordDb"], "");
+
+    let fetched = app
+        .get("/admin/owner-settings")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await;
+    fetched.assert_ok();
+    assert_eq!(fetched.json()["password"], "");
+    assert_eq!(fetched.json()["passwordDb"], "");
+
+    // Saving other fields with blank password fields keeps stored secrets.
+    app.post("/admin/owner-settings")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .json(json!({
+            "password": "",
+            "passwordDb": "",
+            "email": "new-mail@example.com"
+        }))
+        .await
+        .assert_ok();
+    let settings = app
+        .resolve::<app::services::settings::Settings>()
+        .await;
+    let snapshot = settings.snapshot();
+    assert_eq!(snapshot.password, "smtp-secret");
+    assert_eq!(snapshot.password_db, "db-secret");
+    assert_eq!(snapshot.email, "new-mail@example.com");
+    Ok(())
+}
+
+#[laravel::test]
+async fn device_update_and_delete_report_missing_devices(app: Application) -> laravel::Result<()> {
+    let email = "device404@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "D", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    let token = login.json()["token"].as_str().unwrap().to_owned();
+
+    app.put("/api/device/missing")
+        .header("token", &token)
+        .json(json!({ "id": "missing", "deviceName": "Phone", "type": "Phone" }))
+        .await
+        .assert_not_found();
+    app.delete("/api/device/missing")
+        .header("token", &token)
+        .await
+        .assert_not_found();
+    Ok(())
+}
+
+#[laravel::test]
+async fn countdown_timers_clamp_duration_and_ends_at(app: Application) -> laravel::Result<()> {
+    let email = "timerclamp@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "T", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    let token = login.json()["token"].as_str().unwrap().to_owned();
+
+    let timer = app
+        .post("/api/timer")
+        .header("token", &token)
+        .json(json!({
+            "title": "Clamped",
+            "kind": "countdown",
+            "durationMs": 1000,
+            "remainingMs": 1000,
+            "running": true,
+            "endsAt": i64::MAX
+        }))
+        .await;
+    timer.assert_ok();
+    let body = timer.json();
+    assert!(body["remainingMs"].as_u64().unwrap() <= 1000);
+    assert!(body["endsAt"].as_i64().unwrap() < i64::MAX);
+    Ok(())
+}
+
+#[laravel::test]
+async fn cors_only_echoes_allowed_origins(app: Application) -> laravel::Result<()> {
+    let local = app
+        .get("/ping")
+        .header("origin", "http://localhost:5173")
+        .await;
+    local.assert_ok();
+    assert_eq!(
+        local.header("access-control-allow-origin"),
+        Some("http://localhost:5173")
+    );
+    let evil = app
+        .get("/ping")
+        .header("origin", "https://evil.example")
+        .await;
+    evil.assert_ok();
+    assert_eq!(evil.header("access-control-allow-origin"), None);
+    Ok(())
+}
+
+#[laravel::test]
+async fn forgot_password_is_rate_limited(app: Application) -> laravel::Result<()> {
+    for _ in 0..5 {
+        app.put("/forgot-password/nobody@example.com")
+            .await
+            .assert_ok();
+    }
+    app.put("/forgot-password/nobody@example.com")
+        .await
+        .assert_status(429);
     Ok(())
 }

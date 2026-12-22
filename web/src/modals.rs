@@ -2272,6 +2272,7 @@ fn ServerLocationModal() -> impl IntoView {
 fn ProfileModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let initial = store.data.with(|data| data.state.user.clone());
+    let initial_email = initial.email.clone();
     let screen_name = RwSignal::new(initial.screen_name.clone());
     let first_name = RwSignal::new(initial.first_name.clone());
     let last_name = RwSignal::new(initial.last_name.clone());
@@ -2283,6 +2284,11 @@ fn ProfileModal() -> impl IntoView {
     let close = move || store.close_modal();
     let can_save = move || {
         if !password.get().is_empty() && password.get().len() < 6 {
+            return false;
+        }
+        let needs_current_password =
+            email.get() != initial_email || change_password.get();
+        if needs_current_password && password.get().is_empty() {
             return false;
         }
         !change_password.get()

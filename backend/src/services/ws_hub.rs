@@ -4,12 +4,16 @@ use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{self, Sender};
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::watch;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::http::wire::WireFormat;
+
+const CONNECTION_QUEUE_CAPACITY: usize = 64;
 
 #[derive(Clone, Default)]
 pub struct WsHub {
@@ -25,33 +29,49 @@ struct Inner {
 struct HubState {
     connections: HashMap<String, Connection>,
     user_tokens: HashMap<String, Vec<String>>,
+    next_id: u64,
 }
 
 struct Connection {
-    tx: UnboundedSender<Message>,
+    id: u64,
+    tx: Sender<Message>,
     ready: bool,
     format: WireFormat,
+    close: watch::Sender<bool>,
 }
 
 impl WsHub {
-    fn register(&self, token: &str, user_id: &str, tx: UnboundedSender<Message>, format: WireFormat) {
+    fn register(
+        &self,
+        token: &str,
+        user_id: &str,
+        tx: Sender<Message>,
+        format: WireFormat,
+        close: watch::Sender<bool>,
+    ) -> u64 {
         let mut state = self.inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.next_id = state.next_id.wrapping_add(1);
+        let id = state.next_id;
 
         if let Some(previous) = state.connections.insert(
             token.to_owned(),
             Connection {
+                id,
                 tx,
                 ready: false,
                 format,
+                close,
             },
         ) {
-            let _ = previous.tx.send(Message::Close(None));
+            let _ = previous.close.send(true);
+            let _ = previous.tx.try_send(Message::Close(None));
         }
 
         let tokens = state.user_tokens.entry(user_id.to_owned()).or_default();
         if !tokens.iter().any(|existing| existing == token) {
             tokens.push(token.to_owned());
         }
+        id
     }
 
     fn mark_paired(&self, token: &str, pair: &str, message: &str) {
@@ -65,8 +85,15 @@ impl WsHub {
         }
     }
 
-    fn unregister(&self, token: &str) {
+    fn unregister(&self, token: &str, connection_id: u64) {
         let mut state = self.inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let is_current = state
+            .connections
+            .get(token)
+            .is_some_and(|connection| connection.id == connection_id);
+        if !is_current {
+            return;
+        }
         state.connections.remove(token);
         for tokens in state.user_tokens.values_mut() {
             tokens.retain(|existing| existing != token);
@@ -77,7 +104,8 @@ impl WsHub {
     pub fn disconnect(&self, token: &str) {
         let mut state = self.inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(connection) = state.connections.remove(token) {
-            let _ = connection.tx.send(Message::Close(None));
+            let _ = connection.close.send(true);
+            let _ = connection.tx.try_send(Message::Close(None));
         }
         for tokens in state.user_tokens.values_mut() {
             tokens.retain(|existing| existing != token);
@@ -93,10 +121,10 @@ impl WsHub {
         json: Option<String>,
         cbor: Option<Vec<u8>>,
     ) {
-        let state = self.inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.inner.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let json_bytes = json.as_ref().map(String::len);
         let cbor_bytes = cbor.as_ref().map(Vec::len);
-        let Some(tokens) = state.user_tokens.get(user_id) else {
+        let Some(tokens) = state.user_tokens.get(user_id).cloned() else {
             if cfg!(debug_assertions) {
                 tracing::info!(
                     target: "untamo_wire",
@@ -112,8 +140,9 @@ impl WsHub {
         let cbor_message = cbor.map(|payload| Message::Binary(payload.into()));
         let mut json_conns = 0usize;
         let mut cbor_conns = 0usize;
+        let mut stale_tokens = Vec::new();
 
-        for token in tokens {
+        for token in &tokens {
             if token == exclude_token {
                 continue;
             }
@@ -127,14 +156,32 @@ impl WsHub {
                 WireFormat::Json => json_message.as_ref(),
                 WireFormat::Cbor => cbor_message.as_ref(),
             };
-            if let Some(message) = message {
-                let _ = connection.tx.send(message.clone());
-                match connection.format {
+            let Some(message) = message else {
+                continue;
+            };
+            match connection.tx.try_send(message.clone()) {
+                Ok(()) => match connection.format {
                     WireFormat::Json => json_conns += 1,
                     WireFormat::Cbor => cbor_conns += 1,
+                },
+                Err(TrySendError::Full(_)) | Err(TrySendError::Closed(_)) => {
+                    stale_tokens.push(token.clone());
                 }
             }
         }
+
+        if !stale_tokens.is_empty() {
+            for token in stale_tokens {
+                if let Some(connection) = state.connections.remove(&token) {
+                    let _ = connection.close.send(true);
+                }
+                for tokens in state.user_tokens.values_mut() {
+                    tokens.retain(|existing| existing != &token);
+                }
+            }
+            state.user_tokens.retain(|_, tokens| !tokens.is_empty());
+        }
+
         if cfg!(debug_assertions) {
             tracing::info!(
                 target: "untamo_wire",
@@ -190,8 +237,10 @@ impl WsHub {
         format: WireFormat,
     ) {
         let (mut sink, mut stream) = socket.split();
-        let (tx, mut rx) = unbounded_channel::<Message>();
-        self.register(&token, &user_id, tx.clone(), format);
+        let (tx, mut rx) = mpsc::channel::<Message>(CONNECTION_QUEUE_CAPACITY);
+        let (close_tx, mut close_rx) = watch::channel(false);
+        let connection_id = self.register(&token, &user_id, tx.clone(), format, close_tx);
+        let mut writer_close = close_rx.clone();
 
         let writer = tokio::spawn(async move {
             let mut ping = tokio::time::interval(std::time::Duration::from_secs(10));
@@ -204,6 +253,10 @@ impl WsHub {
                             break;
                         }
                     }
+                    _ = writer_close.changed() => {
+                        let _ = sink.send(Message::Close(None)).await;
+                        break;
+                    }
                     _ = ping.tick() => {
                         if sink.send(Message::Ping(Bytes::new())).await.is_err() {
                             break;
@@ -213,28 +266,34 @@ impl WsHub {
             }
         });
 
-        while let Some(message) = stream.next().await {
-            match message {
-                Ok(Message::Text(text)) => {
-                    if text.as_str() == ws_pair && cfg!(debug_assertions) {
-                        tracing::info!(
-                            target: "untamo_wire",
-                            "wire WS /action paired format={}",
-                            format.as_str(),
-                        );
+        loop {
+            tokio::select! {
+                message = stream.next() => {
+                    let Some(message) = message else { break; };
+                    match message {
+                        Ok(Message::Text(text)) => {
+                            if text.as_str() == ws_pair && cfg!(debug_assertions) {
+                                tracing::info!(
+                                    target: "untamo_wire",
+                                    "wire WS /action paired format={}",
+                                    format.as_str(),
+                                );
+                            }
+                            self.mark_paired(&token, &ws_pair, text.as_str());
+                        }
+                        Ok(Message::Ping(data)) => {
+                            let _ = tx.try_send(Message::Pong(data));
+                        }
+                        Ok(Message::Close(_)) | Err(_) => break,
+                        _ => {}
                     }
-                    self.mark_paired(&token, &ws_pair, text.as_str());
                 }
-                Ok(Message::Ping(data)) => {
-                    let _ = tx.send(Message::Pong(data));
-                }
-                Ok(Message::Close(_)) | Err(_) => break,
-                _ => {}
+                _ = close_rx.changed() => break,
             }
         }
 
-        self.unregister(&token);
-        let _ = tx.send(Message::Close(None));
+        self.unregister(&token, connection_id);
+        let _ = tx.try_send(Message::Close(None));
         drop(tx);
         writer.abort();
     }
@@ -244,18 +303,26 @@ impl WsHub {
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    use tokio::sync::mpsc::Receiver;
+    use tokio::sync::watch::Receiver as CloseReceiver;
 
-    fn recv(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Message>) -> Message {
+    fn recv(rx: &mut Receiver<Message>) -> Message {
         rx.try_recv().expect("expected a websocket message")
+    }
+
+    fn test_channel(capacity: usize) -> (Sender<Message>, Receiver<Message>, watch::Sender<bool>, CloseReceiver<bool>) {
+        let (tx, rx) = mpsc::channel(capacity);
+        let (close_tx, close_rx) = watch::channel(false);
+        (tx, rx, close_tx, close_rx)
     }
 
     #[test]
     fn broadcasts_json_text_and_cbor_binary_by_connection_format() {
         let hub = WsHub::default();
-        let (json_tx, mut json_rx) = unbounded_channel();
-        let (cbor_tx, mut cbor_rx) = unbounded_channel();
-        hub.register("json-token", "user-1", json_tx, WireFormat::Json);
-        hub.register("cbor-token", "user-1", cbor_tx, WireFormat::Cbor);
+        let (json_tx, mut json_rx, json_close, _json_close_rx) = test_channel(16);
+        let (cbor_tx, mut cbor_rx, cbor_close, _cbor_close_rx) = test_channel(16);
+        hub.register("json-token", "user-1", json_tx, WireFormat::Json, json_close);
+        hub.register("cbor-token", "user-1", cbor_tx, WireFormat::Cbor, cbor_close);
         hub.mark_paired("json-token", "pair", "pair");
         hub.mark_paired("cbor-token", "pair", "pair");
 
@@ -283,12 +350,12 @@ mod tests {
     #[test]
     fn broadcast_skips_origin_unpaired_and_excluded_sessions() {
         let hub = WsHub::default();
-        let (origin_tx, mut origin_rx) = unbounded_channel();
-        let (unpaired_tx, mut unpaired_rx) = unbounded_channel();
-        let (all_tx, mut all_rx) = unbounded_channel();
-        hub.register("origin", "user-1", origin_tx, WireFormat::Cbor);
-        hub.register("unpaired", "user-1", unpaired_tx, WireFormat::Cbor);
-        hub.register("all-json", "user-1", all_tx, WireFormat::Json);
+        let (origin_tx, mut origin_rx, origin_close, _origin_close_rx) = test_channel(16);
+        let (unpaired_tx, mut unpaired_rx, unpaired_close, _unpaired_close_rx) = test_channel(16);
+        let (all_tx, mut all_rx, all_close, _all_close_rx) = test_channel(16);
+        hub.register("origin", "user-1", origin_tx, WireFormat::Cbor, origin_close);
+        hub.register("unpaired", "user-1", unpaired_tx, WireFormat::Cbor, unpaired_close);
+        hub.register("all-json", "user-1", all_tx, WireFormat::Json, all_close);
         hub.mark_paired("origin", "pair", "pair");
         hub.mark_paired("all-json", "pair", "pair");
 
@@ -313,5 +380,45 @@ mod tests {
             }
             other => panic!("expected JSON text broadcast_all, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn old_connection_cleanup_does_not_remove_reconnected_session() {
+        let hub = WsHub::default();
+        let (old_tx, _old_rx, old_close, _old_close_rx) = test_channel(4);
+        let old_id = hub.register("same-token", "user-1", old_tx, WireFormat::Json, old_close);
+        let (new_tx, mut new_rx, new_close, _new_close_rx) = test_channel(4);
+        hub.register("same-token", "user-1", new_tx, WireFormat::Json, new_close);
+
+        hub.unregister("same-token", old_id);
+        hub.mark_paired("same-token", "pair", "pair");
+        hub.broadcast("user-1", "origin", "alarmAdd", json!({ "id": "a" }));
+        match recv(&mut new_rx) {
+            Message::Text(text) => {
+                assert_eq!(
+                    serde_json::from_str::<Value>(text.as_str()).unwrap(),
+                    json!({ "type": "alarmAdd", "data": { "id": "a" } })
+                );
+            }
+            other => panic!("expected reconnected socket to receive broadcast, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn slow_connections_are_dropped_when_queue_is_full() {
+        let hub = WsHub::default();
+        let (tx, mut rx, close, _close_rx) = test_channel(1);
+        hub.register("slow", "user-1", tx, WireFormat::Json, close);
+        hub.mark_paired("slow", "pair", "pair");
+
+        hub.broadcast("user-1", "origin", "first", json!({ "index": 1 }));
+        hub.broadcast("user-1", "origin", "second", json!({ "index": 2 }));
+
+        match recv(&mut rx) {
+            Message::Text(text) => assert!(text.contains("first")),
+            other => panic!("expected first broadcast, got {other:?}"),
+        }
+        assert!(rx.try_recv().is_err());
+        assert!(!hub.inner.state.lock().unwrap().connections.contains_key("slow"));
     }
 }

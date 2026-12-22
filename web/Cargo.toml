@@ -35,8 +35,6 @@ futures-channel = "0.3"
 gloo-timers = { version = "0.3", features = ["futures"] }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["clock", "serde", "wasmbind"] }
-sha2 = "0.10"
-hex = "0.4"
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 
 [profile.release]

@@ -406,6 +406,28 @@ impl UntamoApp {
                     ui.set_width(width);
                     widgets::field_label(ui, p, "Enter Activation Code");
                     widgets::text_input(ui, p, &mut self.activate.verification, "", false, width);
+                    if !self.activate.captcha_image.is_empty() {
+                        ui.add_space(10.0);
+                        widgets::field_label(ui, p, "Enter Captcha");
+                        let uri = format!(
+                            "bytes://activation-captcha-{}.png",
+                            self.activate.captcha_image.len()
+                        );
+                        ui.add(
+                            egui::Image::from_bytes(uri, self.activate.captcha_image.clone())
+                                .fit_to_exact_size(egui::vec2(300.0, 100.0)),
+                        );
+                        ui.add_space(6.0);
+                        widgets::text_input(ui, p, &mut self.activate.captcha, "", false, width);
+                        if widgets::button(ui, p, "New code", ButtonVariant::Default, ButtonSize::Sm)
+                            .clicked()
+                        {
+                            self.activate.captcha_loaded = false;
+                            self.activate.captcha.clear();
+                            self.activate.captcha_image.clear();
+                            self.spawn_captcha();
+                        }
+                    }
                     ui.add_space(10.0);
                     if widgets::button(ui, p, "Activate", ButtonVariant::Primary, ButtonSize::Md)
                         .clicked()

@@ -1174,11 +1174,14 @@ impl UntamoApp {
                 }
                 let current_len_ok =
                     self.profile.password.is_empty() || self.profile.password.chars().count() >= 6;
+                let needs_current_password = self.profile.email.trim() != self.state.user.email
+                    || self.profile.change_password_enabled;
                 let change_ok = !self.profile.change_password_enabled
                     || (self.profile.change_password.chars().count() > 5
                         && self.profile.change_password == self.profile.confirm_password
                         && self.profile.change_password != self.profile.password);
                 let form_ok = current_len_ok
+                    && (!needs_current_password || !self.profile.password.is_empty())
                     && change_ok
                     && untamo_core::domain::is_valid_email(self.profile.email.trim());
                 ui.add_space(24.0);

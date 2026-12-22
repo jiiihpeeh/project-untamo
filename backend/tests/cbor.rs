@@ -3,7 +3,6 @@ use laravel::testing::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha512};
 
 fn encode_cbor<T: Serialize>(value: &T) -> Vec<u8> {
     let mut out = Vec::new();
@@ -653,8 +652,12 @@ async fn cbor_covers_activation_and_password_recovery_routes(app: Application) -
         .header("accept", "application/cbor")
         .await;
     assert_cbor_headers(captcha.assert_ok());
-    let digest = hex::encode(Sha512::digest(decode_cbor_bytes(&captcha)));
-    let answer = digest[5..9].to_owned();
+    assert!(decode_cbor_bytes(&captcha).starts_with(b"\x89PNG\r\n\x1a\n"));
+    let store = app
+        .resolve::<app::services::captcha_store::CaptchaStore>()
+        .await;
+    store.insert(token.clone(), "13579".to_owned());
+    let answer = "13579";
 
     let row = laravel::db::query!("SELECT Activate FROM users WHERE Email = {pending}")
         .select_one()

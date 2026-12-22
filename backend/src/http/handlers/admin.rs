@@ -2,7 +2,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::http::auth::delete_user_sessions;
+use crate::http::auth::delete_user_sessions_with_ws;
 use crate::http::middleware::{admin_context, session_context};
 use crate::http::response::{data, message, parse_body};
 use crate::models::{Admin, Device, User};
@@ -141,7 +141,7 @@ pub async fn edit_user_state(
     ws_hub.broadcast_all(&target.id, "userEdit", &out);
 
     if !body.active {
-        if delete_user_sessions(&target.id).await.is_err() {
+        if delete_user_sessions_with_ws(&ws_hub, &target.id).await.is_err() {
             return message(500, "Failed to delete user sessions");
         }
     } else {
@@ -157,7 +157,11 @@ pub async fn edit_user_state(
     }
 }
 
-pub async fn remove_user(Params(param): Params<IdParam>, request: Request) -> Response {
+pub async fn remove_user(
+    ws_hub: Inject<WsHub>,
+    Params(param): Params<IdParam>,
+    request: Request,
+) -> Response {
     let Some(context) = admin_context(&request) else {
         return message(401, "Unauthorized");
     };
@@ -182,7 +186,7 @@ pub async fn remove_user(Params(param): Params<IdParam>, request: Request) -> Re
         tracing::error!(%error, "failed to delete user");
         return message(500, "Failed to delete user");
     }
-    if delete_user_sessions(&user_id).await.is_err() {
+    if delete_user_sessions_with_ws(&ws_hub, &user_id).await.is_err() {
         return message(500, "Failed to delete user sessions");
     }
 
@@ -228,7 +232,10 @@ pub async fn get_owner_settings(settings: Inject<Settings>, request: Request) ->
         return message(401, "Unauthorized");
     }
 
-    data(current_owner_settings(&settings).await)
+    let mut snapshot = current_owner_settings(&settings).await;
+    snapshot.password.clear();
+    snapshot.password_db.clear();
+    data(snapshot)
 }
 
 pub async fn set_owner_settings(settings: Inject<Settings>, request: Request) -> Response {
@@ -239,11 +246,19 @@ pub async fn set_owner_settings(settings: Inject<Settings>, request: Request) ->
         return message(401, "Unauthorized");
     }
 
-    let Ok(next) = parse_body::<OwnerSettings>(&request) else {
+    let Ok(mut next) = parse_body::<OwnerSettings>(&request) else {
         return message(400, "Bad request");
     };
 
-    let _ = current_owner_settings(&settings).await;
-    let updated = settings.update(next);
+    let current = current_owner_settings(&settings).await;
+    if next.password.is_empty() {
+        next.password = current.password;
+    }
+    if next.password_db.is_empty() {
+        next.password_db = current.password_db;
+    }
+    let mut updated = settings.update(next);
+    updated.password.clear();
+    updated.password_db.clear();
     data(updated)
 }

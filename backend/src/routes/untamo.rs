@@ -1,3 +1,4 @@
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{admin, alarms, assets, auth, devices, push, push_server, sockets, timers, users};
@@ -29,23 +30,39 @@ pub fn routes(route: &mut Router) {
     route.get("/ping", assets::ping);
     route.get("/assets/emoji-data.cbor", assets::emoji_data_cbor);
 
-    route.post("/login", auth::login);
+    route.post("/login", auth::login).middleware(Throttle::per_minute(20));
     route.post("/logout", auth::logout);
-    route.post("/register", auth::register);
-    route.post("/api/activate-account", auth::activate_account);
-    route.put("/resend-activation/{email}", auth::resend_activation);
-    route.get("/api/activation-captcha", auth::activation_captcha);
-    route.put("/forgot-password/{email}", auth::forgot_password);
-    route.post("/reset-password", auth::reset_password);
-    route.post("/qr-login", auth::qr_login);
+    route.post("/register", auth::register).middleware(Throttle::per_minute(10));
+    route
+        .post("/api/activate-account", auth::activate_account)
+        .middleware(Throttle::per_minute(20));
+    route
+        .put("/resend-activation/{email}", auth::resend_activation)
+        .middleware(Throttle::per_minute(5));
+    route.get("/api/activation-captcha", auth::activation_captcha).middleware(Throttle::per_minute(20));
+    route
+        .put("/forgot-password/{email}", auth::forgot_password)
+        .middleware(Throttle::per_minute(5));
+    route
+        .post("/reset-password", auth::reset_password)
+        .middleware(Throttle::per_minute(10));
+    route.post("/qr-login", auth::qr_login).middleware(Throttle::per_minute(30));
 
     route.get("/register-check", sockets::register_check);
     route.get("/action/{token}", sockets::action);
 
-    route.post("/v1/fcm/{app_id}/registration", push_server::register);
-    route.put("/v1/fcm/{app_id}/registration/{uaid}", push_server::update_token);
-    route.get("/v1/fcm/{app_id}/registration/{uaid}", push_server::keepalive);
-    route.delete("/v1/fcm/{app_id}/registration/{uaid}", push_server::unregister);
+    route
+        .post("/v1/fcm/{app_id}/registration", push_server::register)
+        .middleware(Throttle::per_minute(30));
+    route
+        .put("/v1/fcm/{app_id}/registration/{uaid}", push_server::update_token)
+        .middleware(Throttle::per_minute(120));
+    route
+        .get("/v1/fcm/{app_id}/registration/{uaid}", push_server::keepalive)
+        .middleware(Throttle::per_minute(120));
+    route
+        .delete("/v1/fcm/{app_id}/registration/{uaid}", push_server::unregister)
+        .middleware(Throttle::per_minute(120));
 
     route.middleware(require_session).group(|route| {
         route.get("/api/qr-token", auth::get_qr_token);

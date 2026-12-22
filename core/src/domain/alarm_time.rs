@@ -129,7 +129,10 @@ pub fn next_alarm_weekly(time: [u8; 2], weekdays: u8, now: DateTime<Local>) -> D
     if day_numbers.is_empty() {
         return now;
     }
-    let now_day = now.weekday().num_days_from_sunday() as i32; // Sunday=0..Saturday=6
+    let now_day = match now.weekday().num_days_from_sunday() as i32 {
+        0 => 7, // Sunday is day 7 in the Monday-based day_numbers convention.
+        day => day,
+    };
     let mut comparisons: Vec<WeekdayTime> = Vec::new();
     for day_number in day_numbers {
         let mut day_difference = day_number - now_day;
@@ -310,6 +313,27 @@ mod tests {
         assert_eq!(
             next.date_naive(),
             NaiveDate::from_ymd_opt(2026, 12, 21).unwrap()
+        );
+    }
+
+    #[test]
+    fn weekly_sunday_alarm_today_before_and_after_time() {
+        // 2026-12-20 is a Sunday. Bit 6 is Sunday.
+        let before = at(2026, 12, 20, 7, 0);
+        let next = next_alarm_weekly([8, 0], 1 << 6, before);
+        assert_eq!(next.weekday(), Weekday::Sun);
+        assert_eq!(
+            next.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 20).unwrap()
+        );
+        assert_eq!((next.hour(), next.minute()), (8, 0));
+
+        let after = at(2026, 12, 20, 9, 0);
+        let next = next_alarm_weekly([8, 0], 1 << 6, after);
+        assert_eq!(next.weekday(), Weekday::Sun);
+        assert_eq!(
+            next.date_naive(),
+            NaiveDate::from_ymd_opt(2026, 12, 27).unwrap()
         );
     }
 

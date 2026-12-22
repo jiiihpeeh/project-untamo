@@ -6,6 +6,7 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::http::auth::delete_other_user_sessions_with_ws;
 use crate::http::handlers::auth::{EmailParam, RefreshTokenResponse};
 use crate::http::middleware::session_context;
 use crate::http::response::{data, message, ok_message, parse_body};
@@ -15,7 +16,7 @@ use crate::services::settings::Settings;
 use crate::services::ws_hub::WsHub;
 use crate::support::is_valid_email;
 use crate::support::now_ms;
-use crate::support::password::hash_password;
+use crate::support::password::{hash_password, verify_password};
 use crate::support::strength::{check_edit_password, check_password_strength};
 use crate::support::token::{TOKEN_STRING_LENGTH, WS_PAIR_LENGTH, WS_TOKEN_STRING_LENGTH, generate_token};
 
@@ -106,13 +107,14 @@ pub async fn is_session_valid() -> Response {
     ok_message("Session is valid")
 }
 
-pub async fn update_ws_token(request: Request) -> Response {
+pub async fn update_ws_token(ws_hub: Inject<WsHub>, request: Request) -> Response {
     let Some(context) = session_context(&request) else {
         return message(401, "Unauthorized");
     };
 
     let ws_token = generate_token(WS_TOKEN_STRING_LENGTH);
     let mut session = context.session.clone();
+    ws_hub.disconnect(&session.ws_token);
     if let Err(error) = update!(session {
         ws_token: ws_token.clone()
     })
@@ -125,7 +127,11 @@ pub async fn update_ws_token(request: Request) -> Response {
     data(json!({ "wsToken": ws_token }))
 }
 
-pub async fn refresh_token(settings: Inject<Settings>, request: Request) -> Response {
+pub async fn refresh_token(
+    ws_hub: Inject<WsHub>,
+    settings: Inject<Settings>,
+    request: Request,
+) -> Response {
     let Some(context) = session_context(&request) else {
         return message(401, "Unauthorized");
     };
@@ -139,6 +145,7 @@ pub async fn refresh_token(settings: Inject<Settings>, request: Request) -> Resp
     let ws_token = format!("{user_id}{}", generate_token(WS_TOKEN_STRING_LENGTH));
     let ws_pair = format!("{user_id}{}", generate_token(WS_PAIR_LENGTH));
     let time = now_ms() + length;
+    ws_hub.disconnect(&session.ws_token);
 
     if let Err(error) = update!(session {
         token: token.clone(),
@@ -180,7 +187,28 @@ pub async fn edit_user(
         return message(400, "Email is not valid");
     }
 
-    let password_hash = if !edit.change_password.is_empty() {
+    let email_changed = edit.email != context.user.email;
+    let changing_password = !edit.change_password.is_empty();
+    if (email_changed || changing_password || !edit.password.is_empty())
+        && !verify_password(&edit.password, context.user.password.as_str()).await
+    {
+        return message(400, "Wrong password or failed to hash password");
+    }
+
+    if email_changed {
+        match User::query().filter(User::email.eq(&edit.email)).first().await {
+            Ok(Some(existing)) if existing.id != context.user.id => {
+                return message(400, "Email already in use");
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::error!(%error, "failed to check email");
+                return message(500, "Failed to update user");
+            }
+        }
+    }
+
+    let password_hash = if changing_password {
         if !check_edit_password(
             &edit.change_password,
             &edit.email,
@@ -216,6 +244,14 @@ pub async fn edit_user(
     {
         tracing::error!(%error, "failed to update user");
         return message(500, "Failed to update user");
+    }
+
+    if changing_password
+        && let Err(error) =
+            delete_other_user_sessions_with_ws(&ws_hub, &user.id, &context.session.id).await
+    {
+        tracing::error!(%error, "failed to revoke other sessions after password change");
+        return message(500, "Failed to revoke other sessions");
     }
 
     let out = user.to_out();

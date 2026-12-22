@@ -81,6 +81,7 @@ pub struct RegisterUi {
 pub struct ActivateUi {
     pub verification: String,
     pub captcha: String,
+    pub captcha_image: Vec<u8>,
     pub captcha_loaded: bool,
     pub fetching_captcha: bool,
 }

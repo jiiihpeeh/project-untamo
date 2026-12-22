@@ -53,13 +53,21 @@ pub async fn send_with_config(
 
     tokio::task::spawn_blocking(move || {
         let builder = if port == 465 {
-            SmtpTransport::relay(&server)
-                .map(|builder| builder.port(port))
-                .unwrap_or_else(|_| SmtpTransport::builder_dangerous(&server).port(port))
+            match SmtpTransport::relay(&server) {
+                Ok(builder) => builder.port(port),
+                Err(error) => {
+                    tracing::warn!(%error, "SMTP relay configuration failed; refusing plaintext fallback");
+                    return false;
+                }
+            }
         } else {
-            SmtpTransport::starttls_relay(&server)
-                .map(|builder| builder.port(port))
-                .unwrap_or_else(|_| SmtpTransport::builder_dangerous(&server).port(port))
+            match SmtpTransport::starttls_relay(&server) {
+                Ok(builder) => builder.port(port),
+                Err(error) => {
+                    tracing::warn!(%error, "SMTP STARTTLS configuration failed; refusing plaintext fallback");
+                    return false;
+                }
+            }
         };
 
         let transport = builder

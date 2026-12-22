@@ -2,6 +2,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use futures_util::{SinkExt, StreamExt};
 use laravel::http::{Response, StatusCode};
 use laravel::prelude::*;
+use laravel::rate_limit::{self, Limit};
 use serde::{Deserialize, Serialize};
 
 use crate::http::auth::find_session_by_ws_token;
@@ -29,7 +30,27 @@ pub struct RegisterWsResponse {
     pub feed_back: Vec<String>,
 }
 
-pub async fn action(hub: Inject<WsHub>, Params(param): Params<ActionParams>, ws: WebSocketUpgrade) -> Response {
+async fn allow_ws_request(request: &Request, name: &str, per_minute: u32) -> bool {
+    let key = format!("ws:{name}:{}", request.ip());
+    match rate_limit::attempt(&key, Limit::per_minute(per_minute)).await {
+        Ok(Ok(_)) => true,
+        Ok(Err(_)) => false,
+        Err(error) => {
+            tracing::error!(%error, name, "failed to apply websocket rate limit");
+            false
+        }
+    }
+}
+
+pub async fn action(
+    hub: Inject<WsHub>,
+    Params(param): Params<ActionParams>,
+    ws: WebSocketUpgrade,
+    request: Request,
+) -> Response {
+    if !allow_ws_request(&request, "ws-action", 120).await {
+        return message(429, "Too many requests");
+    }
     tokio::time::sleep(std::time::Duration::from_millis(15)).await;
     if param.token.len() < WS_TOKEN_STRING_LENGTH as usize {
         return StatusCode::BAD_REQUEST.into_response();
@@ -71,7 +92,10 @@ pub async fn action(hub: Inject<WsHub>, Params(param): Params<ActionParams>, ws:
     Response::from_http(response)
 }
 
-pub async fn register_check(ws: WebSocketUpgrade) -> Response {
+pub async fn register_check(ws: WebSocketUpgrade, request: Request) -> Response {
+    if !allow_ws_request(&request, "ws-register-check", 30).await {
+        return message(429, "Too many requests");
+    }
     tokio::time::sleep(std::time::Duration::from_millis(15)).await;
 
     let (tx, rx) = tokio::sync::oneshot::channel();

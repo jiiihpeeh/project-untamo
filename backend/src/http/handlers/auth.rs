@@ -1,9 +1,12 @@
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::http::auth::{delete_session_by_token, find_session};
+use crate::http::auth::{
+    delete_session_by_token, delete_user_sessions_with_ws, find_session,
+};
 use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{QrToken, QueuedEmail, Session, User};
 use crate::services::captcha_store::CaptchaStore;
@@ -15,7 +18,7 @@ use crate::support::strength::{check_edit_password, check_password_strength, che
 use crate::support::token::{
     TOKEN_STRING_LENGTH, WS_PAIR_LENGTH, WS_TOKEN_STRING_LENGTH, generate_qr_token, generate_token, new_ulid,
 };
-use crate::support::{is_valid_email, now_ms};
+use crate::support::{constant_time_eq, is_valid_email, now_ms};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -139,10 +142,16 @@ pub async fn login(settings: Inject<Settings>, request: Request) -> Response {
 
     let user = match User::query().filter(User::email.eq(&login.email)).first().await {
         Ok(Some(user)) => user,
-        Ok(None) => return message(401, "User not found"),
+        Ok(None) => {
+            // Match the cost of a real password verification for unknown
+            // accounts so response timing does not disclose account existence.
+            let _ = hash_password(&login.password).await;
+            return message(401, "Wrong password or failed to hash password");
+        }
         Err(error) => {
             tracing::error!(%error, "failed to look up user");
-            return message(401, "User not found");
+            let _ = hash_password(&login.password).await;
+            return message(401, "Wrong password or failed to hash password");
         }
     };
 
@@ -303,26 +312,45 @@ pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response 
     let Ok(qr_in) = parse_body::<QrIn>(&request) else {
         return message(400, "Bad request");
     };
-
-    let qr = match QrToken::query()
-        .filter(QrToken::token.eq(&qr_in.qr_token))
-        .first()
-        .await
-    {
-        Ok(Some(qr)) => qr,
-        Ok(None) => return message(404, "QR not found"),
-        Err(error) => {
-            tracing::error!(%error, "failed to look up qr token");
-            return message(404, "QR not found");
-        }
-    };
-
-    if qr.time < now_ms() {
-        let _ = QrToken::query().filter(QrToken::id.eq(qr.id)).delete().await;
+    let qr_token = qr_in.qr_token.trim();
+    if qr_token.is_empty() {
         return message(404, "QR not found");
     }
 
-    let user = match User::query().filter(User::id.eq(&qr.user)).first().await {
+    // Atomically consume the token so concurrent requests cannot both log in.
+    let consumed = db::query!(
+        "DELETE FROM qr WHERE Token = {qr_token} RETURNING User, Time"
+    )
+    .delete_returning()
+    .await;
+    let user_id = match consumed {
+        Ok(Some(row)) => {
+            let expires_at: i64 = match row.try_get("Time") {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::error!(%error, "failed to read qr token expiry");
+                    return message(500, "Failed to consume QR token");
+                }
+            };
+            if expires_at < now_ms() {
+                return message(404, "QR not found");
+            }
+            match row.try_get::<String>("User") {
+                Ok(user_id) => user_id,
+                Err(error) => {
+                    tracing::error!(%error, "failed to read qr token user");
+                    return message(500, "Failed to consume QR token");
+                }
+            }
+        }
+        Ok(None) => return message(404, "QR not found"),
+        Err(error) => {
+            tracing::error!(%error, "failed to consume qr token");
+            return message(500, "Failed to consume QR token");
+        }
+    };
+
+    let user = match User::query().filter(User::id.eq(&user_id)).first().await {
         Ok(Some(user)) => user,
         Ok(None) => return message(404, "User not found"),
         Err(error) => {
@@ -338,11 +366,6 @@ pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response 
             return message(500, "Failed to add session to db");
         }
     };
-
-    if let Err(error) = QrToken::query().filter(QrToken::id.eq(qr.id)).delete().await {
-        tracing::error!(%error, "failed to delete qr");
-        return message(500, "Failed to delete qr from db");
-    }
 
     data(LogInResponse {
         token: session.token,
@@ -397,10 +420,6 @@ pub async fn activation_captcha(store: Inject<CaptchaStore>, request: Request) -
     };
     let token = token.to_owned();
 
-    if store.contains(&token) {
-        return message(400, "Captcha already requested");
-    }
-
     match find_session(&token, false, false).await {
         Ok(Some(_)) => {}
         Ok(None) => return message(401, "Unauthorized"),
@@ -411,9 +430,9 @@ pub async fn activation_captcha(store: Inject<CaptchaStore>, request: Request) -
     }
 
     let (answer, png_bytes) = crate::support::captcha::generate_captcha();
-    if !store.insert(token, answer) {
-        return message(400, "Captcha already requested");
-    }
+    // Replace any previous unanswered challenge for this session (for example
+    // after a failed activation submission) so the client can request a fresh one.
+    store.insert(token, answer);
 
     crate::http::wire::negotiated_bytes_response(&request, png_bytes, "image/png")
 }
@@ -427,8 +446,10 @@ pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> 
     }
 
     let token = request.header("token").unwrap_or_default().to_owned();
-    let expected = store.take(&token).unwrap_or_default();
-    if activation.captcha != expected {
+    let Some(expected) = store.take(&token) else {
+        return message(400, "Bad captcha");
+    };
+    if expected.is_empty() || !constant_time_eq(activation.captcha.trim(), &expected) {
         return message(400, "Bad captcha");
     }
 
@@ -446,7 +467,7 @@ pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> 
     if user.active {
         return message(400, "User is already active");
     }
-    if user.activate != activation.verification {
+    if user.activate.is_empty() || !constant_time_eq(&user.activate, &activation.verification) {
         return message(400, "Wrong verification");
     }
 
@@ -467,10 +488,10 @@ pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> 
 pub async fn forgot_password(settings: Inject<Settings>, Params(param): Params<EmailParam>) -> Response {
     let user = match User::query().filter(User::email.eq(&param.email)).first().await {
         Ok(Some(user)) => user,
-        Ok(None) => return message(404, "User not found"),
+        Ok(None) => return ok_message("Reset token sent"),
         Err(error) => {
             tracing::error!(%error, "failed to look up user");
-            return message(404, "User not found");
+            return ok_message("Reset token sent");
         }
     };
 
@@ -499,21 +520,24 @@ pub async fn forgot_password(settings: Inject<Settings>, Params(param): Params<E
     ok_message("Reset token sent")
 }
 
-pub async fn reset_password(request: Request) -> Response {
+pub async fn reset_password(ws_hub: Inject<WsHub>, request: Request) -> Response {
     let Ok(reset) = parse_body::<ResetPasswordRequest>(&request) else {
         return message(400, "Bad request");
     };
 
     let user = match User::query().filter(User::email.eq(&reset.email)).first().await {
         Ok(Some(user)) => user,
-        Ok(None) => return message(404, "User not found"),
+        Ok(None) => return message(400, "Wrong reset token"),
         Err(error) => {
             tracing::error!(%error, "failed to look up user");
-            return message(404, "User not found");
+            return message(400, "Wrong reset token");
         }
     };
 
-    if user.password_reset_token != reset.password_reset_token {
+    if user.password_reset_token.is_empty()
+        || reset.password_reset_token.is_empty()
+        || !constant_time_eq(&user.password_reset_token, &reset.password_reset_token)
+    {
         return message(400, "Wrong reset token");
     }
     if reset.password != reset.confirm_password {
@@ -555,24 +579,26 @@ pub async fn reset_password(request: Request) -> Response {
         return message(500, "Failed to update user");
     }
 
+    if let Err(error) = delete_user_sessions_with_ws(&ws_hub, &user.id).await {
+        tracing::error!(%error, "failed to revoke sessions after password reset");
+        return message(500, "Failed to revoke sessions");
+    }
+
     ok_message("Password reset, Log in with your new password")
 }
 
 pub async fn resend_activation(settings: Inject<Settings>, Params(param): Params<EmailParam>) -> Response {
     let user = match User::query().filter(User::email.eq(&param.email)).first().await {
         Ok(Some(user)) => user,
-        Ok(None) => return message(404, "User not found"),
+        Ok(None) => return ok_message("Activation code sent"),
         Err(error) => {
             tracing::error!(%error, "failed to look up user");
-            return message(404, "User not found");
+            return ok_message("Activation code sent");
         }
     };
 
-    if user.active {
-        return message(400, "User is already active");
-    }
-    if user.activate.is_empty() {
-        return message(400, "User is account is probably suspended");
+    if user.active || user.activate.is_empty() {
+        return ok_message("Activation code sent");
     }
 
     let config = settings.snapshot();

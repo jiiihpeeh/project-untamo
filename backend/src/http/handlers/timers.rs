@@ -17,29 +17,39 @@ pub struct IdParam {
     pub id: String,
 }
 
+/// Upper bound for countdown durations accepted from clients (100 years).
+const MAX_TIMER_DURATION_MS: u64 = 100 * 365 * 24 * 60 * 60 * 1000;
+
 fn normalize_timer(mut timer: TimerOut, now: i64) -> TimerOut {
     if timer.kind == "countdown" {
         timer.kind = "countdown".to_owned();
         timer.laps.clear();
+        timer.duration_ms = timer.duration_ms.min(MAX_TIMER_DURATION_MS);
         if timer.duration_ms == 0 {
-            timer.duration_ms = timer.remaining_ms;
+            timer.duration_ms = timer.remaining_ms.min(MAX_TIMER_DURATION_MS);
         }
         timer.remaining_ms = timer.remaining_ms.min(timer.duration_ms);
         if timer.running {
+            let max_duration = i64::try_from(timer.duration_ms).unwrap_or(i64::MAX);
+            let max_ends_at = now.saturating_add(max_duration);
             if timer.ends_at <= 0 {
-                timer.ends_at = now.saturating_add(timer.remaining_ms as i64);
+                let remaining = i64::try_from(timer.remaining_ms).unwrap_or(i64::MAX);
+                timer.ends_at = now.saturating_add(remaining);
             }
-            let remaining = (timer.ends_at - now).max(0) as u64;
+            timer.ends_at = timer.ends_at.min(max_ends_at);
+            let remaining = timer.ends_at.saturating_sub(now).max(0) as u64;
             if remaining == 0 {
                 timer.running = false;
                 timer.ends_at = 0;
                 timer.remaining_ms = 0;
             } else {
-                timer.remaining_ms = remaining;
+                timer.remaining_ms = remaining.min(timer.duration_ms);
             }
         } else {
             timer.ends_at = 0;
         }
+        let duration_ms = timer.duration_ms;
+        timer.remaining_ms = timer.remaining_ms.min(duration_ms);
     } else {
         timer.kind = "stopwatch".to_owned();
         timer.duration_ms = 0;

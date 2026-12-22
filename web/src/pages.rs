@@ -4,7 +4,6 @@ use base64::Engine as _;
 use chrono::Local;
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
-use sha2::{Digest, Sha512};
 use untamo_core::models::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -306,21 +305,21 @@ pub fn RegisterPage() -> impl IntoView {
 pub fn ActivatePage() -> impl IntoView {
     let store = expect_context::<Store>();
     let verification = RwSignal::new(String::new());
-    let captcha_answer = RwSignal::new(String::new());
+    let captcha_input = RwSignal::new(String::new());
     let captcha_image = RwSignal::new(String::new());
+    let captcha_refresh = RwSignal::new(0u32);
 
     Effect::new(move |_| {
+        let _ = captcha_refresh.get();
         let client = store.client();
         spawn_local(async move {
             if let Ok(bytes) = client.activation_captcha().await {
-                let digest = hex::encode(Sha512::digest(&bytes));
-                let answer = digest.get(5..9).unwrap_or_default().to_owned();
                 let image = format!(
                     "data:image/png;base64,{}",
                     base64::engine::general_purpose::STANDARD.encode(bytes)
                 );
-                captcha_answer.set(answer);
                 captcha_image.set(image);
+                captcha_input.set(String::new());
             }
         });
     });
@@ -335,19 +334,32 @@ pub fn ActivatePage() -> impl IntoView {
                         prop:value=move || verification.get()
                         on:input=move |ev| verification.set(input_value(&ev)) />
                 </div>
-                {move || {
-                    let image = captcha_image.get();
-                    if image.is_empty() {
-                        None
-                    } else {
-                        Some(view! { <img src=image alt="Captcha" style="max-width: 100%;" /> })
-                    }
-                }}
+                <div class="form-control">
+                    <label class="label"><span class="label-text">"Enter Captcha"</span></label>
+                    {move || {
+                        let image = captcha_image.get();
+                        if image.is_empty() {
+                            None
+                        } else {
+                            Some(view! { <img src=image alt="Captcha" style="max-width: 100%;" /> })
+                        }
+                    }}
+                    <div class="flex items-center gap-2">
+                        <input class="input input-bordered w-full" type="text" autocomplete="off"
+                            placeholder="Type the digits shown above"
+                            prop:value=move || captcha_input.get()
+                            on:input=move |ev| captcha_input.set(input_value(&ev)) />
+                        <button type="button" class="btn btn-ghost btn-sm"
+                            on:click=move |_| captcha_refresh.update(|count| *count += 1)>
+                            "New code"
+                        </button>
+                    </div>
+                </div>
                 <button
                     type="button"
                     class="btn btn-primary"
                     on:click=move |_| {
-                        store.activate(verification.get(), captcha_answer.get(), true);
+                        store.activate(verification.get(), captcha_input.get(), true);
                     }
                 >
                     "Activate"

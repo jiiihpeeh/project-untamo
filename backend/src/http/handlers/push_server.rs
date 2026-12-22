@@ -148,6 +148,22 @@ pub async fn register(push: Inject<PushService>, Params(param): Params<AppIdPara
     let secret = random_token(32);
     let now = now_ms();
 
+    const MAX_BRIDGE_REGISTRATIONS_PER_APP: u64 = 100_000;
+    match PushBridgeUser::query()
+        .filter(PushBridgeUser::app_id.eq(&runtime.app_id))
+        .count()
+        .await
+    {
+        Ok(count) if count >= MAX_BRIDGE_REGISTRATIONS_PER_APP => {
+            return message(429, "Too many push registrations");
+        }
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to count push bridge users");
+            return message(500, "Failed to save push registration");
+        }
+    }
+
     if let Err(error) = create!(PushBridgeUser {
         uaid: uaid.clone(),
         app_id: runtime.app_id.clone(),
