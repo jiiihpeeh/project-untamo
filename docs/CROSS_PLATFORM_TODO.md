@@ -126,10 +126,11 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       font/DPI testing.
 - [x] Performance: web fast tick only updates the reactive clock/timer state
       while the stopwatch or a countdown timer is running (or an alarm is
-      ringing), avoiding idle 30 Hz signal updates.
-- [ ] Performance/battery pass remaining: desktop hidden-loop repaint/sleep
-      tuning, memory/texture leak checks, APK size/startup time, and
-      push/worker battery/network impact.
+      ringing), avoiding idle 30 Hz signal updates; desktop windowless tray
+      loop sleeps up to 250 ms when idle and wakes precisely for the next alarm
+      or running countdown timer (down from a fixed 50 ms poll).
+- [ ] Performance/battery pass remaining: memory/texture leak checks, APK
+      size/startup time, and push/worker battery/network impact.
 
 ## P1 — Build, release, and deployment
 

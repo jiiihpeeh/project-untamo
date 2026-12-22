@@ -2886,6 +2886,25 @@ impl UntamoApp {
         self.applied_light = None;
     }
 
+    /// Sleep duration for the windowless tray loop: wake for the next alarm or
+    /// running countdown timer, otherwise poll tray/network events at 4 Hz
+    /// instead of spinning at 20 Hz.
+    pub(crate) fn hidden_sleep_duration(&self) -> Duration {
+        let now = Local::now().timestamp_millis();
+        let mut wait_ms = 250u64;
+        if let Some((_, due)) = self.scheduled_alarm {
+            let remaining = (due - now).max(0) as u64;
+            wait_ms = wait_ms.min(remaining.max(25));
+        }
+        for timer in &self.state.timers {
+            if timer.is_countdown() && timer.running && timer.ends_at > 0 {
+                let remaining = (timer.ends_at - now).max(0) as u64;
+                wait_ms = wait_ms.min(remaining.max(25));
+            }
+        }
+        Duration::from_millis(wait_ms)
+    }
+
     fn tick_desktop_window(&mut self, ctx: &Context) {
         if self.desktop_start_hidden_pending {
             // Autostarted instances stay in the tray/background until the
@@ -3198,14 +3217,15 @@ pub fn run_desktop() -> eframe::Result {
         }
         crate::platform::set_desktop_tray_context(None);
         loop {
-            {
+            let wait = {
                 let mut guard = lock_app(&shared);
                 guard.tick_background(&dummy_ctx);
                 if guard.desktop_show_requested {
                     break;
                 }
-            }
-            std::thread::sleep(Duration::from_millis(50));
+                guard.hidden_sleep_duration()
+            };
+            std::thread::sleep(wait);
         }
     }
 }
