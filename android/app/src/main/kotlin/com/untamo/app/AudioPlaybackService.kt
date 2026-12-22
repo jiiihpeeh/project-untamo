@@ -25,6 +25,8 @@ import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaStyleNotificationHelper
 
 /**
  * Foreground Media3/ExoPlayer playback service for alarm tunes and previews.
@@ -76,6 +78,7 @@ class AudioPlaybackService : Service() {
     private external fun nativeOnAudioPlaying(playing: Boolean)
 
     private var player: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
     private var reportedPlaying = false
 
     override fun onCreate() {
@@ -116,6 +119,7 @@ class AudioPlaybackService : Service() {
             }
         })
         player = exo
+        mediaSession = MediaSession.Builder(this, exo).build()
     }
 
     private var currentRepeat = false
@@ -330,6 +334,9 @@ class AudioPlaybackService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(contentIntent)
+        mediaSession?.let { session ->
+            builder.setStyle(MediaStyleNotificationHelper.MediaStyle(session))
+        }
         if (alarmId != null) {
             val snoozePendingIntent = AlarmNotifications.actionPendingIntent(
                 this,
@@ -364,6 +371,8 @@ class AudioPlaybackService : Service() {
         reportPlaying(false)
         abandonAlarmAudioFocus()
         pending = null
+        mediaSession?.release()
+        mediaSession = null
         player?.release()
         player = null
         if (instance === this) {

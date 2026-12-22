@@ -278,7 +278,8 @@ settings intents), `AppStateStore` (shared `untamo-egui` paths), and
   (best-effort when starting from an exact-alarm broadcast), holds a local wake
   lock while playing, supports looping/volume, and posts an ongoing playback
   notification with a Stop action. Preview playback and alarm looping are wired
-  to the shared `AudioHandle`.
+  to the shared `AudioHandle`. A Media3 `MediaSession` exposes system media
+  controls/lockscreen metadata via `MediaStyleNotificationHelper`.
 - **Exact alarms:** `AlarmScheduler` asks Rust (`nativeComputeNextAlarm`, using
   the same `time_to_next_alarm_at` logic as the foreground watcher) for the
   earliest active alarm for the current device, persists a snapshot, and uses

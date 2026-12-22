@@ -104,8 +104,10 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       surrenders field focus.
 - [ ] Android: finish IME Next action wiring and rotation/theme recreation
       testing.
-- [ ] Android: optional Keystore encryption for session token fields and
-      MediaSession playback controls.
+- [x] Android: MediaSession playback controls via Media3 `MediaSession` and
+      `MediaStyleNotificationHelper.MediaStyle` on the foreground playback
+      notification (system media controls/lockscreen).
+- [ ] Android: optional Keystore encryption for session token fields.
 - [ ] Accessibility pass: AccessKit labels, focus order, keyboard/Escape/Enter
       handling, contrast checks, and large font/DPI testing.
 - [ ] Performance/battery pass: idle repaint rate, memory/texture leak checks,
@@ -154,9 +156,16 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       `README.md` (updated snapshot counts, remaining-item lists, PWA/Web Push,
       desktop background reliability, Android UX polish, push metrics, CI, and
       deployment status).
-- [ ] Run the final verification pass: backend/core/native/web tests,
+- [x] Run the final verification pass: backend/core/native/web tests,
       fmt/clippy, release web build, desktop release build, Android debug +
       release builds, and snapshot tests; record results.
+      Verified locally: backend fmt/clippy + full tests (18 unit, 4 CBOR,
+      3 compression, 7 push, 14 untamo), core fmt/clippy + 36 unit + 8
+      CBOR/WS transport tests, native fmt/clippy + 86 tests (including 27
+      snapshot tests), web fmt/wasm clippy + release build + Rust minifier +
+      JS/SW syntax, Android x86_64 debug and unsigned release builds, and
+      release Linux desktop package. External real-device/emulator verification
+      items remain tracked above.
 
 ## Definition of done
 
