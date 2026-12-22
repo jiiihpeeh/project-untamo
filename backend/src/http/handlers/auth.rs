@@ -307,13 +307,38 @@ pub async fn register(settings: Inject<Settings>, request: Request) -> Response 
     ok_message("User registered")
 }
 
+fn qr_token_preview(token: &str) -> String {
+    let trimmed = token.trim();
+    let prefix: String = trimmed.chars().take(8).collect();
+    if trimmed.chars().count() > 8 {
+        format!("{prefix}…")
+    } else {
+        prefix
+    }
+}
+
 pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response {
     let Ok(qr_in) = parse_body::<QrIn>(&request) else {
+        if cfg!(debug_assertions) {
+            tracing::info!(target: "untamo_qr", "qr login rejected: bad request ip={}", request.ip());
+        }
         return message(400, "Bad request");
     };
     let qr_token = qr_in.qr_token.trim();
     if qr_token.is_empty() {
+        if cfg!(debug_assertions) {
+            tracing::info!(target: "untamo_qr", "qr login rejected: empty token ip={}", request.ip());
+        }
         return message(404, "QR not found");
+    }
+    if cfg!(debug_assertions) {
+        tracing::info!(
+            target: "untamo_qr",
+            "qr login attempt ip={} token_len={} token={}",
+            request.ip(),
+            qr_token.chars().count(),
+            qr_token_preview(qr_token),
+        );
     }
 
     // Atomically consume the token so concurrent requests cannot both log in.
@@ -330,6 +355,13 @@ pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response 
                 }
             };
             if expires_at < now_ms() {
+                if cfg!(debug_assertions) {
+                    tracing::info!(
+                        target: "untamo_qr",
+                        "qr login rejected: expired token token={}",
+                        qr_token_preview(qr_token),
+                    );
+                }
                 return message(404, "QR not found");
             }
             match row.try_get::<String>("User") {
@@ -340,16 +372,38 @@ pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response 
                 }
             }
         }
-        Ok(None) => return message(404, "QR not found"),
+        Ok(None) => {
+            if cfg!(debug_assertions) {
+                tracing::info!(
+                    target: "untamo_qr",
+                    "qr login rejected: unknown or already-used token token={}",
+                    qr_token_preview(qr_token),
+                );
+            }
+            return message(404, "QR not found");
+        }
         Err(error) => {
             tracing::error!(%error, "failed to consume qr token");
             return message(500, "Failed to consume QR token");
         }
     };
+    if cfg!(debug_assertions) {
+        tracing::info!(
+            target: "untamo_qr",
+            "qr token consumed user_id={} token={}",
+            user_id.as_str(),
+            qr_token_preview(qr_token),
+        );
+    }
 
     let user = match User::query().filter(User::id.eq(&user_id)).first().await {
         Ok(Some(user)) => user,
-        Ok(None) => return message(404, "User not found"),
+        Ok(None) => {
+            if cfg!(debug_assertions) {
+                tracing::info!(target: "untamo_qr", "qr login rejected: user not found user_id={user_id}");
+            }
+            return message(404, "User not found");
+        }
         Err(error) => {
             tracing::error!(%error, "failed to look up user");
             return message(404, "User not found");
@@ -363,6 +417,14 @@ pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response 
             return message(500, "Failed to add session to db");
         }
     };
+    if cfg!(debug_assertions) {
+        tracing::info!(
+            target: "untamo_qr",
+            "qr login success email={} active={}",
+            user.email.as_str(),
+            user.active,
+        );
+    }
 
     data(LogInResponse {
         token: session.token,
@@ -409,6 +471,16 @@ pub async fn get_qr_token(request: Request) -> Response {
     }));
 
     let pairing_server = pairing_server_from_request(&request);
+    if cfg!(debug_assertions) {
+        tracing::info!(
+            target: "untamo_qr",
+            "qr token issued user_id={} token_len={} token={} pairing_server={}",
+            context.session.user_id.as_str(),
+            qr_token.chars().count(),
+            qr_token_preview(&qr_token),
+            pairing_server,
+        );
+    }
     data(json!({ "qrToken": qr_token, "server": pairing_server }))
 }
 
