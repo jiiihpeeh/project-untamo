@@ -182,22 +182,6 @@ impl UntamoApp {
                 {
                     next_dialog_size = current_dialog_size.saturating_sub(1);
                 }
-                ui.add_space(2.0);
-                if widgets::button_with_icon(
-                    ui,
-                    p,
-                    Icon::Github,
-                    "GitHub",
-                    ButtonVariant::Default,
-                    ButtonSize::Xs,
-                    None,
-                )
-                .clicked()
-                {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(
-                        "https://github.com/jiiihpeeh/project-untamo",
-                    ));
-                }
             },
             |ui| {
                 setting_row(ui, p, dialog_size, "Color Mode", |ui| {
@@ -1308,14 +1292,31 @@ impl UntamoApp {
         if !self.user_menu.show_about {
             return;
         }
-        let outcome = widgets::modal(ctx, p, "about-modal", "About Untamo", 512.0, 220.0, |ui| {
+        let outcome = widgets::modal(ctx, p, "about-modal", "About Untamo", 512.0, 300.0, |ui| {
             let mut close = false;
             ui.label(
                 RichText::new("This project aims to implement a cross device alarm clock with synchronization capabilities.")
                     .font(theme::regular_font(15.0))
                     .color(p.base_content),
             );
-            ui.add_space(24.0);
+            ui.add_space(16.0);
+            let width = ui.available_width();
+            if widgets::button_with_icon(
+                ui,
+                p,
+                Icon::Github,
+                "GitHub Repository",
+                ButtonVariant::Outline,
+                ButtonSize::Sm,
+                Some(width),
+            )
+            .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(
+                    "https://github.com/jiiihpeeh/project-untamo",
+                ));
+            }
+            ui.add_space(20.0);
             widgets::modal_actions(ui, |ui| {
                 if widgets::button(ui, p, "OK", ButtonVariant::Primary, ButtonSize::Md).clicked() {
                     close = true;

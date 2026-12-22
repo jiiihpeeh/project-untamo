@@ -1577,13 +1577,6 @@ fn SettingsModal() -> impl IntoView {
                         }>
                         <LucideIcon icon=Icon::Minus size=12 />
                     </button>
-                    <a class="btn btn-xs" href="https://github.com/jiiihpeeh/project-untamo"
-                        target="_blank" rel="noopener noreferrer"
-                        aria-label="Open GitHub repository" title="GitHub Repository"
-                        style="display: inline-flex; align-items: center; gap: 0.3rem;">
-                        <LucideIcon icon=Icon::Github size=13 />
-                        <span>"GitHub"</span>
-                    </a>
                 </div>
                 <table class="table table-zebra w-full">
                     <tbody>
@@ -2232,6 +2225,14 @@ fn AboutModal() -> impl IntoView {
                 <h3 class="font-bold text-lg mb-4">"About Untamo"</h3>
                 <div class="py-2">
                     <span>"This project aims to implement a cross device alarm clock with synchronization capabilities."</span>
+                    <a class="btn btn-outline btn-sm w-full mt-4"
+                        href="https://github.com/jiiihpeeh/project-untamo"
+                        target="_blank" rel="noopener noreferrer"
+                        aria-label="Open GitHub repository" title="GitHub Repository"
+                        style="display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem;">
+                        <LucideIcon icon=Icon::Github size=16 />
+                        <span>"GitHub Repository"</span>
+                    </a>
                 </div>
                 <div class="modal-action">
                     <button class="btn btn-primary" on:click=move |_| close()>"OK"</button>
