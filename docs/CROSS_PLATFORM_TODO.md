@@ -125,9 +125,11 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 - [x] Web accessibility basics: all modals expose `role="dialog"
       aria-modal="true"`, toast host is an `aria-live="polite"` status region,
       and Escape closes the top modal or alarm popover.
-- [ ] Accessibility pass remaining: AccessKit labels, focus order,
-      keyboard/Escape/Enter handling audit, contrast checks, and large
-      font/DPI testing.
+- [x] Web keyboard basics: alarm cards are focusable and toggle their action
+      row with Enter/Space; modals have dialog semantics, Escape closes the top
+      modal/alarm popover, and toasts use a polite live region.
+- [ ] Accessibility pass remaining: AccessKit labels, focus order, full
+      keyboard/Escape/Enter audit, contrast checks, and large font/DPI testing.
 - [x] Performance: web fast tick only updates the reactive clock/timer state
       while the stopwatch or a countdown timer is running (or an alarm is
       ringing), avoiding idle 30 Hz signal updates; desktop windowless tray

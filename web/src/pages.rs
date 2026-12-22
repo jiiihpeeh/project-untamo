@@ -610,6 +610,8 @@ pub fn AlarmsPage() -> impl IntoView {
                     let id_delete = alarm.id.clone();
                     let id_card = alarm.id.clone();
                     let id_tap = alarm.id.clone();
+                    let id_key = alarm.id.clone();
+                    let card_label = alarm.label.clone();
                     let card_class = move || {
                         if expanded.get().as_deref() == Some(id_card.as_str()) {
                             "card shadow-sm mb-1 cursor-pointer alarm-card expanded".to_owned()
@@ -651,6 +653,8 @@ pub fn AlarmsPage() -> impl IntoView {
                     view! {
                         <div class=card_class id=format!("alarmCardContainer-{index}")
                             style=format!("background-color: {bg}; margin-bottom: 8px;")
+                            tabindex="0"
+                            aria-label=format!("Alarm {card_label}")
                             on:click=move |_| {
                                 expanded.update(|current| {
                                     if current.as_deref() == Some(id_tap.as_str()) {
@@ -659,6 +663,18 @@ pub fn AlarmsPage() -> impl IntoView {
                                         *current = Some(id_tap.clone());
                                     }
                                 });
+                            }
+                            on:keydown=move |ev: web_sys::KeyboardEvent| {
+                                if ev.key() == "Enter" || ev.key() == " " {
+                                    ev.prevent_default();
+                                    expanded.update(|current| {
+                                        if current.as_deref() == Some(id_key.as_str()) {
+                                            *current = None;
+                                        } else {
+                                            *current = Some(id_key.clone());
+                                        }
+                                    });
+                                }
                             }>
                             <div class="card-body p-2">
                                 <div class="text-sm">
