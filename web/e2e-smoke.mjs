@@ -190,6 +190,43 @@ async function main() {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await waitFor(`!document.querySelector('[role="dialog"]')`, 'add alarm dialog close');
 
+    // Edit Alarm opens from the expanded card action row.
+    await evaluate(`document.querySelector('[aria-label="Edit alarm"]').click()`);
+    await waitFor(`!!document.querySelector('#edit_alarm_modal')`, 'edit alarm dialog');
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await waitFor(`!document.querySelector('#edit_alarm_modal')`, 'edit alarm dialog close');
+
+    // Devices nav opens Device Options; Stopwatch/Timers routes render.
+    await evaluate(`(() => {
+        const link = [...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Devices');
+        if (!link) throw new Error('Devices nav link not found');
+        link.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => { const d = document.querySelector('[role="dialog"]'); return d && d.textContent.includes('Device Options'); })()`,
+        'device options dialog',
+    );
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await waitFor(`!document.querySelector('[role="dialog"]')`, 'device options close');
+
+    await evaluate(`(() => {
+        const link = [...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Stopwatch');
+        if (!link) throw new Error('Stopwatch nav link not found');
+        link.click();
+        return true;
+    })()`);
+    await waitFor(`location.pathname === '/stopwatch' && document.body.innerText.includes('Stopwatch')`, 'stopwatch page');
+    await evaluate(`(() => {
+        const link = [...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Timers');
+        if (!link) throw new Error('Timers nav link not found');
+        link.click();
+        return true;
+    })()`);
+    await waitFor(`location.pathname === '/timers' && document.body.innerText.includes('Timers')`, 'timers page');
+
     if (exceptions.length > 0) {
         throw new Error(`uncaught page exceptions: ${exceptions.join('; ')}`);
     }
