@@ -104,9 +104,10 @@ Remaining work / follow-up:
   after signoff.
 - A scripted CBOR/JSON E2E matrix remains to be expanded/added to CI; the
   dependency-free smoke (`web/e2e-smoke.mjs`) now runs in both CBOR and
-  forced-JSON modes and covers login/alarm CRUD/dialogs/routes, while the full
-  flow matrix remains manual/headless Chromium plus CI wasm fmt/clippy/tests/
-  build/minifier checks.
+  forced-JSON modes and covers login/logout, alarm CRUD + WS sync,
+  settings/colors, profile/about, devices/QR, and stopwatch/timers, while the
+  full flow matrix remains manual/headless Chromium plus CI wasm fmt/clippy/
+  tests/build/minifier checks.
 - Optional: KaTeX if task expressions grow beyond simple arithmetic.
 
 ## Goals

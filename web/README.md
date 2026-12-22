@@ -37,8 +37,10 @@ The forced-JSON diagnostic is enabled in the web client by setting
 `localStorage["untamo-force-json"] = "1"` before the app boots; it makes REST
 and `/action` WebSocket traffic use JSON even when the server supports CBOR.
 The smoke checks the negotiated REST `Content-Type` and WebSocket subprotocol,
-covers login, alarm create/edit/toggle/delete, dialogs, device options, and
-route navigation, and fails on uncaught page exceptions.
+covers login/logout, alarm CRUD, remote alarm sync over the action WebSocket,
+settings (theme/toolbar/time format/color schemes), profile/about/session
+refresh, device QR pairing and add/edit/delete, stopwatch/timer interactions,
+dialogs, and route navigation, and fails on uncaught page exceptions.
 
 The build uses `wasm-bindgen` (matching the pinned `wasm-bindgen` crate
 version) and copies `index.html`, `style.css`, `extra.css`, fonts, logo/favicon,

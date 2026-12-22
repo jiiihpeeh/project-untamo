@@ -22,6 +22,7 @@ const EMAIL = process.env.UNTAMO_E2E_EMAIL ?? 'demo@example.com';
 const PASSWORD = process.env.UNTAMO_E2E_PASSWORD ?? 'Correct-Horse-Battery-Staple-77!';
 const CHROME = process.env.UNTAMO_CHROME ?? 'chromium';
 const FORCE_JSON = /^(1|true|yes)$/i.test(process.env.UNTAMO_E2E_FORCE_JSON ?? '');
+const RUN_ID = Date.now().toString(36).slice(-5);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function findChrome() {
@@ -58,7 +59,10 @@ let nextId = 1;
 const pending = new Map();
 const exceptions = [];
 const networkResponses = new Map();
+const networkRequests = new Map();
+const completedRequests = new Map();
 let wsHandshakeSeen = false;
+let wsFrameSentSeen = false;
 let wsProtocol = null;
 
 function send(method, params = {}) {
@@ -81,7 +85,9 @@ async function evaluate(expression) {
         returnByValue: true,
     });
     if (result.exceptionDetails) {
-        throw new Error(`page exception: ${result.exceptionDetails.text}`);
+        const details = result.exceptionDetails;
+        const message = details.exception?.description ?? details.text ?? 'page exception';
+        throw new Error(`page exception: ${message}`);
     }
     return result.result?.value;
 }
@@ -128,6 +134,82 @@ function responseContentType(response) {
     return String(response.mimeType ?? headerValue(response.headers, 'content-type') ?? '').toLowerCase();
 }
 
+function completedRequestCount(method, pathname) {
+    return completedRequests.get(`${method} ${pathname}`) ?? 0;
+}
+
+async function waitForCompletedRequest(method, pathname, previousCount, label) {
+    await waitForCondition(
+        () => completedRequestCount(method, pathname) > previousCount,
+        label,
+    );
+}
+
+async function apiRequest(method, pathname, token, body) {
+    const headers = { Accept: 'application/json' };
+    if (token) headers.token = token;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    const response = await fetch(`${SERVER}${pathname}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    let parsed = null;
+    try {
+        parsed = text ? JSON.parse(text) : null;
+    } catch {
+        parsed = text;
+    }
+    if (!response.ok) {
+        throw new Error(`${method} ${pathname} -> ${response.status}: ${text}`);
+    }
+    return parsed;
+}
+
+async function setInputValue(selector, value) {
+    await evaluate(`(() => {
+        const input = document.querySelector(${JSON.stringify(selector)});
+        if (!input) throw new Error('input not found: ' + ${JSON.stringify(selector)});
+        const prototype = input instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(prototype, 'value').set;
+        setter.call(input, ${JSON.stringify(value)});
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+    })()`);
+}
+
+async function clickButtonByText(text, scope = 'body') {
+    await evaluate(`(() => {
+        const root = document.querySelector(${JSON.stringify(scope)});
+        if (!root) throw new Error('scope not found: ' + ${JSON.stringify(scope)});
+        const button = [...root.querySelectorAll('button')]
+            .find((el) => el.textContent.trim() === ${JSON.stringify(text)});
+        if (!button) throw new Error('button not found: ' + ${JSON.stringify(text)});
+        if (button.disabled) throw new Error('button disabled: ' + ${JSON.stringify(text)});
+        button.click();
+        return true;
+    })()`);
+}
+
+async function pressEscape() {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+}
+
+async function waitForDialogContaining(text, label = `${text} dialog`) {
+    await waitFor(
+        `(() => { const d = document.querySelector('[role="dialog"]'); return !!d && d.textContent.includes(${JSON.stringify(text)}); })()`,
+        label,
+    );
+}
+
+async function waitForNoDialog(label = 'dialog close') {
+    await waitFor(`!document.querySelector('[role="dialog"]')`, label);
+}
+
 async function main() {
     const activePort = path.join(userDataDir, 'DevToolsActivePort');
     const lines = (await waitForFile(activePort)).split('\n');
@@ -150,16 +232,31 @@ async function main() {
             else entry.resolve(message.result ?? {});
         } else if (message.method === 'Runtime.exceptionThrown') {
             exceptions.push(message.params?.exceptionDetails?.text ?? 'page exception');
+        } else if (message.method === 'Network.requestWillBeSent') {
+            const request = message.params?.request;
+            if (request?.url?.startsWith(SERVER)) {
+                const pathname = new URL(request.url).pathname;
+                networkRequests.set(message.params.requestId, { method: request.method, pathname });
+            }
         } else if (message.method === 'Network.responseReceived') {
             const response = message.params?.response;
             if (response?.url?.startsWith(SERVER)) {
                 const pathname = new URL(response.url).pathname;
                 networkResponses.set(pathname, response);
+                const request = networkRequests.get(message.params.requestId);
+                if (request) {
+                    const key = `${request.method} ${request.pathname}`;
+                    completedRequests.set(key, (completedRequests.get(key) ?? 0) + 1);
+                }
             }
         } else if (message.method === 'Network.webSocketHandshakeResponseReceived') {
             const response = message.params?.response;
             wsHandshakeSeen = true;
             wsProtocol = headerValue(response?.headers, 'sec-websocket-protocol');
+        } else if (message.method === 'Network.webSocketFrameSent') {
+            if (!wsFrameSentSeen && message.params?.response?.payloadData) {
+                wsFrameSentSeen = true;
+            }
         }
     });
 
@@ -210,12 +307,16 @@ async function main() {
     // Verify the negotiated REST and WebSocket wire format.
     try {
         await waitForCondition(
-            () => networkResponses.has('/login') && networkResponses.has('/api/update') && wsHandshakeSeen,
+            () =>
+                networkResponses.has('/login')
+                && networkResponses.has('/api/update')
+                && wsHandshakeSeen
+                && wsFrameSentSeen,
             'wire negotiation responses',
         );
     } catch (error) {
         throw new Error(
-            `${error.message} (responses=${[...networkResponses.keys()].join(',')}, ws=${wsHandshakeSeen})`,
+            `${error.message} (responses=${[...networkResponses.keys()].join(',')}, ws=${wsHandshakeSeen}, paired=${wsFrameSentSeen})`,
         );
     }
     const expectedContentType = FORCE_JSON ? 'application/json' : 'application/cbor';
@@ -233,6 +334,49 @@ async function main() {
         throw new Error(`expected untamo.cbor WebSocket subprotocol, got ${wsProtocol || 'none'}`);
     }
 
+    // Remote alarm changes arrive over the action WebSocket and update the
+    // visible list without a reload (CBOR and JSON fallback).
+    const apiToken = (await apiRequest('POST', '/login', null, { email: EMAIL, password: PASSWORD })).token;
+    const apiUpdate = await apiRequest('GET', '/api/update', apiToken);
+    if (!apiUpdate.devices.length) throw new Error('expected a device for remote sync alarm');
+    const remoteLabel = `E2E remote alarm ${RUN_ID}`;
+    const remoteLabelEdited = `${remoteLabel} edited`;
+    const remoteNow = Date.now();
+    const remoteAlarm = await apiRequest('POST', '/api/alarm', apiToken, {
+        id: '',
+        occurrence: 'once',
+        time: [6, 15],
+        weekdays: 0,
+        date: [2099, 12, 31],
+        label: remoteLabel,
+        devices: [apiUpdate.devices[0].id],
+        snooze: [0],
+        tune: 'rooster',
+        active: true,
+        modified: remoteNow,
+        fingerprint: 'e2e',
+        closeTask: false,
+        offline: false,
+    });
+    await waitFor(
+        `document.body.innerText.includes(${JSON.stringify(remoteLabel)})`,
+        'remote alarm added over WebSocket',
+    );
+    await apiRequest('PUT', `/api/alarm/${encodeURIComponent(remoteAlarm.id)}`, apiToken, {
+        ...remoteAlarm,
+        label: remoteLabelEdited,
+        modified: remoteNow + 1,
+    });
+    await waitFor(
+        `document.body.innerText.includes(${JSON.stringify(remoteLabelEdited)})`,
+        'remote alarm edited over WebSocket',
+    );
+    await apiRequest('DELETE', `/api/alarm/${encodeURIComponent(remoteAlarm.id)}`, apiToken);
+    await waitFor(
+        `!document.body.innerText.includes(${JSON.stringify(remoteLabelEdited)})`,
+        'remote alarm deleted over WebSocket',
+    );
+
     // Tap/click toggles the action row (touch parity).
     await evaluate(`document.querySelector('[id^="alarmCardContainer"]').click()`);
     await waitFor(
@@ -240,15 +384,148 @@ async function main() {
         'alarm card expansion',
     );
 
-    // Settings modal opens from the navbar logo and closes with Escape.
+    // Settings modal: theme, toolbar, time format, color schemes, Escape close.
+    const initialUi = await evaluate(`(() => {
+        const parsed = JSON.parse(localStorage.getItem('store') ?? '{}');
+        const state = parsed.state ?? {};
+        return {
+            colorMode: state.colorMode ?? 'light',
+            navTop: state.navBarTop !== false,
+            clock24: state.clock24 !== false,
+        };
+    })()`);
+    const clickSettingsRadio = async (labelText) => {
+        await evaluate(`(() => {
+            const dialog = document.querySelector('[role="dialog"]');
+            const label = [...dialog.querySelectorAll('label')]
+                .find((el) => el.textContent.trim() === ${JSON.stringify(labelText)});
+            const radio = label && label.querySelector('input[type="radio"]');
+            if (!radio) throw new Error('settings radio not found: ' + ${JSON.stringify(labelText)});
+            radio.click();
+            return true;
+        })()`);
+    };
+    const persistedUiState = `JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {}`;
+    const selectColorMode = async (labelText) => {
+        const target = labelText.toLowerCase();
+        const previous = await evaluate(`(${persistedUiState}).colorMode`);
+        await clickSettingsRadio(labelText);
+        if (previous !== target) {
+            await waitForDialogContaining('Color Mode Change', 'color mode change dialog');
+            await clickButtonByText('Cancel', '[role="dialog"]');
+            await waitForDialogContaining('Settings', 'settings after color mode change');
+        }
+    };
+
     await evaluate(`document.querySelector('#NavBar button').click()`);
+    await waitForDialogContaining('Settings', 'settings dialog');
+    await waitForDialogContaining('Background sync', 'settings background sync row');
+    await waitForDialogContaining('Alarm Colors', 'settings alarm colors row');
+
+    await selectColorMode('Dark');
+    await waitFor(`document.documentElement.getAttribute('data-theme') === 'dark'`, 'dark theme');
+    await selectColorMode('Light');
+    await waitFor(`document.documentElement.getAttribute('data-theme') === 'light'`, 'light theme');
+    const initialModeLabel = initialUi.colorMode[0].toUpperCase() + initialUi.colorMode.slice(1);
+    await selectColorMode(initialModeLabel);
     await waitFor(
-        `(() => { const d = document.querySelector('[role="dialog"]'); return d && d.textContent.includes('Settings'); })()`,
-        'settings dialog',
+        `(${persistedUiState}).colorMode === ${JSON.stringify(initialUi.colorMode)}`,
+        'restored color mode',
     );
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await waitFor(`!document.querySelector('[role="dialog"]')`, 'settings dialog close');
+
+    await clickSettingsRadio('Bottom');
+    await waitFor(`document.querySelector('#NavBar').style.bottom === '0px'`, 'bottom toolbar');
+    await clickSettingsRadio('Top');
+    await waitFor(`document.querySelector('#NavBar').style.top === '0px'`, 'top toolbar');
+    if (!initialUi.navTop) {
+        await clickSettingsRadio('Bottom');
+        await waitFor(`document.querySelector('#NavBar').style.bottom === '0px'`, 'restored bottom toolbar');
+    }
+    await waitFor(
+        `(${persistedUiState}).navBarTop === ${JSON.stringify(initialUi.navTop)}`,
+        'restored toolbar position',
+    );
+
+    await clickSettingsRadio('12 h');
+    await waitFor(`(${persistedUiState}).clock24 === false`, '12-hour clock');
+    await clickSettingsRadio('24 h');
+    await waitFor(`(${persistedUiState}).clock24 === true`, '24-hour clock');
+    if (!initialUi.clock24) {
+        await clickSettingsRadio('12 h');
+        await waitFor(`(${persistedUiState}).clock24 === false`, 'restored 12-hour clock');
+    }
+
+    await clickButtonByText('Set Alarm Colors', '[role="dialog"]');
+    await waitForDialogContaining('Set Alarm Colors', 'alarm colors dialog');
+    await clickButtonByText('Save Theme', '[role="dialog"]');
+    await waitForDialogContaining('Save Color Scheme', 'save color scheme dialog');
+    const schemeName = `E2E-${RUN_ID}`;
+    await setInputValue('[role="dialog"] input[placeholder="Scheme name"]', schemeName);
+    await clickButtonByText('Save', '[role="dialog"]');
+    await waitForDialogContaining('Set Alarm Colors', 'return to alarm colors');
+    await clickButtonByText('Load Theme', '[role="dialog"]');
+    await waitFor(
+        `(() => {
+            const dialog = document.querySelector('[role="dialog"]');
+            return !!dialog && [...dialog.querySelectorAll('button')]
+                .some((el) => el.textContent.trim() === ${JSON.stringify(schemeName)});
+        })()`,
+        'saved color scheme listed',
+    );
+    await evaluate(`(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        const item = [...dialog.querySelectorAll('li')]
+            .find((el) => el.textContent.includes(${JSON.stringify(schemeName)}));
+        const button = item && item.querySelector('button[title="Delete color scheme"]');
+        if (!button) throw new Error('Delete color scheme button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(
+        `!document.body.innerText.includes(${JSON.stringify(schemeName)})`,
+        'deleted color scheme removed',
+    );
+    await waitFor(
+        `document.body.innerText.includes('Color scheme deleted')`,
+        'color scheme delete toast',
+    );
+    await pressEscape();
+    await waitForNoDialog('alarm colors close');
+
+    await evaluate(`document.querySelector('#NavBar button').click()`);
+    await waitForDialogContaining('Settings', 'settings dialog reopen');
+    await pressEscape();
+    await waitForNoDialog('settings dialog close');
+
+    // User menu: About, Edit Profile, and session refresh.
+    await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
+    await waitForDialogContaining('User Actions', 'user menu dialog');
+    await clickButtonByText('About Untamo', '[role="dialog"]');
+    await waitForDialogContaining('About Untamo', 'about dialog');
+    await pressEscape();
+    await waitForNoDialog('about dialog close');
+
+    await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
+    await waitForDialogContaining('User Actions', 'user menu dialog');
+    await clickButtonByText('Edit Profile', '[role="dialog"]');
+    await waitFor(`!!document.querySelector('#edit_profile_modal')`, 'profile dialog');
+    await evaluate(`(() => {
+        const checkbox = [...document.querySelectorAll('#edit_profile_modal label')]
+            .find((el) => el.textContent.includes('Change Password'))
+            ?.querySelector('input[type="checkbox"]');
+        if (!checkbox) throw new Error('Change Password checkbox not found');
+        checkbox.click();
+        return true;
+    })()`);
+    await waitFor(`!!document.querySelector('#edit-newPassword')`, 'change password fields');
+    await clickButtonByText('Cancel', '#edit_profile_modal');
+    await waitForNoDialog('profile dialog close');
+
+    await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
+    await waitForDialogContaining('User Actions', 'user menu dialog');
+    await clickButtonByText('Check & Refresh Session', '[role="dialog"]');
+    await waitForNoDialog('user menu close after refresh');
+    await waitFor(`document.body.innerText.includes('Session refreshed')`, 'session refresh toast');
 
     // Add Alarm FAB opens the editor dialog; create and delete a temporary alarm.
     await evaluate(`document.querySelector('[aria-label="Add alarm"]').click()`);
@@ -359,28 +636,118 @@ async function main() {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await waitFor(`!document.querySelector('#edit_alarm_modal')`, 'edit alarm dialog close');
 
-    // Devices nav opens Device Options; Stopwatch/Timers routes render.
+    // Devices: QR pairing modal and temporary device add/edit/delete.
+    const openDevices = async () => {
+        await evaluate(`(() => {
+            const link = [...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Devices');
+            if (!link) throw new Error('Devices nav link not found');
+            link.click();
+            return true;
+        })()`);
+        await waitForDialogContaining('Device Options', 'device options dialog');
+    };
+    await openDevices();
+    await clickButtonByText('Pair a device (QR code)', '[role="dialog"]');
+    await waitForDialogContaining('Scan QR code', 'qr pairing dialog');
+    await waitFor(
+        `(() => { const textarea = document.querySelector('[role="dialog"] textarea'); return !!textarea && textarea.value.length > 0; })()`,
+        'qr pairing payload',
+    );
+    await pressEscape();
+    await waitForNoDialog('qr pairing close');
+
+    const deviceName = `E2E device ${RUN_ID}`;
+    const deviceNameEdited = `${deviceName} edited`;
+    await openDevices();
+    await evaluate(`document.querySelector('#add-device-button').click()`);
+    await waitForDialogContaining('Insert Device Name', 'add device dialog');
+    await setInputValue('[role="dialog"] input[placeholder="Device name"]', deviceName);
+    await clickButtonByText('Add', '[role="dialog"]');
+    await waitForNoDialog('add device close');
+    await waitFor(
+        `(() => {
+            const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+            return (state.devices ?? []).some((device) => device.deviceName === ${JSON.stringify(deviceName)});
+        })()`,
+        'added device in store',
+    );
+
+    await openDevices();
+    await waitForDialogContaining(deviceName, 'added device listed');
     await evaluate(`(() => {
-        const link = [...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Devices');
-        if (!link) throw new Error('Devices nav link not found');
-        link.click();
+        const row = [...document.querySelectorAll('[role="dialog"] tr')]
+            .find((el) => el.textContent.includes(${JSON.stringify(deviceName)}));
+        const button = row && row.querySelector('button[title="Edit device"]');
+        if (!button) throw new Error('Edit device button not found');
+        button.click();
         return true;
     })()`);
+    await waitForDialogContaining('Edit Device', 'edit device dialog');
+    await setInputValue('[role="dialog"] input[placeholder="Device name"]', deviceNameEdited);
     await waitFor(
-        `(() => { const d = document.querySelector('[role="dialog"]'); return d && d.textContent.includes('Device Options'); })()`,
-        'device options dialog',
+        `(() => {
+            const button = [...document.querySelectorAll('[role="dialog"] button')]
+                .find((el) => el.textContent.trim() === 'Edit');
+            return !!button && !button.disabled;
+        })()`,
+        'enabled edit device button',
     );
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await waitFor(`!document.querySelector('[role="dialog"]')`, 'device options close');
+    await clickButtonByText('Edit', '[role="dialog"]');
+    await waitForNoDialog('edit device close');
 
+    await openDevices();
+    await waitForDialogContaining(deviceNameEdited, 'edited device listed');
+    await evaluate(`(() => {
+        const row = [...document.querySelectorAll('[role="dialog"] tr')]
+            .find((el) => el.textContent.includes(${JSON.stringify(deviceNameEdited)}));
+        const button = row && row.querySelector('button[title="Delete device"]');
+        if (!button) throw new Error('Delete device button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(`!!document.querySelector('#DeviceDeletePopUp')`, 'delete device confirm');
+    await clickButtonByText('Delete', '#DeviceDeletePopUp');
+    await waitForNoDialog('delete device close');
+    await openDevices();
+    await waitFor(
+        `(() => {
+            const dialog = document.querySelector('[role="dialog"]');
+            return !!dialog && dialog.textContent.includes('Device Options')
+                && !dialog.textContent.includes(${JSON.stringify(deviceNameEdited)});
+        })()`,
+        'deleted device removed',
+    );
+    await pressEscape();
+    await waitForNoDialog('device options close');
+
+    // Stopwatch: start, lap, stop, reset.
     await evaluate(`(() => {
         const link = [...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Stopwatch');
         if (!link) throw new Error('Stopwatch nav link not found');
         link.click();
         return true;
     })()`);
-    await waitFor(`location.pathname === '/stopwatch' && document.body.innerText.includes('Stopwatch')`, 'stopwatch page');
+    await waitFor(
+        `location.pathname === '/stopwatch' && !!document.querySelector('.stopwatch-face')`,
+        'stopwatch page',
+    );
+    await waitFor(`document.querySelector('.stopwatch-face').textContent.trim() === '00:00.00'`, 'reset stopwatch');
+    await clickButtonByText('Start', '#App-Container');
+    await waitFor(
+        `[...document.querySelectorAll('#App-Container button')].some((el) => el.textContent.trim() === 'Stop')`,
+        'stopwatch running',
+    );
+    await waitFor(`document.querySelector('.stopwatch-face').textContent.trim() !== '00:00.00'`, 'stopwatch advancing');
+    await clickButtonByText('Lap', '#App-Container');
+    await waitFor(`document.body.innerText.includes('Lap 1')`, 'stopwatch lap');
+    await clickButtonByText('Stop', '#App-Container');
+    await clickButtonByText('Reset', '#App-Container');
+    await waitFor(
+        `document.querySelector('.stopwatch-face').textContent.trim() === '00:00.00' && !document.body.innerText.includes('Lap 1')`,
+        'stopwatch reset',
+    );
+
+    // Timers: create a countdown timer, pause, resume, and delete it.
     await evaluate(`(() => {
         const link = [...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Timers');
         if (!link) throw new Error('Timers nav link not found');
@@ -388,6 +755,124 @@ async function main() {
         return true;
     })()`);
     await waitFor(`location.pathname === '/timers' && document.body.innerText.includes('Timers')`, 'timers page');
+    const timerTitle = `E2E timer ${RUN_ID}`;
+    await setInputValue('input[placeholder="Timer title (optional)"]', timerTitle);
+    await evaluate(`(() => {
+        const label = [...document.querySelectorAll('span')]
+            .find((el) => el.textContent.trim() === 'Seconds');
+        const root = label && label.parentElement;
+        const plus = root && [...root.querySelectorAll('button')]
+            .find((el) => el.textContent.trim() === '+');
+        if (!plus) throw new Error('Seconds increment button not found');
+        for (let i = 0; i < 20; i++) plus.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => {
+            const label = [...document.querySelectorAll('span')]
+                .find((el) => el.textContent.trim() === 'Seconds');
+            const root = label && label.parentElement;
+            return !!root && [...root.querySelectorAll('button')].some((el) => el.textContent.trim() === '20');
+        })()`,
+        'timer seconds set',
+    );
+    await evaluate(`(() => {
+        const checkbox = document.querySelector('#App-Container input[type="checkbox"]');
+        if (checkbox && !checkbox.checked) checkbox.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => {
+            const button = [...document.querySelectorAll('#App-Container button')]
+                .find((el) => el.textContent.trim() === 'Start Timer');
+            return !!button && !button.disabled;
+        })()`,
+        'enabled start timer button',
+    );
+    await clickButtonByText('Start Timer', '#App-Container');
+    await waitFor(
+        `(() => {
+            const card = [...document.querySelectorAll('#App-Container .card')]
+                .find((el) => el.textContent.includes(${JSON.stringify(timerTitle)}));
+            return !!card && card.textContent.includes('remaining');
+        })()`,
+        'running timer card',
+    );
+    const timerId = await evaluate(`(() => {
+        const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+        const timer = (state.timers ?? []).find((item) => item.title === ${JSON.stringify(timerTitle)});
+        return timer?.id ?? '';
+    })()`);
+    if (!timerId) throw new Error('timer id not found in store');
+    const timerPath = `/api/timer/${encodeURIComponent(timerId)}`;
+
+    const pauseBefore = completedRequestCount('PUT', timerPath);
+    await evaluate(`(() => {
+        const card = [...document.querySelectorAll('#App-Container .card')]
+            .find((el) => el.textContent.includes(${JSON.stringify(timerTitle)}));
+        const button = card && [...card.querySelectorAll('button')]
+            .find((el) => el.textContent.trim() === 'Pause');
+        if (!button) throw new Error('Pause timer button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => {
+            const card = [...document.querySelectorAll('#App-Container .card')]
+                .find((el) => el.textContent.includes(${JSON.stringify(timerTitle)}));
+            return !!card && card.textContent.includes('Paused');
+        })()`,
+        'paused timer card',
+    );
+    await waitForCompletedRequest('PUT', timerPath, pauseBefore, 'paused timer saved');
+
+    const resumeBefore = completedRequestCount('PUT', timerPath);
+    await evaluate(`(() => {
+        const card = [...document.querySelectorAll('#App-Container .card')]
+            .find((el) => el.textContent.includes(${JSON.stringify(timerTitle)}));
+        const button = card && [...card.querySelectorAll('button')]
+            .find((el) => el.textContent.trim() === 'Resume');
+        if (!button) throw new Error('Resume timer button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => {
+            const card = [...document.querySelectorAll('#App-Container .card')]
+                .find((el) => el.textContent.includes(${JSON.stringify(timerTitle)}));
+            return !!card && card.textContent.includes('remaining');
+        })()`,
+        'resumed timer card',
+    );
+    await waitForCompletedRequest('PUT', timerPath, resumeBefore, 'resumed timer saved');
+
+    const deleteBefore = completedRequestCount('DELETE', timerPath);
+    await evaluate(`(() => {
+        const card = [...document.querySelectorAll('#App-Container .card')]
+            .find((el) => el.textContent.includes(${JSON.stringify(timerTitle)}));
+        const button = card && [...card.querySelectorAll('button')]
+            .find((el) => el.textContent.trim() === 'Delete');
+        if (!button) throw new Error('Delete timer button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(
+        `!document.body.innerText.includes(${JSON.stringify(timerTitle)})`,
+        'timer deleted',
+    );
+    await waitForCompletedRequest('DELETE', timerPath, deleteBefore, 'timer delete saved');
+
+    // Logout from the user menu clears the browser session.
+    await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
+    await waitForDialogContaining('User Actions', 'user menu dialog');
+    await evaluate(`document.querySelector('#logout-button').click()`);
+    await waitFor(
+        `location.pathname === '/login'
+            && !!document.querySelector('#email')
+            && !(JSON.parse(localStorage.getItem('store') ?? '{}').state?.token)`,
+        'logout returns to login',
+        20000,
+    );
 
     if (exceptions.length > 0) {
         throw new Error(`uncaught page exceptions: ${exceptions.join('; ')}`);
