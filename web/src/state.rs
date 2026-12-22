@@ -783,14 +783,64 @@ fn audio_cache_key(name: &str) -> String {
     format!("untamo-audio:{name}")
 }
 
-fn cached_audio_bytes(name: &str) -> Option<Vec<u8>> {
+const AUDIO_DB_OPEN: &str = "const db = await new Promise((resolve, reject) => { const req = indexedDB.open('untamo-audio', 1); req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks'); }; req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });";
+
+async fn audio_db_get(name: &str) -> Result<JsValue, JsValue> {
+    let function = js_sys::Function::new_with_args(
+        "name",
+        &format!(
+            "return (async () => {{ {AUDIO_DB_OPEN} const result = await new Promise((resolve, reject) => {{ const tx = db.transaction('tracks', 'readonly'); const req = tx.objectStore('tracks').get(name); req.onsuccess = () => resolve(req.result ? new Uint8Array(req.result) : null); req.onerror = () => reject(req.error); }}); db.close(); return result; }})()"
+        ),
+    );
+    let promise: js_sys::Promise = function
+        .call1(&JsValue::UNDEFINED, &JsValue::from_str(name))?
+        .dyn_into()?;
+    JsFuture::from(promise).await
+}
+
+async fn audio_db_put(name: &str, bytes: &[u8]) -> Result<(), JsValue> {
+    let function = js_sys::Function::new_with_args(
+        "name, bytes",
+        &format!(
+            "return (async () => {{ {AUDIO_DB_OPEN} await new Promise((resolve, reject) => {{ const tx = db.transaction('tracks', 'readwrite'); const req = tx.objectStore('tracks').put(bytes, name); req.onsuccess = () => resolve(); req.onerror = () => reject(req.error); }}); db.close(); }})()"
+        ),
+    );
+    let array = Uint8Array::from(bytes);
+    let promise: js_sys::Promise = function
+        .call2(&JsValue::UNDEFINED, &JsValue::from_str(name), &array.into())?
+        .dyn_into()?;
+    JsFuture::from(promise).await?;
+    Ok(())
+}
+
+async fn audio_db_clear() -> Result<(), JsValue> {
+    let function = js_sys::Function::new_with_args(
+        "",
+        "return (async () => { for (let i = localStorage.length - 1; i >= 0; i--) { const key = localStorage.key(i); if (key && key.startsWith('untamo-audio:')) localStorage.removeItem(key); } await new Promise((resolve) => { const req = indexedDB.deleteDatabase('untamo-audio'); req.onsuccess = req.onerror = req.onblocked = () => resolve(); }); })()",
+    );
+    let promise: js_sys::Promise = function.call0(&JsValue::UNDEFINED)?.dyn_into()?;
+    JsFuture::from(promise).await?;
+    Ok(())
+}
+
+async fn cached_audio_bytes(name: &str) -> Option<Vec<u8>> {
+    if let Ok(value) = audio_db_get(name).await
+        && !value.is_null()
+        && !value.is_undefined()
+        && let Ok(array) = value.dyn_into::<Uint8Array>()
+    {
+        return Some(array.to_vec());
+    }
     use base64::Engine as _;
     let storage = storage()?;
     let raw = storage.get_item(&audio_cache_key(name)).ok().flatten()?;
     base64::engine::general_purpose::STANDARD.decode(raw).ok()
 }
 
-fn cache_audio_bytes(name: &str, bytes: &[u8]) {
+async fn cache_audio_bytes(name: &str, bytes: &[u8]) {
+    if audio_db_put(name, bytes).await.is_ok() {
+        return;
+    }
     use base64::Engine as _;
     if let Some(storage) = storage() {
         let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -799,12 +849,12 @@ fn cache_audio_bytes(name: &str, bytes: &[u8]) {
 }
 
 async fn load_audio_bytes(client: &WebClient, name: &str) -> Vec<u8> {
-    if let Some(bytes) = cached_audio_bytes(name) {
+    if let Some(bytes) = cached_audio_bytes(name).await {
         return bytes;
     }
     match client.audio_file_wav(name).await {
         Ok(bytes) => {
-            cache_audio_bytes(name, &bytes);
+            cache_audio_bytes(name, &bytes).await;
             bytes
         }
         Err(_) => Vec::new(),
@@ -1478,6 +1528,9 @@ impl Store {
         self.disconnect_action_socket();
         ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
         worker_message("untamo-signout", None, None);
+        spawn_local(async {
+            let _ = audio_db_clear().await;
+        });
         self.data.update(|data| {
             data.state.user = UserInfo::default();
             data.state.token.clear();
@@ -1660,6 +1713,7 @@ impl Store {
             store.modal.set(None);
             store.disconnect_action_socket();
             worker_message("untamo-signout", None, None);
+            let _ = audio_db_clear().await;
             stop_audio();
             persist(store);
             store.navigate(Route::Login);

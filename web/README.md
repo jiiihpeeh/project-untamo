@@ -74,7 +74,9 @@ push wake-ups only refresh/cache state.
 
 Clock sliders and the infinite hour ruler support mouse drag, touch drag, and
 wheel input; alarm cards toggle their action row on tap/click for touch devices
-in addition to hover on desktop.
+in addition to hover on desktop. Downloaded alarm tunes are cached in the
+IndexedDB `untamo-audio` database (with legacy localStorage fallback) and
+cleared on logout.
 
 See `../docs/LEPTOS_FRONTEND_TODO.md` for remaining polish/verification items
 (reference screenshots, mobile layout pass, retiring the legacy TypeScript
