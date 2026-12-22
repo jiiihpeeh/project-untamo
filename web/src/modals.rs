@@ -853,14 +853,18 @@ fn clock_arc_path(start_angle: f64, mut end_angle: f64) -> String {
     )
 }
 
-fn clock_event_value(ev: &web_sys::MouseEvent) -> Option<f64> {
-    let target = ev.current_target()?;
+fn clock_event_value_at(
+    target: Option<web_sys::EventTarget>,
+    client_x: f64,
+    client_y: f64,
+) -> Option<f64> {
+    let target = target?;
     let element = target.dyn_into::<web_sys::Element>().ok()?;
     let rect = element.get_bounding_client_rect();
     let width = rect.width().max(1.0);
     let height = rect.height().max(1.0);
-    let x = (ev.client_x() as f64 - rect.left()) * (CLOCK_SLIDER_SIZE / width);
-    let y = (ev.client_y() as f64 - rect.top()) * (CLOCK_SLIDER_SIZE / height);
+    let x = (client_x - rect.left()) * (CLOCK_SLIDER_SIZE / width);
+    let y = (client_y - rect.top()) * (CLOCK_SLIDER_SIZE / height);
     let dx = x - CLOCK_SLIDER_SIZE / 2.0;
     let dy = CLOCK_SLIDER_SIZE / 2.0 - y;
     let mut theta = dy.atan2(dx);
@@ -871,6 +875,26 @@ fn clock_event_value(ev: &web_sys::MouseEvent) -> Option<f64> {
     let reversed = if degree == 0.0 { 0.0 } else { 360.0 - degree };
     let angle = (270.0 + reversed).rem_euclid(360.0);
     Some((angle / 360.0 * 100.0).clamp(0.0, 100.0))
+}
+
+fn clock_event_value(ev: &web_sys::MouseEvent) -> Option<f64> {
+    clock_event_value_at(
+        ev.current_target(),
+        ev.client_x() as f64,
+        ev.client_y() as f64,
+    )
+}
+
+fn clock_touch_value(ev: &web_sys::TouchEvent) -> Option<f64> {
+    let touch = ev
+        .touches()
+        .get(0)
+        .or_else(|| ev.changed_touches().get(0))?;
+    clock_event_value_at(
+        ev.current_target(),
+        touch.client_x() as f64,
+        touch.client_y() as f64,
+    )
 }
 
 #[component]
@@ -912,6 +936,25 @@ fn ClockCircularSlider(
             }
         }
     };
+    let on_touchstart = move |ev: web_sys::TouchEvent| {
+        ev.prevent_default();
+        dragging.set(true);
+        if let Some(next) = clock_touch_value(&ev) {
+            on_change.run(next);
+        }
+    };
+    let on_touchmove = move |ev: web_sys::TouchEvent| {
+        if dragging.get_untracked() {
+            ev.prevent_default();
+            if let Some(next) = clock_touch_value(&ev) {
+                on_change.run(next);
+            }
+        }
+    };
+    let on_touchend = move |ev: web_sys::TouchEvent| {
+        ev.prevent_default();
+        dragging.set(false);
+    };
     let on_wheel = move |ev: web_sys::WheelEvent| {
         ev.prevent_default();
         let delta = if ev.delta_y() != 0.0 {
@@ -936,6 +979,10 @@ fn ClockCircularSlider(
             on:mouseup=move |_| dragging.set(false)
             on:mouseleave=move |_| dragging.set(false)
             on:mouseenter=on_mouseenter
+            on:touchstart=on_touchstart
+            on:touchmove=on_touchmove
+            on:touchend=on_touchend
+            on:touchcancel=on_touchend
             on:wheel=on_wheel>
             <path d=background_path fill=arc_background_color />
             <path d=active_path fill=arc_color />
@@ -1072,13 +1119,25 @@ fn TimePickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
 const HOUR_RULER_WIDTH: f64 = 236.0;
 const HOUR_RULER_STEP: f64 = 26.0;
 
-fn hour_ruler_offset(ev: &web_sys::MouseEvent) -> Option<f64> {
-    let target = ev.current_target()?;
+fn hour_ruler_offset_at(target: Option<web_sys::EventTarget>, client_x: f64) -> Option<f64> {
+    let target = target?;
     let element = target.dyn_into::<web_sys::Element>().ok()?;
     let rect = element.get_bounding_client_rect();
     let width = rect.width().max(1.0);
-    let x = (ev.client_x() as f64 - rect.left()) * (HOUR_RULER_WIDTH / width);
+    let x = (client_x - rect.left()) * (HOUR_RULER_WIDTH / width);
     Some(x - HOUR_RULER_WIDTH / 2.0)
+}
+
+fn hour_ruler_offset(ev: &web_sys::MouseEvent) -> Option<f64> {
+    hour_ruler_offset_at(ev.current_target(), ev.client_x() as f64)
+}
+
+fn hour_ruler_touch_offset(ev: &web_sys::TouchEvent) -> Option<f64> {
+    let touch = ev
+        .touches()
+        .get(0)
+        .or_else(|| ev.changed_touches().get(0))?;
+    hour_ruler_offset_at(ev.current_target(), touch.client_x() as f64)
 }
 
 fn apply_timer_digit(
@@ -1142,6 +1201,39 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
             value.update(|v| *v = v.round().max(0.0));
         }
     };
+    let on_touchstart = move |ev: web_sys::TouchEvent| {
+        ev.prevent_default();
+        dragging.set(true);
+        let touch = ev.touches().get(0).or_else(|| ev.changed_touches().get(0));
+        if let Some(touch) = touch {
+            last_x.set(touch.client_x() as f64);
+        }
+        if let Some(offset) = hour_ruler_touch_offset(&ev) {
+            value.update(|v| *v = (*v + offset / HOUR_RULER_STEP).max(0.0).round());
+        }
+    };
+    let on_touchmove = move |ev: web_sys::TouchEvent| {
+        if !dragging.get_untracked() {
+            return;
+        }
+        ev.prevent_default();
+        let Some(touch) = ev.touches().get(0).or_else(|| ev.changed_touches().get(0)) else {
+            return;
+        };
+        let x = touch.client_x() as f64;
+        let delta = x - last_x.get_untracked();
+        last_x.set(x);
+        if delta != 0.0 {
+            value.update(|v| *v = (*v - delta / HOUR_RULER_STEP).max(0.0));
+        }
+    };
+    let on_touchend = move |ev: web_sys::TouchEvent| {
+        ev.prevent_default();
+        if dragging.get_untracked() {
+            dragging.set(false);
+            value.update(|v| *v = v.round().max(0.0));
+        }
+    };
     let on_wheel = move |ev: web_sys::WheelEvent| {
         ev.prevent_default();
         let delta = if ev.delta_y() != 0.0 {
@@ -1191,6 +1283,10 @@ fn InfiniteHourRuler(value: RwSignal<f64>) -> impl IntoView {
             on:mousemove=on_mousemove
             on:mouseup=on_mouseup
             on:mouseleave=on_mouseleave
+            on:touchstart=on_touchstart
+            on:touchmove=on_touchmove
+            on:touchend=on_touchend
+            on:touchcancel=on_touchend
             on:wheel=on_wheel>
             <rect x="0" y="0" width="236" height="68" rx="8" fill="var(--color-base-200)" />
             <rect class="ruler-band" x="101" y="10" width="34" height="48" rx="6" />

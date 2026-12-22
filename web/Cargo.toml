@@ -26,7 +26,8 @@ web-sys = { version = "=0.3.107", features = [
   "HtmlOptionElement", "EventSource", "CustomEvent", "HtmlMediaElement",
   "HtmlVideoElement", "MediaStream", "MediaStreamTrack", "MediaDevices",
   "MediaStreamConstraints", "Notification", "NotificationOptions",
-  "NotificationPermission", "TouchEvent", "ServiceWorkerContainer",
+  "NotificationPermission", "TouchEvent", "Touch", "TouchList",
+  "ServiceWorkerContainer",
   "ServiceWorkerRegistration", "ServiceWorker", "PushManager",
   "PushSubscription", "PushSubscriptionOptionsInit", "CacheStorage", "Cache",
 ] }

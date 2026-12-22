@@ -161,6 +161,7 @@ impl UntamoApp {
     }
 
     pub(crate) fn finish_turn_off(&mut self, _ctx: &Context) {
+        crate::platform::android_haptic_feedback();
         if let Some(id) = self.ringing_alarm.clone() {
             self.reset_snooze_for_alarm(&id);
         }
@@ -428,6 +429,7 @@ impl UntamoApp {
             } else if let Some(started) = self.play_press_start.take()
                 && now - started >= self.state.snooze_press
             {
+                crate::platform::android_haptic_feedback();
                 self.snooze_current_alarm(&ctx);
                 return;
             }
@@ -476,6 +478,7 @@ impl UntamoApp {
                     if trimmed.is_empty() {
                         self.task.status = None;
                     } else if trimmed.parse::<i32>().ok() == Some(calc.result) {
+                        crate::platform::android_haptic_feedback();
                         self.task.status = Some(true);
                         self.task.solved_until = Some(now + 400);
                     } else {
@@ -509,6 +512,7 @@ impl UntamoApp {
                     } else if let Some(started) = self.task.press_start.take()
                         && now - started >= self.state.snooze_press
                     {
+                        crate::platform::android_haptic_feedback();
                         self.snooze_current_alarm(ctx);
                     }
                 }

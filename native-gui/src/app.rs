@@ -2840,15 +2840,11 @@ impl UntamoApp {
         if !self.state.token.is_empty() {
             let now = Local::now().timestamp_millis();
             match self.session {
-                SessionStatus::Unknown
-                    if now - self.last_session_retry_ms >= 30_000 =>
-                {
+                SessionStatus::Unknown if now - self.last_session_retry_ms >= 30_000 => {
                     self.last_session_retry_ms = now;
                     self.spawn_validate_session();
                 }
-                SessionStatus::Valid
-                    if now - self.last_background_sync_ms >= 5 * 60 * 1000 =>
-                {
+                SessionStatus::Valid if now - self.last_background_sync_ms >= 5 * 60 * 1000 => {
                     self.last_background_sync_ms = now;
                     self.spawn_update();
                     self.spawn_web_colors();

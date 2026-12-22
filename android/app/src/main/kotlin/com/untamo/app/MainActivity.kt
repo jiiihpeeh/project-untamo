@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -157,6 +158,18 @@ class MainActivity : GameActivity() {
         super.onResume()
         PushManager.emitStatus(applicationContext)
         emitPermissionStatus()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Persisted Rust state is saved on every mutation; re-sync the native
+        // alarm plan and periodic baseline job when the UI backgrounds.
+        AlarmScheduler.sync(this)
+        BaselineSync.ensureScheduled(this)
+    }
+
+    fun hapticFeedback() {
+        window.decorView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
     }
 
     override fun onNewIntent(intent: Intent) {

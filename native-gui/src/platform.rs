@@ -103,6 +103,7 @@ mod android {
         zoom: None,
     });
     static QR_PREVIEW_RECT: Mutex<Option<(f32, f32, f32, f32)>> = Mutex::new(None);
+    static LAST_IME_HEIGHT: AtomicU32 = AtomicU32::new(0);
 
     static TOP: AtomicU32 = AtomicU32::new(0);
     static BOTTOM: AtomicU32 = AtomicU32::new(0);
@@ -425,6 +426,10 @@ mod android {
                 tracing::warn!("{method} failed: {err:?}");
             }
         }));
+    }
+
+    pub(super) fn haptic_feedback() {
+        call_activity_no_args("hapticFeedback");
     }
 
     pub(super) fn save_export_file(
@@ -994,6 +999,14 @@ mod android {
         password: bool,
     ) {
         let id_value = id.value();
+        let ime_height = system_insets().ime;
+        let previous_ime_height =
+            f32::from_bits(LAST_IME_HEIGHT.swap(ime_height.max(0.0).to_bits(), Ordering::Relaxed));
+        if response.gained_focus()
+            || (response.has_focus() && ime_height > previous_ime_height + 1.0)
+        {
+            response.scroll_to_me(Some(egui::Align::Center));
+        }
         if response.gained_focus() {
             IME_ACTIVE_ID.store(id_value, Ordering::Relaxed);
             if let Ok(mut pending) = IME_PENDING.lock() {
@@ -1181,6 +1194,11 @@ pub fn take_back_request() -> bool {
 pub fn move_task_to_back() {
     #[cfg(target_os = "android")]
     android::move_task_to_back();
+}
+
+pub fn android_haptic_feedback() {
+    #[cfg(target_os = "android")]
+    android::haptic_feedback();
 }
 
 pub fn android_audio_play(track: &str, bytes: &[u8], volume: f32, repeat: bool) {

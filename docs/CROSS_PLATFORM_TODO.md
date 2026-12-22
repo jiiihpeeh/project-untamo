@@ -84,6 +84,9 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 - [x] Web: finish the circular drag/wheel time picker. Added wheel adjustment
       to `ClockCircularSlider` with per-field steps (hours/minutes/seconds) for
       both alarm time and timer pickers.
+- [x] Web: add touch drag support to the circular clock sliders and infinite
+      hour ruler (`touchstart`/`touchmove`/`touchend`, `touch-action: none`) in
+      addition to mouse drag and wheel.
 - [ ] Web: mobile/touch layout pass and final alarm-card hover/popover parity
       review.
 - [ ] Web: improve QR camera fallback messaging for browsers without
@@ -93,9 +96,11 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       frontend and retire `old_experiments/front/` after signoff.
 - [ ] Desktop: complete the manual/pixel comparison pass against the TS
       reference baseline and document accepted font/rendering tolerances.
-- [ ] Android: finish IME done/next actions, scroll-focused-input-into-view,
-      rotation/theme recreation testing, explicit pause-state flush, and haptics
-      on snooze/task completion.
+- [x] Android: scroll the focused text field into view when the IME opens or
+      focus changes; explicit `onPause` alarm-plan/baseline-sync refresh; haptic
+      feedback on snooze/task-solve/turn-off completion.
+- [ ] Android: finish IME done/next action wiring and rotation/theme recreation
+      testing.
 - [ ] Android: optional Keystore encryption for session token fields and
       MediaSession playback controls.
 - [ ] Accessibility pass: AccessKit labels, focus order, keyboard/Escape/Enter
