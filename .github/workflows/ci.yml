@@ -62,12 +62,17 @@ jobs:
       - run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
         working-directory: web
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo install geckodriver --version 0.37.1 --locked
       - run: cargo fetch
         working-directory: web
       - run: cargo fetch
         working-directory: tools/js-minifier
       - run: cargo test
         working-directory: tools/js-minifier
+      - run: cargo test --offline --target wasm32-unknown-unknown
+        working-directory: web
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
       - run: node --check assets/sw.js
         working-directory: web
       - run: PROFILE=release ./build.sh

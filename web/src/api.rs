@@ -840,6 +840,101 @@ pub async fn check_password_strength(
     Err(last_error.unwrap_or_else(|| ApiError::network("Password check failed")))
 }
 
+#[cfg(test)]
+mod wasm_tests {
+    use super::*;
+    use serde_json::json;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn cbor_and_json_content_helpers_roundtrip_on_wasm() {
+        assert_eq!(
+            media_type("Application/CBOR; charset=utf-8"),
+            CBOR_MEDIA_TYPE
+        );
+        assert!(is_cbor_content_type(Some("application/cbor")));
+        assert!(is_json_content_type(Some(
+            "application/json; charset=utf-8"
+        )));
+        assert!(is_json_content_type(Some("application/problem+json")));
+        assert_eq!(response_format_label(Some("application/cbor")), "cbor");
+        assert_eq!(response_format_label(Some("application/json")), "json");
+        assert_eq!(response_format_label(None), "raw");
+
+        let value = json!({
+            "id": "alarm-1",
+            "time": [7, 30],
+            "devices": ["dev-1"],
+            "active": true,
+        });
+        let encoded = encode_cbor(&value).expect("encode CBOR");
+        let decoded: serde_json::Value = decode_cbor(&encoded).expect("decode CBOR");
+        assert_eq!(decoded, value);
+
+        assert_eq!(
+            decode_error_message(Some("application/cbor"), &encoded_error("Session expired")),
+            Some("Session expired".to_owned())
+        );
+        assert_eq!(
+            decode_error_message(Some("application/json"), br#"{"message":"Bad request"}"#),
+            Some("Bad request".to_owned())
+        );
+    }
+
+    fn encoded_error(message: &str) -> Vec<u8> {
+        let mut out = Vec::new();
+        ciborium::into_writer(&json!({ "message": message }), &mut out).expect("encode error");
+        out
+    }
+
+    #[wasm_bindgen_test]
+    fn model_and_domain_helpers_work_on_wasm() {
+        use untamo_core::domain::alarm_time::{
+            format_remaining_clock, next_alarm_daily, time_to_units,
+        };
+        use untamo_core::domain::formatting::{
+            h24_to_h12, stringify_date_arr, stringify_time, time24h_to_time12h,
+        };
+        use untamo_core::models::{Alarm, AlarmCases, Device, DeviceType};
+
+        assert_eq!(h24_to_h12(0), 12);
+        assert_eq!(h24_to_h12(13), 1);
+        assert_eq!(time24h_to_time12h([19, 10]), ([7, 10], "PM"));
+        assert_eq!(stringify_time([7, 5]), "07:05");
+        assert_eq!(stringify_date_arr([2099, 1, 2]), "2099-01-02");
+        assert_eq!(format_remaining_clock(3661), "01:01:01");
+        assert_eq!(time_to_units(3661).hours, 1);
+
+        let alarm = Alarm {
+            id: "a1".to_owned(),
+            occurrence: AlarmCases::Daily,
+            time: [7, 30],
+            weekdays: 0,
+            date: [0, 0, 0],
+            label: "Wake".to_owned(),
+            devices: vec!["d1".to_owned()],
+            snooze: vec![0],
+            tune: "rooster".to_owned(),
+            active: true,
+            modified: 0,
+            fingerprint: String::new(),
+            close_task: false,
+            offline: false,
+        };
+        let next = next_alarm_daily([7, 30], chrono::Local::now());
+        assert!(next.timestamp() > chrono::Local::now().timestamp());
+        let device = Device {
+            id: "d1".to_owned(),
+            device_name: "Phone".to_owned(),
+            device_type: DeviceType::Phone,
+        };
+        let roundtrip: Device =
+            serde_json::from_str(&serde_json::to_string(&device).unwrap()).unwrap();
+        assert_eq!(roundtrip.device_name, "Phone");
+        assert_eq!(alarm.time, [7, 30]);
+    }
+}
+
 async fn attempt_check_password(
     base: &str,
     request: &RegisterRequest,

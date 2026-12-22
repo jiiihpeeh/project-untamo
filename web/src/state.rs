@@ -861,6 +861,48 @@ async fn load_audio_bytes(client: &WebClient, name: &str) -> Vec<u8> {
     }
 }
 
+#[cfg(test)]
+mod wasm_tests {
+    use super::*;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn local_storage_state_roundtrips_on_wasm() {
+        let mut state = WebState::default();
+        state.token = "wasm-token".to_owned();
+        state.address = "https://example.test".to_owned();
+        let envelope = StoredEnvelope { state, version: 0 };
+        storage()
+            .expect("localStorage")
+            .set_item("store", &serde_json::to_string(&envelope).unwrap())
+            .unwrap();
+        storage()
+            .expect("localStorage")
+            .set_item("ui-theme", "dark")
+            .unwrap();
+        let loaded = load_state();
+        assert_eq!(loaded.token, "wasm-token");
+        assert_eq!(loaded.address, "https://example.test");
+        assert_eq!(loaded.color_mode, ColorMode::Dark);
+        let storage = storage().expect("localStorage");
+        let _ = storage.remove_item("store");
+        let _ = storage.remove_item("ui-theme");
+    }
+
+    #[wasm_bindgen_test]
+    async fn audio_cache_roundtrips_in_indexeddb() {
+        let _ = audio_db_clear().await;
+        assert!(cached_audio_bytes("wasm-test-tune").await.is_none());
+        cache_audio_bytes("wasm-test-tune", b"tune-bytes").await;
+        assert_eq!(
+            cached_audio_bytes("wasm-test-tune").await,
+            Some(b"tune-bytes".to_vec())
+        );
+        audio_db_clear().await.expect("clear audio cache");
+        assert!(cached_audio_bytes("wasm-test-tune").await.is_none());
+    }
+}
+
 fn next_due_ms(alarm: &Alarm, now: i64) -> Option<i64> {
     let snoozer = if alarm.snooze.is_empty() {
         None

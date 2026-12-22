@@ -102,9 +102,9 @@ Remaining work / follow-up:
   without it show the manual payload fallback message.
 - Full reference screenshot comparison, update `native-gui/tests/reference/capture.mjs`
   to the Leptos build, and retire `old_experiments/front/` after signoff.
-- `wasm-bindgen-test` browser tests and a scripted CBOR/JSON E2E matrix remain
-  to be added to CI; current verification is manual/headless Chromium plus CI
-  wasm fmt/clippy/build/minifier checks.
+- A scripted CBOR/JSON E2E matrix remains to be added to CI; current
+  verification is manual/headless Chromium plus CI wasm fmt/clippy/tests/build/
+  minifier checks.
 - Optional: KaTeX if task expressions grow beyond simple arithmetic.
 
 ## Goals
@@ -266,8 +266,10 @@ DaisyUI, zustand-style stores, react-router-like custom router).
       native.
 - [x] Add browser storage abstraction (localStorage/IndexedDB) preserving the
       TS `localforage` keys/state schema enough for session restore/audio cache.
-- [ ] Add `wasm-bindgen-test`/unit tests for CBOR/JSON transport, fallback,
-      model round-trips, alarm-time/domain parity, and storage adapters.
+- [x] Add `wasm-bindgen-test` tests for CBOR/JSON transport helpers,
+      content-type/error decoding, model/domain helpers, localStorage state
+      round-trip, and IndexedDB audio-cache round-trip/clear (headless Firefox
+      via `wasm-bindgen-test-runner`; wired into CI).
 - [x] Add dev-build wire logging in browser console (target/prefix `wire`).
 
 ### Phase 2 — Leptos app shell, router, stores, UI primitives
@@ -356,8 +358,8 @@ DaisyUI, zustand-style stores, react-router-like custom router).
 
 ### Phase 8 — Verification and cleanup
 - [x] Run `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`
-      for backend/core/web/native (CI workflow enforces these plus tests and
-      release builds); `wasm-bindgen-test` browser tests remain open above.
+      for backend/core/web/native (CI workflow enforces these plus tests,
+      wasm-bindgen browser tests, and release builds).
 - [x] Puppeteer/browser E2E matrix against a temporary `backend`:
       login/session restore, register/activation/reset, devices/QR, alarms CRUD/
       offline/toggle/editor/time/date/weekdays, watcher/play alarm/task/snooze,

@@ -23,6 +23,9 @@ use crate::state::{
     Modal, Route, Store, ToastKind, alarm_time_label, format_countdown, init_browser_navigation,
 };
 
+#[cfg(test)]
+wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
+
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     #[cfg(debug_assertions)]

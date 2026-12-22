@@ -147,8 +147,10 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 - [ ] Add integration tests against a temporary `backend` instance covering all
       REST endpoints, auth/activation/reset/QR, offline alarms, two-session WS
       sync, audio downloads, admin/owner flows, and push config/subscription.
-- [ ] Add `wasm-bindgen` tests for CBOR/JSON transport and fallback, model
-      round-trips, alarm-time/domain parity, and browser storage adapters.
+- [x] Add `wasm-bindgen` tests for CBOR/JSON transport helpers/content-type
+      decoding, model round-trips, alarm-time/domain helpers, localStorage state
+      persistence, and IndexedDB audio cache round-trip/clear (4 tests run in
+      headless Firefox via `wasm-bindgen-test-runner`; wired into CI).
 - [ ] Add the web E2E matrix for both CBOR and forced JSON fallback: auth,
       devices/QR, alarm CRUD/offline/toggle/editor, watcher/play-alarm/task/
       snooze, settings/colors, profile/admin/owner, notifications, audio, and WS.

@@ -11,6 +11,14 @@ cd web
 PROFILE=release ./build.sh # optimized WASM -> web/dist
 ```
 
+Browser tests (CBOR/content helpers, model/domain helpers, localStorage state,
+and IndexedDB audio cache) run in headless Firefox via `wasm-bindgen-test`:
+
+```sh
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test --target wasm32-unknown-unknown
+```
+
 The build uses `wasm-bindgen` (matching the pinned `wasm-bindgen` crate
 version) and copies `index.html`, `style.css`, `extra.css`, fonts, logo/favicon,
 `assets/emoji-data.cbor`, and `pkg/untamo_web.js` + `pkg/untamo_web_bg.wasm` into
