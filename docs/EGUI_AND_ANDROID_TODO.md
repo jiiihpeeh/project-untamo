@@ -1127,7 +1127,10 @@ Android when logged in (record in `PARITY.md`).
       host `backend`. [ ] Tighten to network security config + HTTPS warning.
 - [x] Storage bridge: `AndroidApp::internal_data_path` → `files/untamo-egui/`
       state + audio cache; persistence verified across force-stop/restart;
-      [ ] optional Keystore encryption for token fields.
+      session token fields in `state.json` (`token`, `ws_token`, `ws_pair`) are
+      encrypted with Android Keystore AES-GCM via `StateSecretBox`/`JNI_OnLoad`
+      (legacy plaintext state is still read and falls back to plaintext if the
+      codec is unavailable).
 - [x] QR scanner: runtime `CAMERA` permission via
       `ActivityResultContracts.RequestPermission`; Android uses a native CameraX
       `PreviewView` overlay inside the QR login modal preview rect plus

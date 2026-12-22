@@ -117,7 +117,11 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 - [x] Android: MediaSession playback controls via Media3 `MediaSession` and
       `MediaStyleNotificationHelper.MediaStyle` on the foreground playback
       notification (system media controls/lockscreen).
-- [ ] Android: optional Keystore encryption for session token fields.
+- [x] Android: Keystore-backed encryption for session token fields
+      (`token`, `ws_token`, `ws_pair`) in `state.json` via `StateSecretBox`
+      AES-GCM and a `JNI_OnLoad`-registered core storage codec; legacy
+      plaintext state remains readable and falls back to plaintext if the
+      Keystore codec is unavailable.
 - [x] Web accessibility basics: all modals expose `role="dialog"
       aria-modal="true"`, toast host is an `aria-live="polite"` status region,
       and Escape closes the top modal or alarm popover.

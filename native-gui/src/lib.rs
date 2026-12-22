@@ -12,6 +12,16 @@ mod kittest_tests;
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(
+    vm: *mut jni::sys::JavaVM,
+    _reserved: *mut core::ffi::c_void,
+) -> jni::sys::jint {
+    platform::init_android_state_crypto(vm);
+    jni::sys::JNI_VERSION_1_6
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
 pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     app::run_android(app);
 }
