@@ -1304,7 +1304,7 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8)
     on_cleanup(move || key_handle.remove());
     view! {
         <div class="modal modal-open" style="z-index: 1020;">
-            <div class="modal-box clock-modal">
+            <div class="modal-box clock-modal timer-picker-modal">
                 <div class="clock-modal-header">
                     "Set Timer"
                     <button type="button" class="clock-modal-close" aria-label="Close" title="Close"
@@ -1314,9 +1314,9 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8)
                     ev.prevent_default();
                     digits.set(String::new());
                 }>
-                    <div class="flex flex-col items-center gap-1 mb-3">
-                        <span class="text-xs opacity-60">"Hours"</span>
-                        <div class="flex items-center justify-center gap-3">
+                    <div class="timer-hours">
+                        <span class="timer-hours-label">"Hours"</span>
+                        <div class="timer-hour-row">
                             <button type="button"
                                 class=move || if focus.get() == 0 {
                                     "clock-value clock-value-button active"
@@ -1430,14 +1430,13 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8)
                             </tr>
                         </tbody>
                     </table>
-                    <div class="text-xs opacity-60 text-center mt-2">
+                    <div class="timer-hint">
                         "Type digits or numpad · Tab switches field · Enter confirms"
                     </div>
                 </div>
                 <div class="clock-modal-footer">
-                    <button type="button" class="btn btn-primary" style="margin-right: 12px;"
-                        on:click=move |_| accept.run(())>"OK"</button>
                     <button type="button" class="btn btn-ghost" on:click=move |_| close.run(())>"Cancel"</button>
+                    <button type="button" class="btn btn-primary" on:click=move |_| accept.run(())>"OK"</button>
                 </div>
             </div>
             <div class="modal-backdrop" on:click=move |_| close.run(())></div>
@@ -2225,11 +2224,10 @@ fn AboutModal() -> impl IntoView {
                 <h3 class="font-bold text-lg mb-4">"About Untamo"</h3>
                 <div class="py-2">
                     <span>"This project aims to implement a cross device alarm clock with synchronization capabilities."</span>
-                    <a class="btn btn-outline btn-sm w-full mt-4"
+                    <a class="btn btn-outline btn-sm mt-4 about-github-link"
                         href="https://github.com/jiiihpeeh/project-untamo"
                         target="_blank" rel="noopener noreferrer"
-                        aria-label="Open GitHub repository" title="GitHub Repository"
-                        style="display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem;">
+                        aria-label="Open GitHub repository" title="GitHub Repository">
                         <LucideIcon icon=Icon::Github size=16 />
                         <span>"GitHub Repository"</span>
                     </a>

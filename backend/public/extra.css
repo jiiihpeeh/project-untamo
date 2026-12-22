@@ -552,7 +552,7 @@ body.dark {
   padding: 2px 4px;
   border-radius: 4px;
   cursor: pointer;
-  font: inherit;
+  font-family: inherit;
 }
 .clock-value-button:hover {
   background-color: var(--color-base-200);
@@ -560,6 +560,119 @@ body.dark {
 .clock-value-button.active {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
+}
+
+/* Set Timer picker layout matching the native egui modal. */
+.modal-box.clock-modal.timer-picker-modal {
+  width: min(448px, 92vw);
+  max-width: min(448px, 92vw);
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+.timer-picker-modal .clock-modal-header {
+  min-height: 32px;
+  padding: 24px 24px 0;
+  border-bottom: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.timer-picker-modal .clock-modal-close {
+  top: 24px;
+  right: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 1.5rem;
+}
+.timer-picker-modal .clock-modal-body {
+  padding: 10px 24px 0;
+}
+.timer-picker-modal .timer-hours {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.timer-picker-modal .timer-hours-label {
+  font-size: 0.75rem;
+  line-height: 1.25;
+  opacity: 0.6;
+}
+.timer-picker-modal .timer-hour-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.timer-picker-modal .clock-value {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.timer-picker-modal .clock-value-button {
+  padding: 3px 5px;
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.timer-picker-modal .clock-value-button.active {
+  outline: 1.5px solid var(--color-primary);
+  outline-offset: 1px;
+  border-radius: 5px;
+}
+.timer-picker-modal .clock-table {
+  width: 282px;
+  max-width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  margin: 0 auto;
+}
+.timer-picker-modal .clock-table td {
+  padding: 0;
+  text-align: left;
+}
+.timer-picker-modal .clock-table td:nth-child(1),
+.timer-picker-modal .clock-table td:nth-child(3) {
+  width: 125px;
+}
+.timer-picker-modal .clock-table td:nth-child(2) {
+  width: 32px;
+}
+.timer-picker-modal .clock-table tr:first-child td {
+  padding-bottom: 6px;
+}
+.timer-picker-modal .clock-stepper {
+  gap: 4px;
+  margin-left: 4px;
+}
+.timer-picker-modal .clock-arrow-btn {
+  width: 34px;
+  height: 24px;
+  padding: 0;
+  border-radius: 4px;
+}
+.timer-picker-modal .clock-arrow-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.timer-picker-modal .timer-hint {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  opacity: 0.6;
+}
+.timer-picker-modal .clock-modal-footer {
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 24px 24px;
+  border-top: 0;
 }
 
 /* Dropdown menus should not render menu items as default blue underlined links. */
@@ -1442,6 +1555,15 @@ body.dark {
     width: 2.4rem;
     padding-inline: 0;
   }
+}
+
+.about-github-link {
+  box-sizing: border-box;
+  display: inline-flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
 }
 
 .timer-finished-backdrop {
