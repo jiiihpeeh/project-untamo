@@ -110,10 +110,9 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       reference baseline and document accepted font/rendering tolerances.
 - [x] Android: scroll the focused text field into view when the IME opens or
       focus changes; explicit `onPause` alarm-plan/baseline-sync refresh; haptic
-      feedback on snooze/task-solve/turn-off completion; IME Done/dismiss now
-      surrenders field focus.
-- [ ] Android: finish IME Next action wiring and rotation/theme recreation
-      testing.
+      feedback on snooze/task-solve/turn-off completion; IME Next advances focus
+      and Done/dismiss surrenders focus.
+- [ ] Android: rotation/theme recreation testing on a device/emulator.
 - [x] Android: MediaSession playback controls via Media3 `MediaSession` and
       `MediaStyleNotificationHelper.MediaStyle` on the foreground playback
       notification (system media controls/lockscreen).

@@ -1119,7 +1119,11 @@ mod android {
                     });
                 }
                 if state.dismiss {
-                    ctx.memory_mut(|memory| memory.surrender_focus(id));
+                    if password {
+                        ctx.memory_mut(|memory| memory.surrender_focus(id));
+                    } else {
+                        ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::Next));
+                    }
                 }
                 ctx.request_repaint();
                 return;

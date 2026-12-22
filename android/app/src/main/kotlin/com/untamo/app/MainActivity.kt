@@ -390,7 +390,8 @@ class MainActivity : GameActivity() {
             } else {
                 InputType.TYPE_CLASS_TEXT
             }
-            setImeEditorInfoFields(inputType, EditorInfo.IME_ACTION_DONE, 0)
+            val imeAction = if (password) EditorInfo.IME_ACTION_DONE else EditorInfo.IME_ACTION_NEXT
+            setImeEditorInfoFields(inputType, imeAction, 0)
         }
         setTextInputState(State(text, selectionStart, selectionEnd, -1, -1))
     }
