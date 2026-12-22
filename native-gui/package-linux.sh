@@ -80,8 +80,9 @@ state file).
 The desktop build targets native Wayland and requires a Vulkan-capable wgpu
 adapter. Closing the window hides to the tray; alarms ring from the persisted
 snapshot even if the server is unreachable and survive suspend/resume and
-timezone/DST changes. Choosing Quit stops the process until the next login or
-manual launch.
+timezone/DST changes. Choosing Quit launches a detached background scheduler
+that keeps alarms/timers and periodic syncs running and relaunches the app when
+an alarm or timer is due; reopening the app stops the scheduler automatically.
 EOF
 
 cat > "$OUT_DIR/install.sh" <<'EOF'
