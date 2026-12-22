@@ -11,6 +11,7 @@ use crate::services::captcha_store::CaptchaStore;
 use crate::services::emailer;
 use crate::services::settings::Settings;
 use crate::services::ws_hub::WsHub;
+use crate::support::network::pairing_server_from_request;
 use crate::support::password::{hash_password, verify_password};
 use crate::support::strength::{check_edit_password, check_password_strength, check_registration_password};
 use crate::support::token::{
@@ -407,7 +408,8 @@ pub async fn get_qr_token(request: Request) -> Response {
             .await;
     }));
 
-    data(json!({ "qrToken": qr_token }))
+    let pairing_server = pairing_server_from_request(&request);
+    data(json!({ "qrToken": qr_token, "server": pairing_server }))
 }
 
 pub async fn activation_captcha(store: Inject<CaptchaStore>, request: Request) -> Response {

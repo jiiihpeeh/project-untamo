@@ -192,9 +192,19 @@ This environment does not touch `backend/.env`, the normal SQLite database, or
 another running server. Options after `--` (or after `cargo demo`): `--release`,
 `--debug`, `--reset` (recreate `.untamo-dev`), `--test-session` (print
 server/user/password/device/alarm info, then open the logged-in app and keep the
-backend alive until the app closes), and `--port PORT`. Running the egui binary
-itself with `--test-session` (for example `native-gui/target/debug/untamo
---test-session`) delegates to the same root launcher.
+backend alive until the app closes), `--lan` (bind the test backend on `0.0.0.0`
+so phone QR pairing on the local network works), and `--port PORT`. Running the
+egui binary itself with `--test-session` (for example
+`native-gui/target/debug/untamo --test-session`) delegates to the same root
+launcher.
+
+QR pairing payloads embed the app's server address, but when that address is a
+loopback host (`localhost`, `127.0.0.1`, `[::1]`, or the Android emulator alias
+`10.0.2.2`) the backend advertises the machine's LAN IPv4 address instead so a
+phone on the same network can connect. The backend must be reachable on that
+interface (`SERVER_HOST=0.0.0.0`, or `--lan` with the test session); set
+`UNTAMO_PAIRING_SERVER` to an explicit URL to override the advertised address
+(for example behind a LAN reverse proxy).
 
 ## Documentation
 

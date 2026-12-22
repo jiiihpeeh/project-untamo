@@ -142,6 +142,7 @@ impl UntamoApp {
     pub(crate) fn open_qr_pairing(&mut self) {
         self.qr.pair_open = true;
         self.qr.token.clear();
+        self.qr.pair_server.clear();
         self.qr.fetching = false;
         self.qr.last_fetch_ms = 0;
         self.qr.texture = None;
@@ -321,9 +322,14 @@ impl UntamoApp {
                             .color(p.muted_text()),
                     );
                 } else {
+                    let server = if self.qr.pair_server.trim().is_empty() {
+                        self.state.address.as_str()
+                    } else {
+                        self.qr.pair_server.trim()
+                    };
                     let payload = serde_json::json!({
                         "token": self.qr.token,
-                        "server": self.state.address,
+                        "server": server,
                     })
                     .to_string();
                     let needs_texture = self

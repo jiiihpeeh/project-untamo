@@ -1751,6 +1751,7 @@ impl UntamoApp {
                 match result {
                     Ok(response) => {
                         self.qr.token = response.qr_token;
+                        self.qr.pair_server = response.server;
                         self.qr.last_fetch_ms = Local::now().timestamp_millis();
                         self.qr.texture = None;
                     }

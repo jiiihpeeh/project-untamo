@@ -214,6 +214,8 @@ pub struct QrTokenRequest {
 pub struct QrTokenResponse {
     #[serde(rename = "qrToken", default)]
     pub qr_token: String,
+    #[serde(default)]
+    pub server: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

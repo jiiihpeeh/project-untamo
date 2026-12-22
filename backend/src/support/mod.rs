@@ -1,6 +1,7 @@
 use std::sync::LazyLock;
 
 pub mod captcha;
+pub mod network;
 pub mod password;
 pub mod strength;
 pub mod token;

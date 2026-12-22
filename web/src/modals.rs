@@ -3042,7 +3042,12 @@ fn QrPairingModal() -> impl IntoView {
         let client = store.client();
         spawn_local(async move {
             if let Ok(response) = client.qr_token().await {
-                let base = store.data.with_untracked(|data| data.state.address.clone());
+                let configured = store.data.with_untracked(|data| data.state.address.clone());
+                let base = if response.server.trim().is_empty() {
+                    configured
+                } else {
+                    response.server.trim().trim_end_matches('/').to_owned()
+                };
                 let value = format!(
                     "{{\"token\":\"{}\",\"server\":\"{}\"}}",
                     response.qr_token, base

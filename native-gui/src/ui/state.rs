@@ -538,6 +538,7 @@ pub struct QrUi {
     pub login_error: Option<String>,
     pub pair_open: bool,
     pub token: String,
+    pub pair_server: String,
     pub fetching: bool,
     pub last_fetch_ms: i64,
     pub texture: Option<(String, eframe::egui::TextureHandle)>,

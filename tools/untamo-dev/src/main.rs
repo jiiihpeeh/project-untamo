@@ -19,6 +19,7 @@ struct Options {
     release: bool,
     reset: bool,
     test_session: bool,
+    lan: bool,
     port: Option<u16>,
 }
 
@@ -28,6 +29,7 @@ impl Default for Options {
             release: !cfg!(debug_assertions),
             reset: false,
             test_session: false,
+            lan: false,
             port: None,
         }
     }
@@ -63,6 +65,7 @@ Options:
   --debug         Build/use debug backend and egui binaries (default)
   --reset         Delete and recreate .untamo-dev (database + app state)
   --test-session  Open the logged-in test session (prints server/user info first)
+  --lan           Bind the test backend on 0.0.0.0 so LAN QR pairing works
   --port PORT     Use a fixed localhost port instead of a free port
   -h, --help      Show this help"
 }
@@ -118,7 +121,7 @@ fn run() -> Result<(), String> {
 
     let port = match options.port {
         Some(port) => port,
-        None => free_local_port()?,
+        None => free_local_port(options.lan)?,
     };
     let db_path = env_dir.join("untamo.sqlite");
     let state_path = env_dir.join("state.json");
@@ -143,7 +146,10 @@ fn run() -> Result<(), String> {
         .env("APP_URL", &base_url)
         .env("LOG_CHANNEL", "stderr")
         .env("LOG_LEVEL", "info")
-        .env("SERVER_HOST", "127.0.0.1")
+        .env(
+            "SERVER_HOST",
+            if options.lan { "0.0.0.0" } else { "127.0.0.1" },
+        )
         .env("SERVER_PORT", port.to_string())
         .env("DB_CONNECTION", "sqlite")
         .env("DATABASE_URL", &db_url)
@@ -210,6 +216,7 @@ fn parse_args() -> Result<Options, String> {
             "--debug" => options.release = false,
             "--reset" => options.reset = true,
             "--test-session" | "--no-ui" => options.test_session = true,
+            "--lan" => options.lan = true,
             "--port" => {
                 let value = args
                     .next()
@@ -304,8 +311,9 @@ fn app_key(root: &Path) -> String {
     FALLBACK_APP_KEY.to_owned()
 }
 
-fn free_local_port() -> Result<u16, String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
+fn free_local_port(lan: bool) -> Result<u16, String> {
+    let host = if lan { "0.0.0.0" } else { "127.0.0.1" };
+    let listener = TcpListener::bind((host, 0))
         .map_err(|error| format!("failed to reserve a localhost port: {error}"))?;
     let port = listener
         .local_addr()
