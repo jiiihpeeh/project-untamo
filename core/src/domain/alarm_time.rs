@@ -226,6 +226,25 @@ pub fn time_to_units(time_seconds: i64) -> TimeUnits {
     }
 }
 
+/// Format a remaining duration for alarm-card hover text, omitting leading
+/// zero day/hour units (e.g. `1 days 01:01:01`, `01:01:01`, `02:05`).
+pub fn format_remaining_clock(time_seconds: i64) -> String {
+    let units = time_to_units(time_seconds);
+    if units.days > 0 {
+        format!(
+            "{} days {:02}:{:02}:{:02}",
+            units.days, units.hours, units.minutes, units.seconds
+        )
+    } else if units.hours > 0 {
+        format!(
+            "{:02}:{:02}:{:02}",
+            units.hours, units.minutes, units.seconds
+        )
+    } else {
+        format!("{:02}:{:02}", units.minutes, units.seconds)
+    }
+}
+
 pub fn weekday_continuation_days(days: u8) -> Vec<Vec<&'static str>> {
     let mut day_numbers: Vec<i32> = (0..7)
         .filter(|i| (days & (1 << i)) != 0)
@@ -351,6 +370,14 @@ mod tests {
         assert_eq!(units.hours, 1);
         assert_eq!(units.minutes, 1);
         assert_eq!(units.seconds, 1);
+    }
+
+    #[test]
+    fn remaining_clock_omits_leading_zero_units() {
+        assert_eq!(format_remaining_clock(90061), "1 days 01:01:01");
+        assert_eq!(format_remaining_clock(3661), "01:01:01");
+        assert_eq!(format_remaining_clock(125), "02:05");
+        assert_eq!(format_remaining_clock(0), "00:00");
     }
 
     #[test]

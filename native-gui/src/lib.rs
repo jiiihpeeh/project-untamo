@@ -4,6 +4,7 @@ pub mod audio;
 pub mod platform;
 pub mod push_bridge;
 pub mod qr_camera;
+pub mod qr_engine;
 pub mod ui;
 
 #[cfg(test)]

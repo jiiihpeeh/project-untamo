@@ -326,36 +326,22 @@ class AudioPlaybackService : Service() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_alarm)
-            .setContentTitle("Untamo alarm")
-            .setContentText(track)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setOngoing(true)
+        val builder = AlarmNotifications.baseBuilder(this, CHANNEL_ID, "Untamo alarm", track)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent)
         if (alarmId != null) {
-            val snoozeIntent = Intent(this, AlarmReceiver::class.java)
-                .setAction(AlarmScheduler.ACTION_ALARM_ACTION)
-                .putExtra(AlarmScheduler.EXTRA_ACTION, AlarmScheduler.ACTION_SNOOZE)
-                .putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
-            val snoozePendingIntent = PendingIntent.getBroadcast(
+            val snoozePendingIntent = AlarmNotifications.actionPendingIntent(
                 this,
+                AlarmScheduler.ACTION_SNOOZE,
+                alarmId,
                 NOTIFICATION_ID + 1,
-                snoozeIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val stopAlarmIntent = Intent(this, AlarmReceiver::class.java)
-                .setAction(AlarmScheduler.ACTION_ALARM_ACTION)
-                .putExtra(AlarmScheduler.EXTRA_ACTION, AlarmScheduler.ACTION_STOP)
-                .putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
-            val stopAlarmPendingIntent = PendingIntent.getBroadcast(
+            val stopAlarmPendingIntent = AlarmNotifications.actionPendingIntent(
                 this,
+                AlarmScheduler.ACTION_STOP,
+                alarmId,
                 NOTIFICATION_ID + 2,
-                stopAlarmIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             builder
                 .addAction(0, "Snooze", snoozePendingIntent)
@@ -370,9 +356,7 @@ class AudioPlaybackService : Service() {
             )
             builder.addAction(0, "Stop", stopPendingIntent)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        }
+        AlarmNotifications.applyForegroundBehavior(builder)
         return builder.build()
     }
 

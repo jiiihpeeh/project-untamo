@@ -1,3 +1,7 @@
+#![cfg_attr(target_os = "android", allow(dead_code))]
+// Android uses the native CameraX + Rust `qr_engine` scanner; the camera-rs
+// pipeline in this module is only exercised on desktop and test targets.
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,10 +17,6 @@ use crate::app::{AppEvent, EventSender};
 
 const PREVIEW_MAX_WIDTH: usize = 480;
 const SCAN_FPS: u32 = 15;
-/// `rqrr` grid detection is sensitive to module pixel size, so try a few
-/// resolutions around 720p. 1440p frames are still captured, and the preview
-/// zoom uses hardware zoom to make the QR larger in the captured frame.
-const QR_DECODE_DIMENSIONS: [usize; 4] = [1280, 1024, 896, 1600];
 pub(crate) const MIN_CAMERA_ZOOM: f32 = 1.0;
 pub(crate) const MAX_CAMERA_ZOOM: f32 = 4.0;
 /// Prefer the highest supported resolution up to a sensible 1440p cap so QR
@@ -756,12 +756,7 @@ fn apply_orientation(frame: RgbaFrame, orientation: Orientation) -> RgbaFrame {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct LumaFrame {
-    pub width: usize,
-    pub height: usize,
-    pub data: Vec<u8>,
-}
+pub(crate) use crate::qr_engine::LumaFrame;
 
 /// Extract grayscale pixels directly from the camera frame planes. This avoids
 /// converting a high-resolution frame to RGBA just to run QR detection.
@@ -1266,89 +1261,9 @@ pub(crate) fn preview_rgba_from_frame(
     Ok(apply_frame_orientation(preview, layout.orientation))
 }
 
-fn resized_luma(frame: &LumaFrame, max_dimension: usize) -> LumaFrame {
-    let longest = frame.width.max(frame.height);
-    if frame.width == 0 || frame.height == 0 || longest == max_dimension {
-        return frame.clone();
-    }
-    let scale = max_dimension as f32 / longest as f32;
-    let width = ((frame.width as f32 * scale).round() as usize).max(1);
-    let height = ((frame.height as f32 * scale).round() as usize).max(1);
-    let mut data = vec![0u8; width * height];
-    if width <= frame.width && height <= frame.height {
-        for y in 0..height {
-            let y0 = y * frame.height / height;
-            let y1 = (((y + 1) * frame.height) / height)
-                .max(y0 + 1)
-                .min(frame.height);
-            for x in 0..width {
-                let x0 = x * frame.width / width;
-                let x1 = (((x + 1) * frame.width) / width)
-                    .max(x0 + 1)
-                    .min(frame.width);
-                let mut sum = 0u32;
-                let mut count = 0u32;
-                for source_y in y0..y1 {
-                    let row = &frame.data[source_y * frame.width..];
-                    for &value in &row[x0..x1] {
-                        sum += u32::from(value);
-                        count += 1;
-                    }
-                }
-                data[y * width + x] = (sum / count.max(1)) as u8;
-            }
-        }
-    } else {
-        for y in 0..height {
-            let source_y = (y * frame.height / height).min(frame.height - 1);
-            let row = &frame.data[source_y * frame.width..];
-            for x in 0..width {
-                let source_x = (x * frame.width / width).min(frame.width - 1);
-                data[y * width + x] = row[source_x];
-            }
-        }
-    }
-    LumaFrame {
-        width,
-        height,
-        data,
-    }
-}
-
-pub(crate) fn decode_qr_luma_multiscale(frame: &LumaFrame) -> Option<String> {
-    let mut previous = (0usize, 0usize);
-    for target in QR_DECODE_DIMENSIONS {
-        let scaled = resized_luma(frame, target);
-        let dimensions = (scaled.width, scaled.height);
-        if dimensions == previous {
-            continue;
-        }
-        previous = dimensions;
-        if let Some(code) = decode_qr_luma(&scaled) {
-            return Some(code);
-        }
-    }
-    None
-}
-
-pub(crate) fn decode_qr_luma(frame: &LumaFrame) -> Option<String> {
-    if frame.width == 0 || frame.height == 0 || frame.data.len() < frame.width * frame.height {
-        return None;
-    }
-    let mut prepared =
-        rqrr::PreparedImage::prepare_from_greyscale(frame.width, frame.height, |x, y| {
-            frame.data[y * frame.width + x]
-        });
-    let grids = prepared.detect_grids();
-    for grid in grids {
-        if let Ok((_meta, content)) = grid.decode()
-            && !content.is_empty()
-        {
-            return Some(content);
-        }
-    }
-    None
-}
+pub(crate) use crate::qr_engine::decode_qr_luma_multiscale;
+#[cfg(test)]
+pub(crate) use crate::qr_engine::{decode_qr_luma, resized_luma};
 
 #[cfg(test)]
 pub(crate) fn decode_qr(frame: &RgbaFrame) -> Option<String> {

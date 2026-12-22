@@ -23,6 +23,8 @@ pub enum Icon {
     Globe,
     Cpu,
     LayoutGrid,
+    Users,
+    Server,
     Clock,
     Timer,
     Smile,
@@ -196,6 +198,24 @@ pub fn LucideIcon(icon: Icon, #[prop(optional, default = 16)] size: u32) -> impl
                 <rect width="7" height="7" x="14" y="3" rx="1" />
                 <rect width="7" height="7" x="14" y="14" rx="1" />
                 <rect width="7" height="7" x="3" y="14" rx="1" />
+            </svg>
+        }
+        .into_any(),
+        Icon::Users => view! {
+            <svg xmlns="http://www.w3.org/2000/svg" width=size.clone() height=size.clone() viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+        }
+        .into_any(),
+        Icon::Server => view! {
+            <svg xmlns="http://www.w3.org/2000/svg" width=size.clone() height=size.clone() viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="20" height="8" x="2" y="2" rx="2" ry="2" />
+                <rect width="20" height="8" x="2" y="14" rx="2" ry="2" />
+                <line x1="6" x2="6.01" y1="6" y2="6" />
+                <line x1="6" x2="6.01" y1="18" y2="18" />
             </svg>
         }
         .into_any(),

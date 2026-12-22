@@ -52,9 +52,6 @@ object AlarmScheduler {
         val snoozePressMs: Long,
     )
 
-    private fun stateFile(context: Context): File =
-        File(File(context.filesDir, "untamo-egui"), "state.json")
-
     fun firingAlarmId(context: Context): String? {
         val id = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_FIRING_ALARM_ID, null)
@@ -104,7 +101,7 @@ object AlarmScheduler {
             pendingResult?.finish()
             return
         }
-        val statePath = stateFile(appContext).absolutePath
+        val statePath = AppStateStore.statePath(appContext)
         actionExecutor.execute {
             try {
                 val resultJson = applyAlarmActionNative(statePath, action, alarmId)
@@ -146,7 +143,7 @@ object AlarmScheduler {
     }
 
     private fun computeNext(context: Context): ScheduledAlarm? {
-        val file = stateFile(context)
+        val file = AppStateStore.stateFile(context)
         if (!file.exists()) return null
         val stateJson = try {
             file.readText()
@@ -258,7 +255,7 @@ object AlarmScheduler {
 
     private fun readCachedTune(context: Context, tune: String): ByteArray? {
         val safeName = tune.replace('/', '_').replace("..", "")
-        val dir = File(File(context.filesDir, "untamo-egui"), "audio")
+        val dir = AppStateStore.audioDir(context)
         for (ext in listOf("opus", "wav", "flac")) {
             val file = File(dir, "$safeName.$ext")
             if (file.exists()) {
@@ -316,42 +313,29 @@ object AlarmScheduler {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val snoozeIntent = Intent(context, AlarmReceiver::class.java)
-            .setAction(ACTION_ALARM_ACTION)
-            .putExtra(EXTRA_ACTION, ACTION_SNOOZE)
-            .putExtra(EXTRA_ALARM_ID, alarmId)
-        val snoozePendingIntent = PendingIntent.getBroadcast(
+        val snoozePendingIntent = AlarmNotifications.actionPendingIntent(
             context,
+            ACTION_SNOOZE,
+            alarmId,
             REQUEST_ALARM_SNOOZE,
-            snoozeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val stopIntent = Intent(context, AlarmReceiver::class.java)
-            .setAction(ACTION_ALARM_ACTION)
-            .putExtra(EXTRA_ACTION, ACTION_STOP)
-            .putExtra(EXTRA_ALARM_ID, alarmId)
-        val stopPendingIntent = PendingIntent.getBroadcast(
+        val stopPendingIntent = AlarmNotifications.actionPendingIntent(
             context,
+            ACTION_STOP,
+            alarmId,
             REQUEST_ALARM_STOP,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_alarm)
-            .setContentTitle("Untamo alarm")
-            .setContentText(label)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
+        val builder = AlarmNotifications.baseBuilder(
+            context,
+            ALARM_CHANNEL_ID,
+            "Untamo alarm",
+            label,
+        )
             .setFullScreenIntent(fullScreenIntent, true)
             .setContentIntent(fullScreenIntent)
             .addAction(0, "Snooze", snoozePendingIntent)
             .addAction(0, "Stop", stopPendingIntent)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-        }
+        AlarmNotifications.applyForegroundBehavior(builder)
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.notify(FIRING_NOTIFICATION_ID, builder.build())
     }

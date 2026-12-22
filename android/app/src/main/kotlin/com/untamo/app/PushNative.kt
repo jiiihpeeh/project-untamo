@@ -1,13 +1,5 @@
 package com.untamo.app
 
-private object PushNativeLibraryLoader {
-    init {
-        System.loadLibrary("untamo_egui")
-    }
-}
-
-private val pushNativeLibrary = PushNativeLibraryLoader
-
 private external fun nativeRegisterPush(statePath: String, fcmToken: String): String
 private external fun nativeUpdateToken(
     endpointBase: String,
@@ -35,7 +27,7 @@ private external fun nativeSyncBaseline(statePath: String): String
 private external fun nativeOnPushStatus(statusJson: String)
 
 internal fun registerPushNative(statePath: String, fcmToken: String): String {
-    pushNativeLibrary
+    NativeLibrary.ensureLoaded()
     return nativeRegisterPush(statePath, fcmToken)
 }
 
@@ -46,7 +38,7 @@ internal fun updateTokenNative(
     secret: String,
     fcmToken: String,
 ): String {
-    pushNativeLibrary
+    NativeLibrary.ensureLoaded()
     return nativeUpdateToken(endpointBase, appId, uaid, secret, fcmToken)
 }
 
@@ -56,7 +48,7 @@ internal fun keepaliveNative(
     uaid: String,
     secret: String,
 ): String {
-    pushNativeLibrary
+    NativeLibrary.ensureLoaded()
     return nativeKeepalive(endpointBase, appId, uaid, secret)
 }
 
@@ -68,22 +60,22 @@ internal fun unregisterPushNative(
     secret: String,
     deleteBackend: Boolean,
 ): String {
-    pushNativeLibrary
+    NativeLibrary.ensureLoaded()
     return nativeUnregisterPush(statePath, endpointBase, appId, uaid, secret, deleteBackend)
 }
 
 internal fun syncFromPushNative(statePath: String): String {
-    pushNativeLibrary
+    NativeLibrary.ensureLoaded()
     return nativeSyncFromPush(statePath)
 }
 
 internal fun syncBaselineNative(statePath: String): String {
-    pushNativeLibrary
+    NativeLibrary.ensureLoaded()
     return nativeSyncBaseline(statePath)
 }
 
 internal fun emitPushStatusNative(statusJson: String) {
-    pushNativeLibrary
+    NativeLibrary.ensureLoaded()
     try {
         nativeOnPushStatus(statusJson)
     } catch (_: Throwable) {

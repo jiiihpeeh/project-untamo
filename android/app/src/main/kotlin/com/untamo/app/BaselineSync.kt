@@ -13,7 +13,6 @@ import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import org.json.JSONObject
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -32,9 +31,6 @@ object BaselineSync {
     private const val KEY_LAST_PENDING = "last_pending"
     private const val SYNC_INTERVAL_MINUTES = 15L
 
-    internal fun statePath(context: Context): String =
-        File(File(context.filesDir, "untamo-egui"), "state.json").absolutePath
-
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -42,7 +38,7 @@ object BaselineSync {
         Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     private fun hasSession(context: Context): Boolean = try {
-        val file = File(statePath(context))
+        val file = AppStateStore.stateFile(context)
         file.isFile && JSONObject(file.readText()).optString("token").isNotEmpty()
     } catch (_: Throwable) {
         false
@@ -119,7 +115,7 @@ class BaselineSyncWorker(
     override fun doWork(): Result {
         val app = applicationContext
         val resultJson = try {
-            syncBaselineNative(BaselineSync.statePath(app))
+            syncBaselineNative(AppStateStore.statePath(app))
         } catch (error: Throwable) {
             Log.w("UntamoSync", "Baseline sync failed", error)
             return Result.retry()

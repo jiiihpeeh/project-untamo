@@ -183,6 +183,13 @@ open.
 
 ## Host bridge (`MainActivity.kt`)
 
+`MainActivity` owns the Activity/JNI entry points and delegates focused
+subsystems to helper classes in the same package: `QrScannerController` (CameraX
+preview + pure-Rust `rqrr` scanning), `ExportSaver` (SAF export flow),
+`PermissionStatus` / `SystemSettingsNavigator` (permission checks and system
+settings intents), `AppStateStore` (shared `untamo-egui` paths), and
+`NativeLibrary` (single shared `libuntamo_egui.so` loader).
+
 - Loads `libuntamo_egui.so`; Rust exports `android_main(app)`.
 - Edge-to-edge: forwards system bar, cutout, and IME insets (in dp) to Rust via
   JNI (`nativeSetInsets`), which adjusts nav/content margins and toast position.
@@ -199,8 +206,10 @@ open.
   prompt and `nativeOnCameraPermission(granted)` starts the native scanner. The
   Android host overlays a CameraX `PreviewView` on the QR modal preview rect
   (positioned via `setQrPreviewRect`), binds `Preview` + `ImageAnalysis`
-  (`KEEP_ONLY_LATEST`, 1280×720) to the Activity lifecycle, and feeds ML Kit
-  `BarcodeScanning` with `InputImage.fromMediaImage(media, rotationDegrees)`.
+  (`KEEP_ONLY_LATEST`, 1280×720) to the Activity lifecycle, and forwards the
+  Y-plane luminance buffer directly to the Rust `qr_engine` JNI bridge, which
+  applies the crop/zoom and runs `rqrr` decoding with the YUV frame kept alive
+  for the synchronous call.
   Pinch zoom uses a native `ScaleGestureDetector`: CameraX
   `CameraControl.setZoomRatio` when hardware zoom is available, otherwise a
   clipped preview-scale fallback. Results cross JNI via `nativeOnQrScanned`,
@@ -221,7 +230,7 @@ open.
   (llvmpipe), login/register UI, soft keyboard text entry and password masking,
   device selection, alarm create/list, Back navigation/backgrounding, runtime
   camera permission, upright CameraX `PreviewView` overlay, native pinch zoom
-  and +/- controls, ML Kit QR decode end-to-end from a virtual-scene QR poster,
+  and +/- controls, pure-Rust QR decode end-to-end from a virtual-scene QR poster,
   state restore across process restart, Media3 Opus preview/alarm-loop playback with foreground
   notification, exact AlarmManager scheduling, background alarm firing from a
   killed app process (foreground audio service + high-priority notification),
@@ -238,7 +247,9 @@ open.
   available in this environment.
 - Default server on Android is `http://10.0.2.2:3001` (host loopback from the
   emulator). On physical devices change it in **Server** → **Set Server Address**
-  to the LAN address of `backend`. Cleartext HTTP is enabled for local/LAN servers.
+  to the LAN address of `backend`; cleartext HTTP is permitted only for
+  `localhost`, `127.0.0.1`, and `10.0.2.2`, so other hosts must use HTTPS (or an
+  explicit `adb reverse`/tunnel to localhost).
 - **Audio:** Android fetches and caches `.opus` tracks and plays them through
   Media3 ExoPlayer in a foreground `mediaPlayback` `Service`
   (`AudioPlaybackService`). The player uses `USAGE_ALARM`, requests audio focus

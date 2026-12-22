@@ -383,79 +383,89 @@ pub fn ResetPasswordPage() -> impl IntoView {
             && password.get() == confirm.get()
             && token.get().len() > 5
     };
+    let page_style = move || {
+        store.data.with(|data| {
+            let reserved = data.state.mt + data.state.mb + data.state.height + 2;
+            format!(
+                "min-height: calc(100vh - {reserved}px); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 0; box-sizing: border-box;"
+            )
+        })
+    };
 
     view! {
-        <form on:submit=move |ev| {
-            ev.prevent_default();
-            if can_submit() {
-                store.reset_password(ResetPasswordRequest {
-                    email: email.get(),
-                    password: password.get(),
-                    confirm_password: confirm.get(),
-                    password_reset_token: token.get(),
-                });
-            }
-        }>
-            <div
-                class=move || if light() { "UserForm" } else { "UserFormDark" }
-                style="width: min(500px, 90vw); margin: 35% auto 0 auto;"
-            >
-                <div style="width: 95%; margin: 0 auto; padding: 16px 0;">
-                    <div class="form-control">
-                        <label class="label" for="resetEmail"><span class="label-text">"Email"</span></label>
-                        <input class="input input-bordered w-full" id="resetEmail" type="email" autocomplete="email"
-                            prop:value=move || email.get()
-                            on:input=move |ev| email.set(input_value(&ev)) />
-                    </div>
-                    <div class="form-control">
-                        <label class="label" for="resetPassword"><span class="label-text">"Password"</span></label>
-                        <input class="input input-bordered w-full" id="resetPassword" type="password" autocomplete="new-password"
-                            prop:value=move || password.get()
-                            on:input=move |ev| password.set(input_value(&ev)) />
-                    </div>
-                    <div class="divider my-1"></div>
-                    <div class="form-control">
-                        <label class="label" for="resetConfirm"><span class="label-text">"Confirm Password"</span></label>
-                        <input class="input input-bordered w-full" id="resetConfirm" type="password" autocomplete="new-password"
-                            prop:value=move || confirm.get()
-                            on:input=move |ev| confirm.set(input_value(&ev)) />
-                    </div>
-                    <div class="form-control">
-                        <label class="label" for="resetToken"><span class="label-text">"Password Reset Token"</span></label>
-                        <input class="input input-bordered w-full" id="resetToken" type="password"
-                            prop:value=move || token.get()
-                            on:input=move |ev| token.set(input_value(&ev)) />
-                    </div>
-                    <div class="divider my-1"></div>
-                    <div class="flex items-center gap-2 mt-2">
-                        <button
-                            type="button"
-                            class=move || format!("btn {}", submit_button_class(light()))
-                            disabled=move || !can_submit()
-                            on:click=move |_| {
-                                if can_submit() {
-                                    store.reset_password(ResetPasswordRequest {
-                                        email: email.get(),
-                                        password: password.get(),
-                                        confirm_password: confirm.get(),
-                                        password_reset_token: token.get(),
-                                    });
+        <div style=page_style>
+            <form on:submit=move |ev| {
+                ev.prevent_default();
+                if can_submit() {
+                    store.reset_password(ResetPasswordRequest {
+                        email: email.get(),
+                        password: password.get(),
+                        confirm_password: confirm.get(),
+                        password_reset_token: token.get(),
+                    });
+                }
+            }>
+                <div
+                    class=move || if light() { "UserForm" } else { "UserFormDark" }
+                    style="width: min(500px, 90vw); margin: 0 auto;"
+                >
+                    <div style="width: 95%; margin: 0 auto; padding: 16px 0;">
+                        <div class="form-control">
+                            <label class="label" for="resetEmail"><span class="label-text">"Email"</span></label>
+                            <input class="input input-bordered w-full" id="resetEmail" type="email" autocomplete="email"
+                                prop:value=move || email.get()
+                                on:input=move |ev| email.set(input_value(&ev)) />
+                        </div>
+                        <div class="form-control">
+                            <label class="label" for="resetPassword"><span class="label-text">"Password"</span></label>
+                            <input class="input input-bordered w-full" id="resetPassword" type="password" autocomplete="new-password"
+                                prop:value=move || password.get()
+                                on:input=move |ev| password.set(input_value(&ev)) />
+                        </div>
+                        <div class="divider my-1"></div>
+                        <div class="form-control">
+                            <label class="label" for="resetConfirm"><span class="label-text">"Confirm Password"</span></label>
+                            <input class="input input-bordered w-full" id="resetConfirm" type="password" autocomplete="new-password"
+                                prop:value=move || confirm.get()
+                                on:input=move |ev| confirm.set(input_value(&ev)) />
+                        </div>
+                        <div class="form-control">
+                            <label class="label" for="resetToken"><span class="label-text">"Password Reset Token"</span></label>
+                            <input class="input input-bordered w-full" id="resetToken" type="password"
+                                prop:value=move || token.get()
+                                on:input=move |ev| token.set(input_value(&ev)) />
+                        </div>
+                        <div class="divider my-1"></div>
+                        <div class="flex items-center gap-2 mt-2">
+                            <button
+                                type="button"
+                                class=move || format!("btn {}", submit_button_class(light()))
+                                disabled=move || !can_submit()
+                                on:click=move |_| {
+                                    if can_submit() {
+                                        store.reset_password(ResetPasswordRequest {
+                                            email: email.get(),
+                                            password: password.get(),
+                                            confirm_password: confirm.get(),
+                                            password_reset_token: token.get(),
+                                        });
+                                    }
                                 }
-                            }
-                        >
-                            "Reset Password"
-                        </button>
-                        <button
-                            type="button"
-                            class=move || format!("btn {}", submit_button_class(light()))
-                            on:click=move |_| store.navigate(Route::Login)
-                        >
-                            "Back to LogIn"
-                        </button>
+                            >
+                                "Reset Password"
+                            </button>
+                            <button
+                                type="button"
+                                class=move || format!("btn {}", submit_button_class(light()))
+                                on:click=move |_| store.navigate(Route::Login)
+                            >
+                                "Back to LogIn"
+                            </button>
+                        </div>
                     </div>
                 </div>
-            </div>
-        </form>
+            </form>
+        </div>
     }
 }
 
@@ -607,10 +617,9 @@ pub fn AlarmsPage() -> impl IntoView {
                     let countdown = {
                         let milliseconds = untamo_core::domain::alarm_time::time_to_next_alarm(&alarm);
                         let seconds = ((milliseconds.max(0) as f64) / 1000.0).round() as i64;
-                        let units = untamo_core::domain::alarm_time::time_to_units(seconds);
                         format!(
-                            " ({} days {:02}:{:02}:{:02})",
-                            units.days, units.hours, units.minutes, units.seconds
+                            " ({})",
+                            untamo_core::domain::alarm_time::format_remaining_clock(seconds)
                         )
                     };
                     let occurrence = format!(
@@ -1232,6 +1241,21 @@ pub fn PlayAlarmPage() -> impl IntoView {
     }
 }
 
+fn initials_from_email(email: &str) -> String {
+    let local = email.split('@').next().unwrap_or(email).trim();
+    let initials = local
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.chars().next())
+        .take(2)
+        .collect::<String>();
+    if initials.is_empty() {
+        local.chars().take(2).collect::<String>().to_uppercase()
+    } else {
+        initials.to_uppercase()
+    }
+}
+
 #[component]
 pub fn AdminPage() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -1247,71 +1271,161 @@ pub fn AdminPage() -> impl IntoView {
     });
     let is_owner = move || store.data.with(|data| data.state.user.owner);
     view! {
-        <div class="flex flex-col items-center py-8 px-4">
-            <div class="flex flex-col gap-3 mb-6">
-                <button class="btn btn-primary" on:click=move |_| store.admin_refresh_users()>
-                    "Update User List"
-                </button>
-                <button class="btn" disabled=move || !is_owner()
-                    on:click=move |_| store.navigate(Route::Owner)>
-                    "Server Configuration (Owner Only)"
-                </button>
-            </div>
-            <div class="w-full max-w-2xl">
-                {move || {
-                    let users = store.data.with(|data| data.admin_users.clone());
-                    let current_email = store.data.with(|data| data.state.user.email.clone());
-                    users.into_iter().map(|user| {
-                        let user_activity = user.clone();
-                        let user_admin = user.clone();
-                        let user_delete = user.clone();
-                        let is_current = user.email == current_email;
-                        let disabled = user.owner || is_current;
-                        view! {
-                            <div class="card bg-base-200 shadow-sm mb-3 p-4">
-                                <div class="flex flex-col gap-2">
-                                    <div class="flex items-center gap-4 flex-wrap">
-                                        <span><strong>"ID: "</strong>{user.user.clone()}</span>
-                                        <span><strong>"Email: "</strong>{user.email.clone()}</span>
+        <div class="admin-page">
+            <div class="admin-shell">
+                <header class="admin-header">
+                    <div class="admin-heading">
+                        <p class="admin-eyebrow">"Administration"</p>
+                        <h1 class="admin-title">"User Management"</h1>
+                        <p class="admin-subtitle">
+                            "Manage account access and administrator permissions."
+                        </p>
+                    </div>
+                    <div class="admin-header-actions">
+                        <button class="btn btn-primary btn-sm admin-toolbar-btn"
+                            on:click=move |_| store.admin_refresh_users()>
+                            <LucideIcon icon=Icon::RefreshCw size=15 />
+                            <span>"Update User List"</span>
+                        </button>
+                        <button class="btn btn-outline btn-sm admin-toolbar-btn"
+                            disabled=move || !is_owner()
+                            on:click=move |_| store.navigate(Route::Owner)>
+                            <LucideIcon icon=Icon::Server size=15 />
+                            <span>"Server Configuration (Owner Only)"</span>
+                        </button>
+                    </div>
+                </header>
+                <section class="admin-users-panel" aria-label="Users">
+                    {move || {
+                        let users = store.data.with(|data| data.admin_users.clone());
+                        let current_email = store.data.with(|data| data.state.user.email.clone());
+                        let total_users = users.len();
+                        let active_users = users.iter().filter(|user| user.active).count();
+                        let admin_users = users.iter().filter(|user| user.admin).count();
+                        let user_rows = users.into_iter().map(|user| {
+                            let user_activity = user.clone();
+                            let user_admin = user.clone();
+                            let user_delete = user.clone();
+                            let is_current = user.email == current_email;
+                            let disabled = user.owner || is_current;
+                            let lock_title = if user.owner {
+                                "Owner accounts cannot be modified"
+                            } else if is_current {
+                                "You cannot modify your own account"
+                            } else {
+                                ""
+                            };
+                            let toggle_class = if disabled {
+                                "admin-toggle-control admin-toggle-control-disabled"
+                            } else {
+                                "admin-toggle-control"
+                            };
+                            let delete_title = if disabled { lock_title } else { "Delete user" };
+                            let avatar = initials_from_email(&user.email);
+                            let email = user.email.clone();
+                            let user_id = user.user.clone();
+                            let active_aria = format!("Active status for {email}");
+                            let admin_aria = format!("Admin status for {email}");
+                            let delete_aria = format!("Delete {email}");
+                            view! {
+                                <article class="admin-user-card">
+                                    <div class="admin-user-main">
+                                        <div class="admin-user-avatar" aria-hidden="true">{avatar}</div>
+                                        <div class="admin-user-info">
+                                            <div class="admin-user-title-row">
+                                                <span class="admin-user-email">{email}</span>
+                                                <span class="admin-badges">
+                                                    {user.owner.then(|| view! {
+                                                        <span class="admin-badge admin-badge-owner">"Owner"</span>
+                                                    })}
+                                                    {user.admin.then(|| view! {
+                                                        <span class="admin-badge admin-badge-admin">"Admin"</span>
+                                                    })}
+                                                    {is_current.then(|| view! {
+                                                        <span class="admin-badge admin-badge-you">"You"</span>
+                                                    })}
+                                                </span>
+                                            </div>
+                                            <div class="admin-user-meta">
+                                                <span class="admin-id-label">"ID"</span>
+                                                <code class="admin-user-id">{user_id}</code>
+                                            </div>
+                                        </div>
                                     </div>
-                                    <div class="flex items-center gap-4 flex-wrap">
-                                        <label class="flex items-center gap-2">
-                                            <strong>"Active:"</strong>
+                                    <div class="admin-user-actions">
+                                        <label class=toggle_class title=lock_title>
+                                            <span class="admin-toggle-label">"Active"</span>
                                             <input type="checkbox" class="toggle toggle-sm"
                                                 prop:checked=user.active
                                                 disabled=disabled
+                                                aria-label=active_aria
                                                 on:change=move |_| store.open_modal(Modal::AdminConfirm(
                                                     crate::state::AdminAction::Activity,
                                                     user_activity.clone()
                                                 )) />
                                         </label>
-                                        <label class="flex items-center gap-2">
-                                            <strong>"Admin:"</strong>
+                                        <label class=toggle_class title=lock_title>
+                                            <span class="admin-toggle-label">"Admin"</span>
                                             <input type="checkbox" class="toggle toggle-sm"
                                                 prop:checked=user.admin
                                                 disabled=disabled
+                                                aria-label=admin_aria
                                                 on:change=move |_| store.open_modal(Modal::AdminConfirm(
                                                     crate::state::AdminAction::Admin,
                                                     user_admin.clone()
                                                 )) />
                                         </label>
-                                        <label class="flex items-center gap-2">
-                                            <strong>"Delete:"</strong>
-                                            <button class="btn btn-sm btn-error"
-                                                disabled=disabled
-                                                on:click=move |_| store.open_modal(Modal::AdminConfirm(
-                                                    crate::state::AdminAction::Delete,
-                                                    user_delete.clone()
-                                                ))>
-                                                <LucideIcon icon=Icon::Trash size=14 />
-                                            </button>
-                                        </label>
+                                        <button type="button" class="admin-delete-btn"
+                                            disabled=disabled
+                                            title=delete_title
+                                            aria-label=delete_aria
+                                            on:click=move |_| store.open_modal(Modal::AdminConfirm(
+                                                crate::state::AdminAction::Delete,
+                                                user_delete.clone()
+                                            ))>
+                                            <LucideIcon icon=Icon::Trash size=15 />
+                                            <span>"Delete"</span>
+                                        </button>
                                     </div>
+                                </article>
+                            }
+                        }).collect_view();
+                        view! {
+                            <div class="admin-list-toolbar">
+                                <div class="admin-list-heading">
+                                    <LucideIcon icon=Icon::Users size=16 />
+                                    <span>"Users"</span>
+                                    <span class="admin-count-badge">{total_users}</span>
+                                </div>
+                                <div class="admin-list-stats">
+                                    <span class="admin-stat">
+                                        <span class="admin-stat-dot admin-stat-dot-active"></span>
+                                        <strong>{active_users}</strong>" active"
+                                    </span>
+                                    <span class="admin-stat">
+                                        <span class="admin-stat-dot admin-stat-dot-admin"></span>
+                                        <strong>{admin_users}</strong>" admin"
+                                    </span>
                                 </div>
                             </div>
+                            {if total_users == 0 {
+                                view! {
+                                    <div class="admin-empty">
+                                        <div class="admin-empty-icon">
+                                            <LucideIcon icon=Icon::Users size=22 />
+                                        </div>
+                                        <p class="admin-empty-title">"No users to show"</p>
+                                        <p class="admin-empty-text">"Use Update User List to load accounts."</p>
+                                    </div>
+                                }.into_any()
+                            } else {
+                                view! {
+                                    <div class="admin-user-list">{user_rows}</div>
+                                }.into_any()
+                            }}
                         }
-                    }).collect_view()
-                }}
+                    }}
+                </section>
             </div>
         </div>
     }

@@ -1,8 +1,8 @@
 use chrono::Local;
 use eframe::egui::{self, Align2, Color32, Id, Layout, Order, RichText, Ui};
 use untamo_core::domain::{
-    capitalize, stringify_date_arr, stringify_time, time_for_next_alarm, time_padding,
-    time_to_next_alarm, time_to_units, weekday_display,
+    capitalize, format_remaining_clock, stringify_date_arr, stringify_time, time_for_next_alarm,
+    time_to_next_alarm, weekday_display,
 };
 use untamo_core::models::{Alarm, AlarmCases, Device};
 use untamo_core::state::generate_fingerprint;
@@ -262,14 +262,11 @@ impl UntamoApp {
                                         // (kept mounted while the action row animates).
                                         let timing = if show_actions || action_open > 0.001 {
                                             let ms = time_to_next_alarm(alarm).max(0);
-                                            let units =
-                                                time_to_units((ms as f64 / 1000.0).round() as i64);
                                             format!(
-                                                " ({} days {}:{}:{})",
-                                                units.days,
-                                                time_padding(units.hours, 2),
-                                                time_padding(units.minutes, 2),
-                                                time_padding(units.seconds, 2)
+                                                " ({})",
+                                                format_remaining_clock(
+                                                    (ms as f64 / 1000.0).round() as i64
+                                                )
                                             )
                                         } else {
                                             String::new()

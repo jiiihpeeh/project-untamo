@@ -2,121 +2,14 @@ package com.untamo.app
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
 import android.util.Log
-import androidx.work.BackoffPolicy
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequest
-import androidx.work.PeriodicWorkRequest
-import androidx.work.WorkManager
-import androidx.work.workDataOf
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONObject
-import java.io.File
-import java.security.KeyStore
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
-
-data class PushRegistration(
-    val uaid: String,
-    val channelId: String,
-    val endpoint: String,
-    val secret: String,
-    val endpointBase: String,
-    val appId: String,
-    val fcmToken: String,
-) {
-    fun toJson(): JSONObject = JSONObject().apply {
-        put("uaid", uaid)
-        put("channelID", channelId)
-        put("endpoint", endpoint)
-        put("secret", secret)
-        put("endpointBase", endpointBase)
-        put("appId", appId)
-        put("fcmToken", fcmToken)
-    }
-
-    companion object {
-        fun fromJson(obj: JSONObject): PushRegistration? {
-            val uaid = obj.optString("uaid")
-            val channelId = obj.optString("channelID")
-            val endpoint = obj.optString("endpoint")
-            val secret = obj.optString("secret")
-            val endpointBase = obj.optString("endpointBase")
-            val appId = obj.optString("appId")
-            if (uaid.isBlank() || channelId.isBlank() || endpoint.isBlank() ||
-                secret.isBlank() || endpointBase.isBlank() || appId.isBlank()
-            ) {
-                return null
-            }
-            return PushRegistration(
-                uaid = uaid,
-                channelId = channelId,
-                endpoint = endpoint,
-                secret = secret,
-                endpointBase = endpointBase,
-                appId = appId,
-                fcmToken = obj.optString("fcmToken"),
-            )
-        }
-    }
-}
-
-private object PushSecretBox {
-    private const val ALIAS = "untamo_push_secret_v1"
-
-    private fun key(): SecretKey {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
-        )
-        return generator.generateKey()
-    }
-
-    fun encrypt(plain: String): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val ciphertext = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
-            Base64.encodeToString(ciphertext, Base64.NO_WRAP)
-    }
-
-    fun decrypt(value: String): String? {
-        return try {
-            val parts = value.split(':', limit = 2)
-            if (parts.size != 2) return null
-            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val ciphertext = Base64.decode(parts[1], Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-}
 
 object PushManager {
     private const val TAG = "UntamoPush"
@@ -127,11 +20,6 @@ object PushManager {
     private const val KEY_LAST_ERROR = "last_error"
     private const val KEY_LAST_SYNCED_AT = "last_synced_at"
 
-    const val WORK_KEEPALIVE = "untamo-push-keepalive"
-    const val WORK_SYNC = "untamo-push-sync"
-    const val WORK_TOKEN_REFRESH = "untamo-push-token-refresh"
-    const val WORK_CLEANUP = "untamo-push-cleanup"
-
     private val lock = Any()
     private val enabling = AtomicBoolean(false)
     private var enablingGeneration = 0L
@@ -141,12 +29,6 @@ object PushManager {
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    internal fun statePath(context: Context): String =
-        File(File(context.filesDir, "untamo-egui"), "state.json").absolutePath
-
-    private fun networkConstraints(): Constraints =
-        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     fun isAvailable(context: Context): Boolean {
         return try {
@@ -244,10 +126,10 @@ object PushManager {
         val prefs = prefs(app)
         synchronized(lock) {
             if (prefs.getBoolean(KEY_ENABLED, false) && readRegistration(prefs) != null) {
-                scheduleKeepalive(app)
+                PushScheduler.scheduleKeepalive(app)
             }
             if (readPendingCleanup(prefs) != null) {
-                scheduleCleanup(app)
+                PushScheduler.scheduleCleanup(app)
             }
         }
         emitStatus(app)
@@ -292,7 +174,7 @@ object PushManager {
                 }
                 executor.execute {
                     val result = try {
-                        registerPushNative(statePath(app), token)
+                        registerPushNative(AppStateStore.statePath(app), token)
                     } catch (error: Throwable) {
                         Log.w(TAG, "Push registration failed", error)
                         JSONObject().apply {
@@ -361,9 +243,9 @@ object PushManager {
             }
         }
         if (success) {
-            scheduleKeepalive(context)
+            PushScheduler.scheduleKeepalive(context)
             if (getPendingCleanup(context) != null) {
-                scheduleCleanup(context)
+                PushScheduler.scheduleCleanup(context)
             }
         }
         emitStatus(context)
@@ -384,7 +266,7 @@ object PushManager {
     internal fun registerWithToken(context: Context, token: String): Pair<Boolean, String> {
         val app = context.applicationContext
         val resultJson = try {
-            registerPushNative(statePath(app), token)
+            registerPushNative(AppStateStore.statePath(app), token)
         } catch (error: Throwable) {
             return Pair(false, error.message ?: "Push registration failed")
         }
@@ -405,7 +287,7 @@ object PushManager {
                 .putString(KEY_LAST_ERROR, "")
                 .apply()
         }
-        scheduleKeepalive(app)
+        PushScheduler.scheduleKeepalive(app)
         emitStatus(app)
         return Pair(true, "")
     }
@@ -447,44 +329,11 @@ object PushManager {
                 .apply()
             payload
         }
-        val workManager = WorkManager.getInstance(app)
-        workManager.cancelUniqueWork(WORK_KEEPALIVE)
-        workManager.cancelUniqueWork(WORK_TOKEN_REFRESH)
-        workManager.cancelUniqueWork(WORK_SYNC)
+        PushScheduler.cancelAll(app)
         if (cleanupPayload != null) {
-            scheduleCleanup(app)
+            PushScheduler.scheduleCleanup(app)
         }
         emitStatus(app)
-    }
-
-    fun scheduleSync(context: Context) {
-        val request = OneTimeWorkRequest.Builder(PushSyncWorker::class.java)
-            .setConstraints(networkConstraints())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .build()
-        WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(WORK_SYNC, ExistingWorkPolicy.KEEP, request)
-    }
-
-    fun scheduleKeepalive(context: Context) {
-        val request = PeriodicWorkRequest.Builder(PushKeepaliveWorker::class.java, 24, TimeUnit.HOURS)
-            .setConstraints(networkConstraints())
-            .build()
-        WorkManager.getInstance(context.applicationContext)
-            .enqueueUniquePeriodicWork(
-                WORK_KEEPALIVE,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                request,
-            )
-    }
-
-    private fun scheduleCleanup(context: Context) {
-        val request = OneTimeWorkRequest.Builder(PushCleanupWorker::class.java)
-            .setConstraints(networkConstraints())
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .build()
-        WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(WORK_CLEANUP, ExistingWorkPolicy.KEEP, request)
     }
 
     fun onTokenRefresh(context: Context, token: String) {
@@ -495,13 +344,7 @@ object PushManager {
             readRegistration(prefs) ?: return
         }
         if (registration.fcmToken == token) return
-        val request = OneTimeWorkRequest.Builder(PushTokenWorker::class.java)
-            .setConstraints(networkConstraints())
-            .setInputData(workDataOf(PushWorkers.KEY_TOKEN to token))
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-            .build()
-        WorkManager.getInstance(app)
-            .enqueueUniqueWork(WORK_TOKEN_REFRESH, ExistingWorkPolicy.REPLACE, request)
+        PushScheduler.scheduleTokenRefresh(app, token)
     }
 
     fun handleSessionExpired(context: Context) {

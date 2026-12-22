@@ -650,30 +650,27 @@ impl UntamoApp {
                     let mut open_picker = None;
                     centered_row(ui, total, |ui| {
                         ui.spacing_mut().item_spacing.x = spacing;
-                        if spinbox(
+                        let (hours_clicked, number_center_y) = spinbox(
                             ui,
                             p,
                             "Hours",
                             &mut self.timer_editor.hours,
                             u64::MAX,
                             false,
-                        ) {
+                        );
+                        if hours_clicked {
                             open_picker = Some(0);
                         }
-                        ui.label(
-                            RichText::new(":")
-                                .font(theme::bold_font(22.0))
-                                .color(p.muted_text()),
-                        );
-                        if spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59, true) {
+                        timer_colon(ui, p, colon_width, TIMER_SPINBOX_HEIGHT, number_center_y);
+                        let (minutes_clicked, _) =
+                            spinbox(ui, p, "Minutes", &mut self.timer_editor.minutes, 59, true);
+                        if minutes_clicked {
                             open_picker = Some(1);
                         }
-                        ui.label(
-                            RichText::new(":")
-                                .font(theme::bold_font(22.0))
-                                .color(p.muted_text()),
-                        );
-                        if spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59, true) {
+                        timer_colon(ui, p, colon_width, TIMER_SPINBOX_HEIGHT, number_center_y);
+                        let (seconds_clicked, _) =
+                            spinbox(ui, p, "Seconds", &mut self.timer_editor.seconds, 59, true);
+                        if seconds_clicked {
                             open_picker = Some(2);
                         }
                     });
@@ -905,6 +902,26 @@ fn spin_step(value: &mut u64, max: u64, increment: bool, circular: bool) {
     }
 }
 
+const TIMER_SPINBOX_WIDTH: f32 = 46.0;
+const TIMER_SPINBOX_HEIGHT: f32 = 116.0;
+
+fn timer_colon(
+    ui: &mut Ui,
+    p: &Palette,
+    width: f32,
+    height: f32,
+    number_center_y: f32,
+) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    ui.painter().text(
+        egui::pos2(rect.center().x, number_center_y),
+        Align2::CENTER_CENTER,
+        ":",
+        theme::bold_font(22.0),
+        p.muted_text(),
+    );
+}
+
 fn spinbox(
     ui: &mut Ui,
     p: &Palette,
@@ -912,13 +929,14 @@ fn spinbox(
     value: &mut u64,
     max: u64,
     circular: bool,
-) -> bool {
+) -> (bool, f32) {
     let mut open_picker = false;
+    let mut number_center_y = 0.0;
     ui.allocate_ui_with_layout(
-        vec2(46.0, 116.0),
+        vec2(TIMER_SPINBOX_WIDTH, TIMER_SPINBOX_HEIGHT),
         Layout::top_down(egui::Align::Center),
         |ui| {
-            ui.set_width(46.0);
+            ui.set_width(TIMER_SPINBOX_WIDTH);
             if widgets::button(ui, p, "+", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
                 spin_step(value, max, true, circular);
             }
@@ -931,6 +949,7 @@ fn spinbox(
                 )
                 .sense(Sense::click()),
             );
+            number_center_y = number.rect.center().y;
             if number
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
@@ -949,7 +968,7 @@ fn spinbox(
             );
         },
     );
-    open_picker
+    (open_picker, number_center_y)
 }
 
 fn timer_device_names(timer: &Timer, devices: &[Device]) -> String {

@@ -337,27 +337,87 @@ body.dark {
   font-size: 1rem;
 }
 
+.alarm-field-label {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--color-base-content);
+}
+.alarm-time-selector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  min-height: 70px;
+}
+.alarm-time-selector .time-suffix {
+  font-weight: 700;
+  text-shadow: 1px 1px rgb(0 0 0 / 0.25);
+}
 .time-input {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 170px;
+  max-width: 100%;
   height: 70px;
   padding: 0;
-  border: 5px solid var(--untamo-input-border, #d1d5db);
+  border: 2.5px solid #919192;
   border-radius: 6px;
-  background-color: var(--untamo-input-bg, #ffffff);
-  color: var(--untamo-input-text, #111827);
-  font-size: 50px;
-  font-weight: 400;
+  background-color: #d3d3d3;
+  color: #18181b;
+  font-family: inherit;
+  font-size: 40px;
+  font-weight: 700;
   line-height: 1;
-  text-shadow: 1px 2px gray;
+  text-shadow: 1px 2px rgb(0 0 0 / 0.24);
   text-align: center;
   cursor: pointer;
   user-select: none;
 }
+[data-theme="dark"] .time-input,
+.dark .time-input {
+  border-color: #8d99bf;
+  background-color: rgb(119 133 214 / 0.667);
+  color: #f3f6ff;
+  text-shadow: 1px 2px rgb(0 0 0 / 0.24);
+}
 .time-input:hover {
   border-color: var(--color-primary);
+}
+.alarm-type-select {
+  width: min(100%, 240px);
+  min-height: 30px;
+  height: 30px;
+  padding: 0 2rem 0 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23111827' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.65rem center;
+  background-size: 12px;
+  color: #111827;
+  font-size: 0.9375rem;
+  line-height: 1.2;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+[data-theme="dark"] .alarm-type-select,
+.dark .alarm-type-select {
+  border-color: #464b50;
+  background-color: #11171e;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23ecf9ff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  color: #ecf9ff;
+}
+[data-theme="dark"] .alarm-type-select option,
+.dark .alarm-type-select option {
+  background-color: #11171e;
+  color: #ecf9ff;
+}
+.alarm-type-select:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
 }
 
 /* TS-style clock window used by the alarm editor time picker. */
@@ -960,6 +1020,427 @@ body.dark {
   #NavBar .navbar-end .btn-sm svg {
     width: 11px;
     height: 11px;
+  }
+}
+
+/* Admin user management. */
+.admin-page {
+  width: 100%;
+  padding: 2rem 1rem 3.5rem;
+  box-sizing: border-box;
+  text-align: left;
+}
+.admin-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+}
+.admin-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.5rem;
+  flex-wrap: wrap;
+}
+.admin-heading {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.admin-eyebrow {
+  margin: 0 0 0.35rem;
+  color: var(--color-primary);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.admin-title {
+  margin: 0;
+  color: var(--color-base-content);
+  font-size: clamp(1.5rem, 4vw, 2rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.admin-subtitle {
+  max-width: 36rem;
+  margin: 0.4rem 0 0;
+  color: color-mix(in oklab, var(--color-base-content) 64%, transparent);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.admin-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+.admin-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+.admin-users-panel {
+  overflow: hidden;
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 10%, transparent);
+  border-radius: 1rem;
+  background-color: var(--color-base-100);
+  box-shadow: 0 18px 40px -30px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.04);
+}
+[data-theme="dark"] .admin-users-panel,
+.dark .admin-users-panel {
+  border-color: color-mix(in oklab, var(--color-base-content) 14%, transparent);
+  box-shadow: 0 22px 50px -30px rgb(0 0 0 / 0.9), 0 1px 0 rgb(255 255 255 / 0.03) inset;
+}
+.admin-list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1.15rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--color-base-content) 9%, transparent);
+  background-color: color-mix(in oklab, var(--color-base-200) 68%, transparent);
+}
+.admin-list-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-base-content);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.admin-list-heading svg {
+  color: var(--color-primary);
+}
+.admin-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  height: 1.4rem;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  background-color: color-mix(in oklab, var(--color-primary) 14%, transparent);
+  color: var(--color-primary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.admin-list-stats {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  flex-wrap: wrap;
+}
+.admin-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: color-mix(in oklab, var(--color-base-content) 62%, transparent);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+.admin-stat strong {
+  color: var(--color-base-content);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.admin-stat-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 999px;
+  background-color: var(--color-base-content);
+  opacity: 0.35;
+}
+.admin-stat-dot-active {
+  background-color: #16a34a;
+  opacity: 1;
+}
+.admin-stat-dot-admin {
+  background-color: var(--color-primary);
+  opacity: 1;
+}
+.admin-user-list {
+  display: flex;
+  flex-direction: column;
+}
+.admin-user-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 1.25rem;
+  padding: 1.05rem 1.15rem;
+  transition: background-color 0.16s ease;
+}
+.admin-user-card + .admin-user-card {
+  border-top: 1px solid color-mix(in oklab, var(--color-base-content) 8%, transparent);
+}
+.admin-user-card:hover {
+  background-color: color-mix(in oklab, var(--color-base-200) 55%, transparent);
+}
+.admin-user-main {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.admin-user-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border: 1px solid color-mix(in oklab, var(--color-primary) 28%, transparent);
+  border-radius: 999px;
+  background:
+    radial-gradient(circle at 30% 25%, color-mix(in oklab, var(--color-primary) 24%, transparent), transparent 70%),
+    color-mix(in oklab, var(--color-primary) 10%, var(--color-base-200));
+  color: var(--color-primary);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+.admin-user-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.admin-user-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.admin-user-email {
+  color: var(--color-base-content);
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.admin-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+.admin-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.48rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.45;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.admin-badge-owner {
+  border-color: color-mix(in oklab, #d97706 30%, transparent);
+  background-color: color-mix(in oklab, #f59e0b 16%, transparent);
+  color: #b45309;
+}
+[data-theme="dark"] .admin-badge-owner,
+.dark .admin-badge-owner {
+  color: #fbbf24;
+}
+.admin-badge-admin {
+  border-color: color-mix(in oklab, var(--color-primary) 32%, transparent);
+  background-color: color-mix(in oklab, var(--color-primary) 14%, transparent);
+  color: var(--color-primary);
+}
+.admin-badge-you {
+  border-color: color-mix(in oklab, var(--color-base-content) 14%, transparent);
+  background-color: color-mix(in oklab, var(--color-base-content) 6%, transparent);
+  color: color-mix(in oklab, var(--color-base-content) 68%, transparent);
+}
+.admin-user-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.admin-id-label {
+  color: color-mix(in oklab, var(--color-base-content) 48%, transparent);
+  font-size: 0.63rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.admin-user-id {
+  padding: 0.12rem 0.42rem;
+  border-radius: 0.35rem;
+  background-color: color-mix(in oklab, var(--color-base-content) 6%, transparent);
+  color: color-mix(in oklab, var(--color-base-content) 68%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.admin-user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+.admin-toggle-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0.32rem 0.55rem 0.32rem 0.7rem;
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 10%, transparent);
+  border-radius: 0.65rem;
+  background-color: color-mix(in oklab, var(--color-base-200) 70%, transparent);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+  user-select: none;
+}
+.admin-toggle-control:hover {
+  border-color: color-mix(in oklab, var(--color-base-content) 22%, transparent);
+  background-color: color-mix(in oklab, var(--color-base-200) 100%, transparent);
+}
+.admin-toggle-control-disabled,
+.admin-toggle-control-disabled:hover {
+  border-color: color-mix(in oklab, var(--color-base-content) 8%, transparent);
+  background-color: color-mix(in oklab, var(--color-base-200) 45%, transparent);
+  cursor: not-allowed;
+}
+.admin-toggle-control-disabled .admin-toggle-label {
+  opacity: 0.55;
+}
+.admin-toggle-control-disabled .toggle {
+  opacity: 0.55;
+}
+.admin-toggle-label {
+  color: color-mix(in oklab, var(--color-base-content) 72%, transparent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.admin-toggle-control .toggle {
+  margin: 0;
+}
+.admin-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: 0.65rem;
+  background-color: transparent;
+  color: var(--color-error);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+}
+.admin-delete-btn:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--color-error) 26%, transparent);
+  background-color: color-mix(in oklab, var(--color-error) 10%, transparent);
+}
+.admin-delete-btn:focus-visible {
+  outline: 2px solid var(--color-error);
+  outline-offset: 2px;
+}
+.admin-delete-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.admin-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 2.5rem 1rem;
+  text-align: center;
+}
+.admin-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 0.35rem;
+  border-radius: 999px;
+  background-color: color-mix(in oklab, var(--color-base-content) 6%, transparent);
+  color: color-mix(in oklab, var(--color-base-content) 55%, transparent);
+}
+.admin-empty-title {
+  margin: 0;
+  color: var(--color-base-content);
+  font-weight: 600;
+}
+.admin-empty-text {
+  margin: 0;
+  color: color-mix(in oklab, var(--color-base-content) 60%, transparent);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 760px) {
+  .admin-page {
+    padding: 1.25rem 0.75rem 2.5rem;
+  }
+  .admin-header {
+    align-items: stretch;
+  }
+  .admin-header-actions {
+    width: 100%;
+  }
+  .admin-header-actions .btn {
+    flex: 1 1 12rem;
+  }
+  .admin-user-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.85rem;
+    padding: 1rem;
+  }
+  .admin-user-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    padding-top: 0.8rem;
+    border-top: 1px solid color-mix(in oklab, var(--color-base-content) 8%, transparent);
+  }
+  .admin-toggle-control {
+    justify-content: space-between;
+    padding-left: 0.55rem;
+  }
+}
+@media (max-width: 420px) {
+  .admin-list-toolbar {
+    padding: 0.75rem 0.85rem;
+  }
+  .admin-user-actions {
+    gap: 0.4rem;
+  }
+  .admin-delete-btn span {
+    display: none;
+  }
+  .admin-delete-btn {
+    width: 2.4rem;
+    padding-inline: 0;
   }
 }
 

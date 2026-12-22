@@ -174,20 +174,17 @@ fn TimeSelector(#[prop(into)] on_open: Callback<()>) -> impl IntoView {
         }
     };
     view! {
-        <div class="flex flex-col items-center">
-            <label class="form-label">"Time"</label>
-            <div class="flex items-center gap-1">
-                <button type="button" class="time-input" title="Click to open time picker; scroll to adjust"
-                    on:click=move |_| on_open.run(())
-                    on:wheel=on_wheel>
-                    {move || display()}
-                </button>
-                {move || if clock24() {
-                    None
-                } else {
-                    Some(view! { <b style="margin: 3px; text-shadow: 1px 1px gray;">{suffix()}</b> })
-                }}
-            </div>
+        <div class="alarm-time-selector">
+            <button type="button" class="time-input" title="Click to open time picker; scroll to adjust"
+                on:click=move |_| on_open.run(())
+                on:wheel=on_wheel>
+                {move || display()}
+            </button>
+            {move || if clock24() {
+                None
+            } else {
+                Some(view! { <b class="time-suffix">{suffix()}</b> })
+            }}
         </div>
     }
 }
@@ -508,13 +505,13 @@ fn AlarmEditorForm() -> impl IntoView {
     });
     let case_options = AlarmCases::ALL
         .iter()
-        .map(|case| (case.as_str().to_owned(), case.as_str().to_owned()))
+        .map(|case| {
+            (
+                case.as_str().to_owned(),
+                untamo_core::domain::formatting::capitalize(case.as_str()),
+            )
+        })
         .collect::<Vec<_>>();
-    let case_selected = Signal::derive(move || {
-        store
-            .data
-            .with(|data| data.editor.occurrence.as_str().to_owned())
-    });
     let case_on_select = Callback::new(move |value: String| {
         if let Ok(occurrence) = value.parse::<AlarmCases>() {
             store.data.update(|data| {
@@ -556,17 +553,29 @@ fn AlarmEditorForm() -> impl IntoView {
                     Some(view! { <div class="mt-2"><EmojiPicker on_select=append_emoji /></div> })
                 } else { None }}
             </div>
-            <div class="grid grid-cols-2 gap-3 items-start">
+            <div class="form-control">
+                <label class="label"><span class="label-text alarm-field-label">"Time"</span></label>
                 <TimeSelector on_open=Callback::new(move |_| show_timepicker.set(true)) />
-                <div class="flex flex-col justify-center">
-                    <WheelMenu
-                        options=case_options
-                        selected=case_selected
-                        on_select=case_on_select
-                        prefix="Choose the alarm type"
-                        menu_capitalize=true
-                    />
-                </div>
+            </div>
+            <div class="form-control">
+                <label class="label" for="alarmType">
+                    <span class="label-text alarm-field-label">"Alarm type"</span>
+                </label>
+                <select
+                    id="alarmType"
+                    class="select select-bordered alarm-type-select"
+                    prop:value=move || {
+                        store.data.with(|data| data.editor.occurrence.as_str().to_owned())
+                    }
+                    on:change=move |ev| case_on_select.run(select_value(&ev))
+                >
+                    {case_options
+                        .iter()
+                        .map(|(value, label)| {
+                            view! { <option value=value.clone()>{label.clone()}</option> }
+                        })
+                        .collect_view()}
+                </select>
             </div>
             {move || {
                 let occurrence = store.data.with(|data| data.editor.occurrence);

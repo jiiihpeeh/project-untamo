@@ -348,7 +348,7 @@ fn timer_unit_control(
     value: &mut f32,
     max: Option<u64>,
     focused: bool,
-) -> bool {
+) -> (bool, f32) {
     let display = match max {
         Some(max) => (*value).floor().clamp(0.0, max as f32) as u64,
         None => (*value).round().max(0.0) as u64,
@@ -356,6 +356,7 @@ fn timer_unit_control(
     let label = format!("{display:02}");
     let button_height = spin_button_height(ui, &label);
     let mut clicked = false;
+    let mut number_center_y = 0.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         let number = ui.add(
@@ -366,6 +367,7 @@ fn timer_unit_control(
             )
             .sense(Sense::click()),
         );
+        number_center_y = number.rect.center().y;
         if focused && ui.is_rect_visible(number.rect) {
             ui.painter().rect_stroke(
                 number.rect.expand(3.0),
@@ -421,7 +423,7 @@ fn timer_unit_control(
             }
         });
     });
-    clicked
+    (clicked, number_center_y)
 }
 
 fn timer_unit_input(
@@ -733,6 +735,16 @@ impl UntamoApp {
                         },
                     );
                     ui.add_space(6.0);
+                    let number_line_height = ui
+                        .painter()
+                        .layout_no_wrap(
+                            "00".to_owned(),
+                            theme::bold_font(32.0),
+                            Color32::WHITE,
+                        )
+                        .size()
+                        .y;
+                    let mut minutes_number_center_y = 0.0;
                     ui.allocate_ui_with_layout(
                         egui::vec2(table_width, 0.0),
                         egui::Layout::left_to_right(egui::Align::Min),
@@ -745,34 +757,30 @@ impl UntamoApp {
                                 |ui| {
                                     ui.set_width(col_w);
                                     ui.add_space(((col_w - group_w) / 2.0).max(0.0));
-                                    if timer_unit_control(ui, p, &mut minutes, Some(59), focus == 1)
-                                    {
+                                    let (minutes_clicked, number_center_y) = timer_unit_control(
+                                        ui,
+                                        p,
+                                        &mut minutes,
+                                        Some(59),
+                                        focus == 1,
+                                    );
+                                    minutes_number_center_y = number_center_y;
+                                    if minutes_clicked {
                                         focus = 1;
                                         digits.clear();
                                     }
                                 },
                             );
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(colon_col_w, 0.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.set_width(colon_col_w);
-                                    let colon_w = ui
-                                        .painter()
-                                        .layout_no_wrap(
-                                            ":".to_owned(),
-                                            theme::bold_font(30.0),
-                                            Color32::WHITE,
-                                        )
-                                        .size()
-                                        .x;
-                                    ui.add_space(((colon_col_w - colon_w) / 2.0).max(0.0));
-                                    ui.label(
-                                        RichText::new(":")
-                                            .font(theme::bold_font(30.0))
-                                            .color(p.base_content),
-                                    );
-                                },
+                            let (colon_rect, _) = ui.allocate_exact_size(
+                                egui::vec2(colon_col_w, number_line_height),
+                                Sense::hover(),
+                            );
+                            ui.painter().text(
+                                egui::pos2(colon_rect.center().x, minutes_number_center_y),
+                                Align2::CENTER_CENTER,
+                                ":",
+                                theme::bold_font(30.0),
+                                p.base_content,
                             );
                             ui.allocate_ui_with_layout(
                                 egui::vec2(col_w, 0.0),
@@ -780,8 +788,14 @@ impl UntamoApp {
                                 |ui| {
                                     ui.set_width(col_w);
                                     ui.add_space(((col_w - group_w) / 2.0).max(0.0));
-                                    if timer_unit_control(ui, p, &mut seconds, Some(59), focus == 2)
-                                    {
+                                    let (seconds_clicked, _) = timer_unit_control(
+                                        ui,
+                                        p,
+                                        &mut seconds,
+                                        Some(59),
+                                        focus == 2,
+                                    );
+                                    if seconds_clicked {
                                         focus = 2;
                                         digits.clear();
                                     }

@@ -439,6 +439,10 @@ pub struct UserMenuUi {
     pub show_change_colors: bool,
     pub admin_password: String,
     pub show_admin_login: bool,
+    pub admin_error: Option<String>,
+    pub admin_pending: bool,
+    pub admin_focus: bool,
+    pub admin_request_seq: u64,
 }
 
 #[derive(Clone, Debug, Default)]

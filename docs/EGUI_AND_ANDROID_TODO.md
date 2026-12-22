@@ -152,10 +152,10 @@ sender (disabled unless configured).
   worker (`camera-rs` V4L2/AVFoundation/Media Foundation + `rqrr` pure-Rust QR
   decoding + egui preview texture). Android uses the Tauri barcode-scanner
   pattern: a native CameraX `PreviewView` overlaid on the egui preview rect,
-  CameraX `ImageAnalysis` (`KEEP_ONLY_LATEST`, 1280×720) feeding ML Kit
-  `BarcodeScanning` with `InputImage.fromMediaImage(..., rotationDegrees)`, and
-  a native `ScaleGestureDetector` for pinch zoom (CameraX `setZoomRatio` when
-  hardware zoom exists, preview-scale fallback otherwise). Both paths share the
+  CameraX `ImageAnalysis` (`KEEP_ONLY_LATEST`, 1280×720) forwarding the Y-plane
+  luminance buffer over JNI to the shared Rust `rqrr` engine, and a native
+  `ScaleGestureDetector` for pinch zoom (CameraX `setZoomRatio` when hardware
+  zoom exists, preview-scale fallback otherwise). Both paths share the
   same QR login submission/error handling in Rust; the Android host also handles
   runtime `CAMERA` permission and optional camera hardware declaration.
 - **Android host:** thin Gradle + Kotlin app wrapping eframe via AndroidX
@@ -391,7 +391,7 @@ backend/database/migrations/...      # push_subscriptions table + cleanup
 - Desktop audio: `cpal` + Ogg Opus decoder (evaluate `symphonia` Opus support
   or `opus`/`ogg` crates; test the actual `.opus` files).
 - Desktop QR: webcam capture (`nokhwa`/V4L2) + `rqrr`.
-- Android: Kotlin bridge, CameraX + ML Kit barcode scanning, Media3 ExoPlayer,
+- Android: Kotlin bridge, CameraX + Rust `rqrr` barcode scanning, Media3 ExoPlayer,
   WorkManager, AndroidX GameActivity, Firebase Messaging
   (`com.google.firebase:firebase-messaging`) + Google Services Gradle plugin.
 - `untamo-core`: `reqwest` (rustls), `tokio`, `tokio-tungstenite` (rustls),
@@ -1116,7 +1116,7 @@ Android when logged in (record in `PARITY.md`).
 - [x] QR scanner: runtime `CAMERA` permission via
       `ActivityResultContracts.RequestPermission`; Android uses a native CameraX
       `PreviewView` overlay inside the QR login modal preview rect plus
-      `ImageAnalysis` → ML Kit barcode scanning (Tauri barcode-scanner pattern),
+      `ImageAnalysis` → Rust `qr_engine` JNI bridge (Y-plane + `rqrr`),
       with native `ScaleGestureDetector` pinch zoom and CameraX hardware zoom
       (preview-scale fallback when the camera reports no zoom range). Verified
       permission prompt, upright CameraX preview, pinch zoom, and end-to-end QR
@@ -1387,9 +1387,10 @@ FCM requires Google Play services on the device.
   the GameActivity surface) is added to the GameActivity content view at the
   egui preview rect reported via JNI. CameraX binds `Preview` + `ImageAnalysis`
   (`STRATEGY_KEEP_ONLY_LATEST`, target 1280×720) to the Activity lifecycle;
-  each `ImageProxy` becomes `InputImage.fromMediaImage(media, rotationDegrees)`
-  for ML Kit QR scanning and is closed on completion. Pinch zoom uses a native
-  `ScaleGestureDetector` on the preview view: `CameraControl.setZoomRatio` when
+  each `ImageProxy` Y-plane is forwarded over JNI to the shared Rust `qr_engine`
+  (`rqrr` decode on luminance, crop + zoom applied in Rust) and closed after the
+  synchronous decode completes. Pinch zoom uses a native `ScaleGestureDetector`
+  on the preview view: `CameraControl.setZoomRatio` when
   the camera exposes a zoom range, otherwise a clipped `PreviewView` scale
   fallback so the preview still visibly zooms. Zoom/start/error/code events
   cross JNI into the shared Rust state/event loop.
@@ -1400,7 +1401,7 @@ FCM requires Google Play services on the device.
   no camera, busy, timeout, unsupported format) into inline modal text plus
   error toast; no hanging scan state.
 - Android: host requests runtime `CAMERA` permission and declares camera
-  hardware optional; QR scanning uses the native CameraX/ML Kit overlay
+  hardware optional; QR scanning uses the native CameraX + Rust `rqrr` overlay
   described above (no `camera-rs` capture on Android). Emulator testing uses a
   virtual-scene QR poster or the manual token/JSON fallback (plus unit-test
   fixtures for decode).
@@ -1578,7 +1579,7 @@ cd ../../backend && cargo test         # includes push unit/integration tests
 | --- | --- | --- |
 | wgpu/Vulkan driver differences or surface loss on Android | Black screen/crash on resume/rotation | M0 spike on emulator + ≥2 physical devices; pin eframe/wgpu/winit/android-activity; log adapter/backend; handle resumed/destroyed surface; only wgpu GLES fallback if needed, never glow |
 | eframe Android GameActivity API/toolchain churn | Build/IME/lifecycle breakage | Pin eframe 0.38.x and matching `winit`/`android-activity`; follow `agdk-eframe` pattern; isolate Kotlin host; lock Gradle/AGP/JDK |
-| Native platform work balloons | Delays parity | M0 proves JNI, QR, audio service, exact alarm first; keep bridge narrow and data-driven; reuse Kotlin libraries (CameraX/ML Kit/Media3/WorkManager) instead of reimplementing in Rust |
+| Native platform work balloons | Delays parity | M0 proves JNI, QR, audio service, exact alarm first; keep bridge narrow and data-driven; reuse Kotlin libraries (CameraX/Media3/WorkManager) instead of reimplementing in Rust |
 | Exact alarms / full-screen intent restrictions and OEM battery killers | Alarm fails to ring on time | Use AlarmManager exact + fallback notification; in-app permission onboarding; test Doze/reboot/OEMs; document OS limits; keep offline snapshot in native scheduler |
 | TS behaviour quirks/bugs vs backend drift | "1:1" ambiguity | Capture fixtures early; `PARITY.md` logs deliberate fixes (HTTP error handling, Owner SQLite fields, touch adaptations, dead components omitted); default to matching user-visible copy/outcomes |
 | Audio codec/audio-focus edge cases | Silent alarm or bad UX | Verify Ogg Opus decoding on desktop and Media3 on Android in M0; foreground service + USAGE_ALARM; test screen-off/volume/DND/audio interruption |

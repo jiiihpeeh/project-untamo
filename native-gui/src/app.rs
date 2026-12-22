@@ -132,7 +132,10 @@ pub enum AppEvent {
         generation: u64,
         error: Option<String>,
     },
-    AdminLogin(Result<AdminLoginResponse, untamo_core::ApiError>),
+    AdminLogin {
+        request_id: u64,
+        result: Result<AdminLoginResponse, untamo_core::ApiError>,
+    },
     AdminUsers(Result<Vec<AdminUser>, untamo_core::ApiError>),
     AdminAction(Result<Vec<AdminUser>, untamo_core::ApiError>),
     OwnerLoaded(Result<OwnerConfig, untamo_core::ApiError>),
@@ -1807,22 +1810,35 @@ impl UntamoApp {
                     }
                 }
             }
-            AppEvent::AdminLogin(result) => match result {
-                Ok(response) => {
-                    self.admin.token = response.admin_token;
-                    self.admin.time = response.time;
-                    self.admin.show_pop = false;
-                    self.admin.users_loaded = false;
-                    self.user_menu.admin_password.clear();
-                    self.user_menu.show_admin_login = false;
-                    self.api.set_admin_token(self.admin.token.clone());
-                    self.notify(ToastKind::Success, "Admin", "Admin rights granted");
-                    self.navigate(Route::Admin);
-                    self.spawn_admin_users();
-                    self.admin.users_loaded = true;
+            AppEvent::AdminLogin { request_id, result } => {
+                if request_id == self.user_menu.admin_request_seq {
+                    self.user_menu.admin_pending = false;
+                    match result {
+                        Ok(response) => {
+                            self.admin.token = response.admin_token;
+                            self.admin.time = response.time;
+                            self.admin.show_pop = false;
+                            self.admin.users_loaded = false;
+                            self.admin_request_succeeded();
+                            self.api.set_admin_token(self.admin.token.clone());
+                            self.notify(ToastKind::Success, "Admin", "Admin rights granted");
+                            self.navigate(Route::Admin);
+                            self.spawn_admin_users();
+                            self.admin.users_loaded = true;
+                        }
+                        Err(err) => {
+                            let message = if err.is_unauthorized() {
+                                "Incorrect password. Enter your current account password to get admin rights."
+                                    .to_owned()
+                            } else {
+                                err.message
+                            };
+                            self.user_menu.admin_error = Some(message.clone());
+                            self.notify(ToastKind::Error, "Admin", message);
+                        }
+                    }
                 }
-                Err(_) => self.notify(ToastKind::Error, "Admin", "Cannot get admin rights"),
-            },
+            }
             AppEvent::AdminUsers(result) => match result {
                 Ok(users) => {
                     self.admin.users = users;

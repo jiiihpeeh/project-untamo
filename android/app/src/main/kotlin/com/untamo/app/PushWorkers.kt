@@ -88,7 +88,7 @@ class PushSyncWorker(
 ) : Worker(context, params) {
     override fun doWork(): Result {
         val resultJson = try {
-            syncFromPushNative(PushManager.statePath(applicationContext))
+            syncFromPushNative(AppStateStore.statePath(applicationContext))
         } catch (error: Throwable) {
             Log.w("UntamoPush", "Headless sync failed", error)
             return Result.retry()
@@ -191,7 +191,7 @@ class PushCleanupWorker(
         val deleteBackend = !PushManager.isEnabled(app) && current == null
         val resultJson = try {
             unregisterPushNative(
-                PushManager.statePath(app),
+                AppStateStore.statePath(app),
                 pending.endpointBase,
                 pending.appId,
                 pending.uaid,
@@ -238,6 +238,6 @@ class PushFirebaseMessagingService : FirebaseMessagingService() {
         val chid = data["chid"].orEmpty()
         if (!chid.equals(registration.channelId, ignoreCase = true)) return
         if (!data["body"].isNullOrEmpty()) return
-        PushManager.scheduleSync(app)
+        PushScheduler.scheduleSync(app)
     }
 }
