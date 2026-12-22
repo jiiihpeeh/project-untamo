@@ -282,9 +282,7 @@ async fn activation_requires_server_side_captcha_and_activates_the_user(app: App
 
     // Tests cannot read the random server-side answer, so inject a known
     // challenge for this session using the app's CaptchaStore.
-    let store = app
-        .resolve::<app::services::captcha_store::CaptchaStore>()
-        .await;
+    let store = app.resolve::<app::services::captcha_store::CaptchaStore>().await;
     store.insert(token.clone(), "24680".to_owned());
 
     app.post("/api/activate-account")
@@ -396,7 +394,10 @@ async fn admin_and_owner_routes_require_matching_admin_token(app: Application) -
     login.assert_ok();
     let token = login.json()["token"].as_str().unwrap().to_owned();
 
-    app.get("/admin/users").header("token", &token).await.assert_unauthorized();
+    app.get("/admin/users")
+        .header("token", &token)
+        .await
+        .assert_unauthorized();
 
     let admin = app
         .post("/api/admin")
@@ -407,7 +408,10 @@ async fn admin_and_owner_routes_require_matching_admin_token(app: Application) -
     let admin_token = admin.json()["adminToken"].as_str().unwrap().to_owned();
 
     // Omitting adminToken or sending an empty/wrong one must not be accepted.
-    app.get("/admin/users").header("token", &token).await.assert_unauthorized();
+    app.get("/admin/users")
+        .header("token", &token)
+        .await
+        .assert_unauthorized();
     app.get("/admin/users")
         .header("token", &token)
         .header("adminToken", "")
@@ -436,7 +440,10 @@ async fn forwarded_uri_header_cannot_inject_markup(app: Application) -> laravel:
     let response = app.get("/").header("x-forwarded-uri", attack).await;
     response.assert_ok();
     let html = response.text();
-    assert!(!html.contains("<script>alert(1)"), "raw markup leaked into index: {html}");
+    assert!(
+        !html.contains("<script>alert(1)"),
+        "raw markup leaked into index: {html}"
+    );
 
     let prefixed = app.get("/").header("x-forwarded-uri", "/untamo").await;
     prefixed.assert_ok();
@@ -498,26 +505,17 @@ async fn password_reset_revokes_sessions_and_qr_token_is_single_use(app: Applica
         .await;
     second_login.assert_ok();
 
-    let qr = app
-        .get("/api/qr-token")
-        .header("token", &first_token)
-        .await
-        .json()["qrToken"]
+    let qr = app.get("/api/qr-token").header("token", &first_token).await.json()["qrToken"]
         .as_str()
         .unwrap()
         .to_owned();
-    app.post("/qr-login")
-        .json(json!({ "qrToken": qr }))
-        .await
-        .assert_ok();
+    app.post("/qr-login").json(json!({ "qrToken": qr })).await.assert_ok();
     app.post("/qr-login")
         .json(json!({ "qrToken": qr }))
         .await
         .assert_not_found();
 
-    app.put(format!("/forgot-password/{email}"))
-        .await
-        .assert_ok();
+    app.put(format!("/forgot-password/{email}")).await.assert_ok();
     let row = db::query!("SELECT PasswordResetToken FROM users WHERE Email = {email}")
         .select_one()
         .await?
@@ -602,9 +600,7 @@ async fn owner_settings_secrets_are_masked_and_preserved(app: Application) -> la
         }))
         .await
         .assert_ok();
-    let settings = app
-        .resolve::<app::services::settings::Settings>()
-        .await;
+    let settings = app.resolve::<app::services::settings::Settings>().await;
     let snapshot = settings.snapshot();
     assert_eq!(snapshot.password, "smtp-secret");
     assert_eq!(snapshot.email, "new-mail@example.com");
@@ -672,19 +668,13 @@ async fn countdown_timers_clamp_duration_and_ends_at(app: Application) -> larave
 
 #[laravel::test]
 async fn cors_only_echoes_allowed_origins(app: Application) -> laravel::Result<()> {
-    let local = app
-        .get("/ping")
-        .header("origin", "http://localhost:5173")
-        .await;
+    let local = app.get("/ping").header("origin", "http://localhost:5173").await;
     local.assert_ok();
     assert_eq!(
         local.header("access-control-allow-origin"),
         Some("http://localhost:5173")
     );
-    let evil = app
-        .get("/ping")
-        .header("origin", "https://evil.example")
-        .await;
+    let evil = app.get("/ping").header("origin", "https://evil.example").await;
     evil.assert_ok();
     assert_eq!(evil.header("access-control-allow-origin"), None);
     Ok(())
@@ -693,12 +683,8 @@ async fn cors_only_echoes_allowed_origins(app: Application) -> laravel::Result<(
 #[laravel::test]
 async fn forgot_password_is_rate_limited(app: Application) -> laravel::Result<()> {
     for _ in 0..5 {
-        app.put("/forgot-password/nobody@example.com")
-            .await
-            .assert_ok();
+        app.put("/forgot-password/nobody@example.com").await.assert_ok();
     }
-    app.put("/forgot-password/nobody@example.com")
-        .await
-        .assert_status(429);
+    app.put("/forgot-password/nobody@example.com").await.assert_status(429);
     Ok(())
 }

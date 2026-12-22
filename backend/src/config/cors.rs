@@ -22,13 +22,7 @@ fn cors(env: &Env) -> Cors {
         // served same-origin, and additional origins must be listed explicitly
         // in UNTAMO_CORS_ORIGINS.
         origin_patterns: vec![OriginPattern::new(r"https?://(localhost|127\.0\.0\.1)(:\d+)?")],
-        headers: Allowed::only([
-            "token",
-            "adminToken",
-            "content-type",
-            "accept",
-            "content-encoding",
-        ]),
+        headers: Allowed::only(["token", "adminToken", "content-type", "accept", "content-encoding"]),
         exposed_headers: Vec::new(),
         max_age: Some(0.seconds().into()),
         credentials: false,

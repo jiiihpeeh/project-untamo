@@ -93,10 +93,7 @@ pub async fn delete_user_sessions(user_id: &str) -> laravel::Result<()> {
 }
 
 pub async fn disconnect_user_sockets(ws_hub: &WsHub, user_id: &str) -> laravel::Result<()> {
-    let sessions = Session::query()
-        .filter(Session::user_id.eq(user_id))
-        .get()
-        .await?;
+    let sessions = Session::query().filter(Session::user_id.eq(user_id)).get().await?;
     for session in sessions {
         ws_hub.disconnect(&session.ws_token);
     }
@@ -113,10 +110,7 @@ pub async fn delete_other_user_sessions_with_ws(
     user_id: &str,
     keep_session_id: &str,
 ) -> laravel::Result<()> {
-    let sessions = Session::query()
-        .filter(Session::user_id.eq(user_id))
-        .get()
-        .await?;
+    let sessions = Session::query().filter(Session::user_id.eq(user_id)).get().await?;
     for session in sessions {
         if session.id == keep_session_id {
             continue;

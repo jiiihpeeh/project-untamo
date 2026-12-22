@@ -8,6 +8,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use laravel::http::client::Client;
 use laravel::model::{create, update};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey, signature::Signer};
+use serde::Serialize;
 use serde_json::json;
 use url::Url;
 
@@ -291,6 +292,40 @@ struct Inner {
     pending: Mutex<HashMap<i64, u64>>,
     sequence: AtomicU64,
     config_error_logged: AtomicBool,
+    delivery_attempts: AtomicU64,
+    delivery_successes: AtomicU64,
+    delivery_failures: AtomicU64,
+    delivery_retries: AtomicU64,
+    delivery_pruned: AtomicU64,
+    config_errors: AtomicU64,
+    last_success_at: AtomicU64,
+    last_failure_at: AtomicU64,
+    last_error: Mutex<Option<String>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PushStatus {
+    pub enabled: bool,
+    pub provider: Option<&'static str>,
+    pub integrated_fcm: bool,
+    pub endpoint_base: Option<String>,
+    pub app_id: Option<String>,
+    pub subscriptions: usize,
+    pub web_push_subscriptions: usize,
+    pub autopush_subscriptions: usize,
+    pub bridge_users: usize,
+    pub bridge_channels: usize,
+    pub pending_deliveries: usize,
+    pub delivery_attempts: u64,
+    pub delivery_successes: u64,
+    pub delivery_failures: u64,
+    pub delivery_retries: u64,
+    pub delivery_pruned: u64,
+    pub config_errors: u64,
+    pub last_success_at: u64,
+    pub last_failure_at: u64,
+    pub last_error: Option<String>,
 }
 
 impl PushService {
@@ -314,12 +349,67 @@ impl PushService {
                 pending: Mutex::new(HashMap::new()),
                 sequence: AtomicU64::new(0),
                 config_error_logged: AtomicBool::new(false),
+                delivery_attempts: AtomicU64::new(0),
+                delivery_successes: AtomicU64::new(0),
+                delivery_failures: AtomicU64::new(0),
+                delivery_retries: AtomicU64::new(0),
+                delivery_pruned: AtomicU64::new(0),
+                config_errors: AtomicU64::new(0),
+                last_success_at: AtomicU64::new(0),
+                last_failure_at: AtomicU64::new(0),
+                last_error: Mutex::new(None),
             }),
         }
     }
 
     pub fn config(&self) -> Option<&AutopushConfig> {
         self.inner.config.as_ref()
+    }
+
+    pub async fn status(&self) -> laravel::Result<PushStatus> {
+        let subscriptions = PushSubscription::query().get().await?;
+        let web_push_subscriptions = subscriptions
+            .iter()
+            .filter(|subscription| subscription.provider == "webpush")
+            .count();
+        let autopush_subscriptions = subscriptions.len().saturating_sub(web_push_subscriptions);
+        let bridge_users = PushBridgeUser::query().get().await?.len();
+        let bridge_channels = PushBridgeChannel::query().get().await?.len();
+        let pending_deliveries = self
+            .inner
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .len();
+        let config = self.inner.config.as_ref();
+        let last_error = self
+            .inner
+            .last_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        Ok(PushStatus {
+            enabled: config.is_some(),
+            provider: config.map(|_| "autopush"),
+            integrated_fcm: config.is_some_and(|config| config.integrated()),
+            endpoint_base: config.map(|config| config.endpoint_base().to_owned()),
+            app_id: config.map(|config| config.app_id().to_owned()),
+            subscriptions: subscriptions.len(),
+            web_push_subscriptions,
+            autopush_subscriptions,
+            bridge_users,
+            bridge_channels,
+            pending_deliveries,
+            delivery_attempts: self.inner.delivery_attempts.load(Ordering::Relaxed),
+            delivery_successes: self.inner.delivery_successes.load(Ordering::Relaxed),
+            delivery_failures: self.inner.delivery_failures.load(Ordering::Relaxed),
+            delivery_retries: self.inner.delivery_retries.load(Ordering::Relaxed),
+            delivery_pruned: self.inner.delivery_pruned.load(Ordering::Relaxed),
+            config_errors: self.inner.config_errors.load(Ordering::Relaxed),
+            last_success_at: self.inner.last_success_at.load(Ordering::Relaxed),
+            last_failure_at: self.inner.last_failure_at.load(Ordering::Relaxed),
+            last_error,
+        })
     }
 
     pub fn notify(&self, user_id: &str, exclude_session_id: &str) {
@@ -418,13 +508,19 @@ impl PushService {
                 self.deliver_external(config, &subscription.endpoint, subscription_id)
                     .await?
             };
+            self.inner.delivery_attempts.fetch_add(1, Ordering::Relaxed);
 
             match action {
                 DeliveryAction::Success => {
+                    self.inner.delivery_successes.fetch_add(1, Ordering::Relaxed);
+                    self.inner
+                        .last_success_at
+                        .store(now_ms().max(0) as u64, Ordering::Relaxed);
                     self.record_success(subscription_id).await?;
                     return Ok(());
                 }
                 DeliveryAction::Prune => {
+                    self.inner.delivery_pruned.fetch_add(1, Ordering::Relaxed);
                     tracing::info!(subscription_id, "autopush rejected subscription; removing it");
                     PushSubscription::query()
                         .filter(PushSubscription::id.eq(subscription_id))
@@ -433,16 +529,20 @@ impl PushService {
                     return Ok(());
                 }
                 DeliveryAction::ConfigError(status) => {
+                    self.inner.config_errors.fetch_add(1, Ordering::Relaxed);
                     self.log_config_error(status, "autopush rejected push delivery; check VAPID configuration");
                     self.record_failure(subscription_id).await?;
                     return Ok(());
                 }
                 DeliveryAction::Retry => {
                     if attempt + 1 >= MAX_DELIVERY_ATTEMPTS {
+                        self.inner.delivery_failures.fetch_add(1, Ordering::Relaxed);
+                        self.note_failure("push delivery failed after retries");
                         tracing::warn!(subscription_id, "autopush delivery failed after retries");
                         self.record_failure(subscription_id).await?;
                         return Ok(());
                     }
+                    self.inner.delivery_retries.fetch_add(1, Ordering::Relaxed);
                     if let Some(delay) = RETRY_DELAYS_MS.get(attempt) {
                         tokio::time::sleep(Duration::from_millis(*delay)).await;
                     }
@@ -585,11 +685,23 @@ impl PushService {
     }
 
     fn log_config_error(&self, status: u16, message: &str) {
+        self.note_failure(message);
         if !self.inner.config_error_logged.swap(true, Ordering::Relaxed) {
             tracing::error!(status, "{message}");
         } else {
             tracing::debug!(status, "{message}");
         }
+    }
+
+    fn note_failure(&self, message: &str) {
+        self.inner
+            .last_failure_at
+            .store(now_ms().max(0) as u64, Ordering::Relaxed);
+        *self
+            .inner
+            .last_error
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(message.to_owned());
     }
 
     async fn record_success(&self, subscription_id: i64) -> laravel::Result<()> {

@@ -879,6 +879,7 @@ fn ClockCircularSlider(
     on_change: Callback<f64>,
     arc_color: &'static str,
     arc_background_color: &'static str,
+    #[prop(default = 1.0)] wheel_step: f64,
     #[prop(into)] aria_label: String,
 ) -> impl IntoView {
     let dragging = RwSignal::new(false);
@@ -911,6 +912,20 @@ fn ClockCircularSlider(
             }
         }
     };
+    let on_wheel = move |ev: web_sys::WheelEvent| {
+        ev.prevent_default();
+        let delta = if ev.delta_y() != 0.0 {
+            ev.delta_y()
+        } else {
+            ev.delta_x()
+        };
+        if delta == 0.0 {
+            return;
+        }
+        let step = if delta > 0.0 { wheel_step } else { -wheel_step };
+        let next = (value.get_untracked() + step).clamp(0.0, 100.0);
+        on_change.run(next);
+    };
     view! {
         <svg class="clock-slider" width="125" height="125" role="slider"
             aria-label=aria_label
@@ -920,7 +935,8 @@ fn ClockCircularSlider(
             on:mousemove=on_mousemove
             on:mouseup=move |_| dragging.set(false)
             on:mouseleave=move |_| dragging.set(false)
-            on:mouseenter=on_mouseenter>
+            on:mouseenter=on_mouseenter
+            on:wheel=on_wheel>
             <path d=background_path fill=arc_background_color />
             <path d=active_path fill=arc_color />
             <circle class="clock-slider-handle" r="8"
@@ -981,14 +997,16 @@ fn TimePickerModal(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
                                 <td>
                                     <div class="clock-center">
                                         <ClockCircularSlider value=hours_slider on_change=on_hours_change
-                                            arc_color="#690" arc_background_color="#aaa" aria_label="Hours" />
+                                            arc_color="#690" arc_background_color="#aaa"
+                                            wheel_step=25.0 / 6.0 aria_label="Hours" />
                                     </div>
                                 </td>
                                 <td></td>
                                 <td>
                                     <div class="clock-center">
                                         <ClockCircularSlider value=minutes_slider on_change=on_minutes_change
-                                            arc_color="blue" arc_background_color="gray" aria_label="Minutes" />
+                                            arc_color="blue" arc_background_color="gray"
+                                            wheel_step=5.0 / 3.0 aria_label="Minutes" />
                                     </div>
                                 </td>
                             </tr>
@@ -1337,14 +1355,16 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8)
                                 <td>
                                     <div class="clock-center">
                                         <ClockCircularSlider value=minutes_slider on_change=on_minutes_change
-                                            arc_color="blue" arc_background_color="gray" aria_label="Minutes" />
+                                            arc_color="blue" arc_background_color="gray"
+                                            wheel_step=5.0 / 3.0 aria_label="Minutes" />
                                     </div>
                                 </td>
                                 <td></td>
                                 <td>
                                     <div class="clock-center">
                                         <ClockCircularSlider value=seconds_slider on_change=on_seconds_change
-                                            arc_color="#690" arc_background_color="gray" aria_label="Seconds" />
+                                            arc_color="#690" arc_background_color="gray"
+                                            wheel_step=5.0 / 3.0 aria_label="Seconds" />
                                     </div>
                                 </td>
                             </tr>
@@ -2355,8 +2375,7 @@ fn ProfileModal() -> impl IntoView {
         if !password.get().is_empty() && password.get().len() < 6 {
             return false;
         }
-        let needs_current_password =
-            email.get() != initial_email || change_password.get();
+        let needs_current_password = email.get() != initial_email || change_password.get();
         if needs_current_password && password.get().is_empty() {
             return false;
         }

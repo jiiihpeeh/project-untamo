@@ -4,9 +4,7 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::http::auth::{
-    delete_session_by_token, delete_user_sessions_with_ws, find_session,
-};
+use crate::http::auth::{delete_session_by_token, delete_user_sessions_with_ws, find_session};
 use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{QrToken, QueuedEmail, Session, User};
 use crate::services::captcha_store::CaptchaStore;
@@ -318,11 +316,9 @@ pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response 
     }
 
     // Atomically consume the token so concurrent requests cannot both log in.
-    let consumed = db::query!(
-        "DELETE FROM qr WHERE Token = {qr_token} RETURNING User, Time"
-    )
-    .delete_returning()
-    .await;
+    let consumed = db::query!("DELETE FROM qr WHERE Token = {qr_token} RETURNING User, Time")
+        .delete_returning()
+        .await;
     let user_id = match consumed {
         Ok(Some(row)) => {
             let expires_at: i64 = match row.try_get("Time") {

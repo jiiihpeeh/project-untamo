@@ -1,0 +1,20 @@
+services:
+  untamo:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: untamo-server:local
+    env_file:
+      - .env
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 3001
+      DATABASE_URL: sqlite:///var/lib/untamo/storage/app/untamo.db?mode=rwc
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - untamo-data:/var/lib/untamo
+    restart: unless-stopped
+
+volumes:
+  untamo-data:

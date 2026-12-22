@@ -157,11 +157,7 @@ pub async fn edit_user_state(
     }
 }
 
-pub async fn remove_user(
-    ws_hub: Inject<WsHub>,
-    Params(param): Params<IdParam>,
-    request: Request,
-) -> Response {
+pub async fn remove_user(ws_hub: Inject<WsHub>, Params(param): Params<IdParam>, request: Request) -> Response {
     let Some(context) = admin_context(&request) else {
         return message(401, "Unauthorized");
     };
@@ -235,6 +231,23 @@ pub async fn get_owner_settings(settings: Inject<Settings>, request: Request) ->
     let mut snapshot = current_owner_settings(&settings).await;
     snapshot.password.clear();
     data(snapshot)
+}
+
+pub async fn push_status(push: Inject<PushService>, request: Request) -> Response {
+    let Some(context) = admin_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+    if !context.user.owner {
+        return message(401, "Unauthorized");
+    }
+
+    match push.status().await {
+        Ok(status) => data(status),
+        Err(error) => {
+            tracing::error!(%error, "failed to load push status");
+            message(500, "Failed to get push status")
+        }
+    }
 }
 
 pub async fn set_owner_settings(settings: Inject<Settings>, request: Request) -> Response {

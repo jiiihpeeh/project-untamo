@@ -2840,18 +2840,18 @@ impl UntamoApp {
         if !self.state.token.is_empty() {
             let now = Local::now().timestamp_millis();
             match self.session {
-                SessionStatus::Unknown => {
-                    if now - self.last_session_retry_ms >= 30_000 {
-                        self.last_session_retry_ms = now;
-                        self.spawn_validate_session();
-                    }
+                SessionStatus::Unknown
+                    if now - self.last_session_retry_ms >= 30_000 =>
+                {
+                    self.last_session_retry_ms = now;
+                    self.spawn_validate_session();
                 }
-                SessionStatus::Valid => {
-                    if now - self.last_background_sync_ms >= 5 * 60 * 1000 {
-                        self.last_background_sync_ms = now;
-                        self.spawn_update();
-                        self.spawn_web_colors();
-                    }
+                SessionStatus::Valid
+                    if now - self.last_background_sync_ms >= 5 * 60 * 1000 =>
+                {
+                    self.last_background_sync_ms = now;
+                    self.spawn_update();
+                    self.spawn_web_colors();
                 }
                 _ => {}
             }
@@ -3320,14 +3320,16 @@ mod tests {
     #[test]
     fn timezone_change_recomputes_scheduled_alarm() {
         let ctx = Context::default();
-        let mut state = PersistedState::default();
-        state.token = "persisted-session".to_owned();
-        state.current_device = Some("dev-1".to_owned());
-        state.devices = vec![Device {
-            id: "dev-1".to_owned(),
-            device_name: "Desktop".to_owned(),
-            device_type: DeviceType::Desktop,
-        }];
+        let mut state = PersistedState {
+            token: "persisted-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            devices: vec![Device {
+                id: "dev-1".to_owned(),
+                device_name: "Desktop".to_owned(),
+                device_type: DeviceType::Desktop,
+            }],
+            ..Default::default()
+        };
         let mut alarm = Alarm::new_draft(Some("dev-1"), Local::now());
         alarm.id = "alarm-1".to_owned();
         alarm.occurrence = AlarmCases::Daily;
@@ -3347,14 +3349,16 @@ mod tests {
     #[test]
     fn offline_persisted_alarm_rings_while_session_is_not_valid() {
         let ctx = Context::default();
-        let mut state = PersistedState::default();
-        state.token = "persisted-session".to_owned();
-        state.current_device = Some("dev-1".to_owned());
-        state.devices = vec![Device {
-            id: "dev-1".to_owned(),
-            device_name: "Desktop".to_owned(),
-            device_type: DeviceType::Desktop,
-        }];
+        let mut state = PersistedState {
+            token: "persisted-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            devices: vec![Device {
+                id: "dev-1".to_owned(),
+                device_name: "Desktop".to_owned(),
+                device_type: DeviceType::Desktop,
+            }],
+            ..Default::default()
+        };
         let mut alarm = Alarm::new_draft(Some("dev-1"), Local::now());
         alarm.id = "offline-alarm".to_owned();
         state.alarms = vec![alarm];

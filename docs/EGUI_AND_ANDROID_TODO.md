@@ -1236,8 +1236,9 @@ Android when logged in (record in `PARITY.md`).
       untamo-sync`); debounce/coalesce per user+subscription; exclude
       originating session; background retries/backoff; called from existing WS
       broadcast/mutation sites (alarms, devices, timers, user edit, web
-      colors); structured logs included. [ ] Metrics/health indicator still
-      pending.
+      colors); structured logs included; owner-authenticated
+      `GET /admin/push-status` exposes delivery/bridge counters and last
+      error/success timestamps for health/alerting.
 - [x] **Android opt-in UI:** Android-only "Background sync" section in
       Settings with Off/Enabling/On/Error/Unavailable states, explanation,
       enable/disable/retry, last synced timestamp; hidden on desktop; disabled

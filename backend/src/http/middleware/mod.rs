@@ -64,9 +64,7 @@ async fn authenticate_admin(request: &Request) -> Option<AdminContext> {
         return None;
     }
 
-    let Some(admin_token) = request.header("adminToken") else {
-        return None;
-    };
+    let admin_token = request.header("adminToken")?;
     if admin_token.is_empty() || !constant_time_eq(admin_token, &admin.token) {
         return None;
     }

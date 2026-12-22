@@ -127,11 +127,7 @@ pub async fn update_ws_token(ws_hub: Inject<WsHub>, request: Request) -> Respons
     data(json!({ "wsToken": ws_token }))
 }
 
-pub async fn refresh_token(
-    ws_hub: Inject<WsHub>,
-    settings: Inject<Settings>,
-    request: Request,
-) -> Response {
+pub async fn refresh_token(ws_hub: Inject<WsHub>, settings: Inject<Settings>, request: Request) -> Response {
     let Some(context) = session_context(&request) else {
         return message(401, "Unauthorized");
     };
@@ -247,8 +243,7 @@ pub async fn edit_user(
     }
 
     if changing_password
-        && let Err(error) =
-            delete_other_user_sessions_with_ws(&ws_hub, &user.id, &context.session.id).await
+        && let Err(error) = delete_other_user_sessions_with_ws(&ws_hub, &user.id, &context.session.id).await
     {
         tracing::error!(%error, "failed to revoke other sessions after password change");
         return message(500, "Failed to revoke other sessions");

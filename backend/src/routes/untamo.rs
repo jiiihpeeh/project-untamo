@@ -32,21 +32,27 @@ pub fn routes(route: &mut Router) {
 
     route.post("/login", auth::login).middleware(Throttle::per_minute(20));
     route.post("/logout", auth::logout);
-    route.post("/register", auth::register).middleware(Throttle::per_minute(10));
+    route
+        .post("/register", auth::register)
+        .middleware(Throttle::per_minute(10));
     route
         .post("/api/activate-account", auth::activate_account)
         .middleware(Throttle::per_minute(20));
     route
         .put("/resend-activation/{email}", auth::resend_activation)
         .middleware(Throttle::per_minute(5));
-    route.get("/api/activation-captcha", auth::activation_captcha).middleware(Throttle::per_minute(20));
+    route
+        .get("/api/activation-captcha", auth::activation_captcha)
+        .middleware(Throttle::per_minute(20));
     route
         .put("/forgot-password/{email}", auth::forgot_password)
         .middleware(Throttle::per_minute(5));
     route
         .post("/reset-password", auth::reset_password)
         .middleware(Throttle::per_minute(10));
-    route.post("/qr-login", auth::qr_login).middleware(Throttle::per_minute(30));
+    route
+        .post("/qr-login", auth::qr_login)
+        .middleware(Throttle::per_minute(30));
 
     route.get("/register-check", sockets::register_check);
     route.get("/action/{token}", sockets::action);
@@ -104,6 +110,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(require_owner).group(|route| {
         route.get("/admin/owner-settings", admin::get_owner_settings);
         route.post("/admin/owner-settings", admin::set_owner_settings);
+        route.get("/admin/push-status", admin::push_status);
     });
 
     route.fallback(not_found);

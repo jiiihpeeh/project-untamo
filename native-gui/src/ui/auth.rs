@@ -419,8 +419,14 @@ impl UntamoApp {
                         );
                         ui.add_space(6.0);
                         widgets::text_input(ui, p, &mut self.activate.captcha, "", false, width);
-                        if widgets::button(ui, p, "New code", ButtonVariant::Default, ButtonSize::Sm)
-                            .clicked()
+                        if widgets::button(
+                            ui,
+                            p,
+                            "New code",
+                            ButtonVariant::Default,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
                         {
                             self.activate.captcha_loaded = false;
                             self.activate.captcha.clear();

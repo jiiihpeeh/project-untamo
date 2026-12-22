@@ -168,6 +168,28 @@ How it works:
   are scheduled; the Settings panel only reads `/api/push/config` when opened
   to show availability.
 
+### Push health and alerting
+
+Owners/admins can query `GET /admin/push-status` with `token` and `adminToken`
+headers. The response reports whether push is enabled and integrated, endpoint
+and app-id configuration, subscription counts (`subscriptions`,
+`webPushSubscriptions`, `autopushSubscriptions`), FCM bridge counts, pending
+deliveries, delivery attempts/successes/failures/retries/pruned, configuration
+errors, last success/failure timestamps, and the last error message.
+
+Suggested alerting:
+
+- Alert when `enabled` is unexpectedly false or `integratedFcm` changes.
+- Alert on any increase in `configErrors` (VAPID/FCM credential or audience
+  problems) or when `lastError` becomes non-null.
+- Alert on sustained `deliveryFailures` growth or when `lastSuccessAt` stops
+  advancing while mutations are occurring.
+- Alert when `bridgeUsers`/`bridgeChannels` or subscriptions drop unexpectedly
+  (registrations pruned by 404/410 or expired TTLs).
+- Keep push best-effort: alarms are scheduled locally on Android and web/desktop
+  clients still fall back to foreground/periodic sync, so push lag should not
+  page as an alarm outage.
+
 ### Always-available baseline sync / offline queue
 
 Independent of opt-in push, `BaselineSyncWorker` runs a unique 15-minute

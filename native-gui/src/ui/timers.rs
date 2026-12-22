@@ -905,13 +905,7 @@ fn spin_step(value: &mut u64, max: u64, increment: bool, circular: bool) {
 const TIMER_SPINBOX_WIDTH: f32 = 46.0;
 const TIMER_SPINBOX_HEIGHT: f32 = 116.0;
 
-fn timer_colon(
-    ui: &mut Ui,
-    p: &Palette,
-    width: f32,
-    height: f32,
-    number_center_y: f32,
-) {
+fn timer_colon(ui: &mut Ui, p: &Palette, width: f32, height: f32, number_center_y: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     ui.painter().text(
         egui::pos2(rect.center().x, number_center_y),

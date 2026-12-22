@@ -737,11 +737,7 @@ impl UntamoApp {
                     ui.add_space(6.0);
                     let number_line_height = ui
                         .painter()
-                        .layout_no_wrap(
-                            "00".to_owned(),
-                            theme::bold_font(32.0),
-                            Color32::WHITE,
-                        )
+                        .layout_no_wrap("00".to_owned(), theme::bold_font(32.0), Color32::WHITE)
                         .size()
                         .y;
                     let mut minutes_number_center_y = 0.0;

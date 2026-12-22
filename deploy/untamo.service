@@ -1,0 +1,25 @@
+[Unit]
+Description=Untamo alarm clock backend
+Documentation=https://github.com/jiiihpeeh/project-untamo
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=untamo
+Group=untamo
+WorkingDirectory=/var/lib/untamo
+EnvironmentFile=/etc/untamo/untamo.env
+ExecStartPre=/bin/mkdir -p /var/lib/untamo/storage/app
+ExecStart=/usr/local/bin/untamo_server
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/untamo
+
+[Install]
+WantedBy=multi-user.target

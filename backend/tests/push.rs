@@ -518,6 +518,38 @@ async fn web_push_subscription_validates_and_delivers_bodyless_wake(app: Applica
     assert_eq!(claims["aud"], "https://fcm.googleapis.com");
     assert_eq!(claims["sub"], "mailto:admin@example.com");
 
+    app.get("/admin/push-status")
+        .header("token", &token)
+        .await
+        .assert_unauthorized();
+    let admin = app
+        .post("/api/admin")
+        .header("token", &token)
+        .json(json!({ "password": PASSWORD }))
+        .await;
+    admin.assert_ok();
+    let admin_token = admin.json()["adminToken"].as_str().unwrap().to_owned();
+    let status = app
+        .get("/admin/push-status")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await;
+    status.assert_ok();
+    let status = status.json().clone();
+    assert_eq!(status["enabled"], true);
+    assert_eq!(status["provider"], "autopush");
+    assert_eq!(status["integratedFcm"], true);
+    assert_eq!(status["subscriptions"], 1);
+    assert_eq!(status["webPushSubscriptions"], 1);
+    assert_eq!(status["autopushSubscriptions"], 0);
+    assert_eq!(status["deliveryAttempts"], 1);
+    assert_eq!(status["deliverySuccesses"], 1);
+    assert_eq!(status["deliveryFailures"], 0);
+    assert_eq!(status["deliveryRetries"], 0);
+    assert!(status["lastSuccessAt"].as_u64().unwrap() > 0);
+    assert_eq!(status["lastFailureAt"], 0);
+    assert!(status["lastError"].is_null());
+
     Ok(())
 }
 

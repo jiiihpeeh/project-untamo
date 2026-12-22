@@ -106,7 +106,9 @@ impl EngineState {
 static ENGINE: LazyLock<Mutex<EngineState>> = LazyLock::new(|| Mutex::new(EngineState::new()));
 
 fn engine_lock() -> std::sync::MutexGuard<'static, EngineState> {
-    ENGINE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    ENGINE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub(crate) fn start_session() -> u64 {
@@ -175,11 +177,7 @@ pub(crate) fn compute_crop(
 }
 
 fn required_frame_len(frame: &FrameView<'_>) -> Option<usize> {
-    if frame.width == 0
-        || frame.height == 0
-        || frame.row_stride == 0
-        || frame.pixel_stride == 0
-    {
+    if frame.width == 0 || frame.height == 0 || frame.row_stride == 0 || frame.pixel_stride == 0 {
         return None;
     }
     let last_row = frame.row_stride.checked_mul(frame.height - 1)?;
@@ -348,12 +346,7 @@ mod android {
         CropRect, FrameView, decode_luma_frame, dispose_engine, start_session, stop_session,
     };
 
-    fn crop_from_java(
-        left: jint,
-        top: jint,
-        right: jint,
-        bottom: jint,
-    ) -> Option<CropRect> {
+    fn crop_from_java(left: jint, top: jint, right: jint, bottom: jint) -> Option<CropRect> {
         if left < 0 || top < 0 || right <= left || bottom <= top {
             return None;
         }
@@ -545,7 +538,15 @@ mod tests {
     #[test]
     fn crop_geometry_applies_zoom_and_clamps_bounds() {
         let full = compute_crop(1280, 720, None, 1.0).unwrap();
-        assert_eq!(full, CropRect { left: 0, top: 0, right: 1280, bottom: 720 });
+        assert_eq!(
+            full,
+            CropRect {
+                left: 0,
+                top: 0,
+                right: 1280,
+                bottom: 720
+            }
+        );
 
         let two_x = compute_crop(1280, 720, None, 2.0).unwrap();
         assert_eq!(two_x.width(), 640);
@@ -556,16 +557,34 @@ mod tests {
         let zoomed = compute_crop(
             1280,
             720,
-            Some(CropRect { left: 100, top: 50, right: 900, bottom: 650 }),
+            Some(CropRect {
+                left: 100,
+                top: 50,
+                right: 900,
+                bottom: 650,
+            }),
             2.0,
         )
         .unwrap();
-        assert_eq!(zoomed, CropRect { left: 300, top: 200, right: 700, bottom: 500 });
+        assert_eq!(
+            zoomed,
+            CropRect {
+                left: 300,
+                top: 200,
+                right: 700,
+                bottom: 500
+            }
+        );
 
         let clamped = compute_crop(
             100,
             100,
-            Some(CropRect { left: 500, top: 500, right: 600, bottom: 600 }),
+            Some(CropRect {
+                left: 500,
+                top: 500,
+                right: 600,
+                bottom: 600,
+            }),
             4.0,
         );
         assert!(clamped.is_none());
@@ -591,8 +610,11 @@ mod tests {
             row_stride,
             pixel_stride: 2,
         };
-        let image = extract_luma(&frame, compute_crop(luma.width, luma.height, None, 1.0).unwrap())
-            .expect("extract luma");
+        let image = extract_luma(
+            &frame,
+            compute_crop(luma.width, luma.height, None, 1.0).unwrap(),
+        )
+        .expect("extract luma");
         assert_eq!(decode_qr_luma_multiscale(&image).as_deref(), Some(payload));
     }
 
@@ -620,7 +642,10 @@ mod tests {
         let cropped = extract_luma(&frame, crop).expect("extract zoomed luma");
         assert_eq!(cropped.width, 360);
         assert_eq!(cropped.height, 360);
-        assert_eq!(decode_qr_luma_multiscale(&cropped).as_deref(), Some(payload));
+        assert_eq!(
+            decode_qr_luma_multiscale(&cropped).as_deref(),
+            Some(payload)
+        );
     }
 
     #[test]
@@ -635,7 +660,12 @@ mod tests {
         assert_eq!(
             extract_luma(
                 &empty,
-                CropRect { left: 0, top: 0, right: 1, bottom: 1 },
+                CropRect {
+                    left: 0,
+                    top: 0,
+                    right: 1,
+                    bottom: 1
+                },
             ),
             Err(EngineError::InvalidFrame)
         );
@@ -649,7 +679,12 @@ mod tests {
         assert_eq!(
             extract_luma(
                 &too_short,
-                CropRect { left: 0, top: 0, right: 10, bottom: 10 },
+                CropRect {
+                    left: 0,
+                    top: 0,
+                    right: 10,
+                    bottom: 10
+                },
             ),
             Err(EngineError::InvalidFrame)
         );

@@ -112,6 +112,12 @@ The native desktop frontend is the `native-gui/` crate:
 # start the Rust backend first (see above), then:
 cd native-gui
 cargo run --release
+
+# package the Linux desktop client (bundle + install script)
+./native-gui/package-linux.sh
+# or run the full release script, which also packages the desktop client and
+# writes build-project/SHA256SUMS (set UNTAMO_BUILD_ANDROID=1 to add APK/AAB):
+./build.sh
 ```
 
 The app implements session restore/login, registration/password reset/activation
@@ -196,3 +202,4 @@ itself with `--test-session` (for example `native-gui/target/debug/untamo
 - [`docs/CROSS_PLATFORM_TODO.md`](docs/CROSS_PLATFORM_TODO.md) — remaining reliability, parity, push, release, and verification TODO (platform coverage expansion excluded).
 - [`android/README.md`](android/README.md) — Android build, signing, push setup, and architecture notes.
 - [`web/README.md`](web/README.md) — web build and transport details.
+- [`deploy/README.md`](deploy/README.md) — production deployment (Docker Compose, systemd, TLS proxy, backups, push/VAPID rotation).

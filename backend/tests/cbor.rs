@@ -653,9 +653,7 @@ async fn cbor_covers_activation_and_password_recovery_routes(app: Application) -
         .await;
     assert_cbor_headers(captcha.assert_ok());
     assert!(decode_cbor_bytes(&captcha).starts_with(b"\x89PNG\r\n\x1a\n"));
-    let store = app
-        .resolve::<app::services::captcha_store::CaptchaStore>()
-        .await;
+    let store = app.resolve::<app::services::captcha_store::CaptchaStore>().await;
     store.insert(token.clone(), "13579".to_owned());
     let answer = "13579";
 

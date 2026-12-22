@@ -66,7 +66,12 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       cleanup retry, session expiry, and bridge restart.
 - [ ] Measure real background/Doze delivery latency; add a pinned high-priority
       FCM patch or upstream PR if normal priority is too slow.
-- [ ] Add push delivery metrics / health indicator and document alerting.
+- [x] Add push delivery metrics / health indicator and document alerting.
+      Owner-authenticated `GET /admin/push-status` returns enabled/provider/
+      integrated-FCM config, subscription/bridge counts, pending deliveries,
+      delivery attempts/successes/failures/retries/pruned, config errors,
+      last success/failure timestamps, and the last error; alerting guidance is
+      documented in `android/README.md`.
 - [ ] Add the optional pinned `deploy/autopush/` Compose stack and ops README
       (secrets, TLS reverse proxy, backups, upgrades, VAPID rotation), or remove
       stale references if the integrated backend FCM path is the only supported
@@ -76,8 +81,11 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 
 - [ ] Implement dedicated reminder scheduling/validation and non-alarm
       notification deep links.
-- [ ] Web: finish the circular drag/wheel time picker, alarm-card hover/popover
-      parity, and mobile/touch layout pass.
+- [x] Web: finish the circular drag/wheel time picker. Added wheel adjustment
+      to `ClockCircularSlider` with per-field steps (hours/minutes/seconds) for
+      both alarm time and timer pickers.
+- [ ] Web: mobile/touch layout pass and final alarm-card hover/popover parity
+      review.
 - [ ] Web: improve QR camera fallback messaging for browsers without
       `BarcodeDetector`; revisit `localStorage` audio cache limits (IndexedDB
       if needed).
@@ -97,16 +105,29 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 
 ## P1 — Build, release, and deployment
 
-- [ ] Add CI covering `cargo fmt --check`, clippy, backend/core/web/native tests,
+- [x] Add CI covering `cargo fmt --check`, clippy, backend/core/web/native tests,
       wasm checks, Android debug/release builds, and snapshot tests.
-- [ ] Extend the root release flow beyond web+backend to build/package the
+      `.github/workflows/ci.yml` runs backend/core fmt+clippy+tests, web
+      fmt+wasm clippy+Rust minifier+release build, native fmt+clippy+tests+
+      package smoke, Android debug+release x86_64 builds, and deploy-config
+      validation.
+- [x] Extend the root release flow beyond web+backend to build/package the
       existing desktop client and Android artifacts, with versioning and
-      checksums.
-- [ ] Package the existing Linux desktop build (installable bundle, desktop
-      entry, icon installation, autostart hook).
-- [ ] Add production deployment documentation/artifacts: Docker or systemd,
+      checksums. `./build.sh` now packages the Linux desktop client
+      (`native-gui/package-linux.sh`) and writes `build-project/SHA256SUMS`;
+      set `UNTAMO_BUILD_ANDROID=1` to also build/package release APK/AAB
+      artifacts.
+- [x] Package the existing Linux desktop build (installable bundle, desktop
+      entry, icon installation, autostart hook). `native-gui/package-linux.sh`
+      emits a versioned `untamo-desktop-linux-<arch>-<version>.tar.xz` with the
+      binary, icons, desktop/autostart templates, README, and `install.sh`
+      (`--prefix` support).
+- [x] Add production deployment documentation/artifacts: Docker or systemd,
       TLS reverse proxy, backups, migrations, secret management, and health
-      checks.
+      checks. Added `deploy/` with `Dockerfile`, `docker-compose.yml`,
+      `.env.example`, `untamo.service`, `Caddyfile`, `backup.sh`, and
+      `README.md` covering secrets, TLS/WebSockets, upgrades, migrations,
+      backups/restore, health checks, and VAPID/FCM push rotation.
 
 ## P2 — Verification and documentation
 

@@ -1,0 +1,6 @@
+# Caddy automatically provisions and renews TLS certificates and proxies
+# WebSocket upgrades (/action, /register-check) without extra configuration.
+alarm.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3001
+}

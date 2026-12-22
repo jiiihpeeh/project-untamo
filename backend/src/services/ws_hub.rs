@@ -4,8 +4,8 @@ use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
-use tokio::sync::mpsc::{self, Sender};
 use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::mpsc::{self, Sender};
 use tokio::sync::watch;
 
 use std::collections::HashMap;
@@ -310,7 +310,14 @@ mod tests {
         rx.try_recv().expect("expected a websocket message")
     }
 
-    fn test_channel(capacity: usize) -> (Sender<Message>, Receiver<Message>, watch::Sender<bool>, CloseReceiver<bool>) {
+    fn test_channel(
+        capacity: usize,
+    ) -> (
+        Sender<Message>,
+        Receiver<Message>,
+        watch::Sender<bool>,
+        CloseReceiver<bool>,
+    ) {
         let (tx, rx) = mpsc::channel(capacity);
         let (close_tx, close_rx) = watch::channel(false);
         (tx, rx, close_tx, close_rx)
