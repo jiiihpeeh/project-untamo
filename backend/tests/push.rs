@@ -87,6 +87,16 @@ async fn subscription_count() -> laravel::Result<i64> {
     row.try_get("count")
 }
 
+async fn admin_token(app: &Application, token: &str) -> String {
+    let admin = app
+        .post("/api/admin")
+        .header("token", token)
+        .json(json!({ "password": PASSWORD }))
+        .await;
+    admin.assert_ok();
+    admin.json()["adminToken"].as_str().unwrap().to_owned()
+}
+
 fn fcm_token_response() -> Value {
     json!({
         "access_token": "test-access-token",
@@ -522,13 +532,7 @@ async fn web_push_subscription_validates_and_delivers_bodyless_wake(app: Applica
         .header("token", &token)
         .await
         .assert_unauthorized();
-    let admin = app
-        .post("/api/admin")
-        .header("token", &token)
-        .json(json!({ "password": PASSWORD }))
-        .await;
-    admin.assert_ok();
-    let admin_token = admin.json()["adminToken"].as_str().unwrap().to_owned();
+    let admin_token = admin_token(&app, &token).await;
     let status = app
         .get("/admin/push-status")
         .header("token", &token)
@@ -549,6 +553,131 @@ async fn web_push_subscription_validates_and_delivers_bodyless_wake(app: Applica
     assert!(status["lastSuccessAt"].as_u64().unwrap() > 0);
     assert_eq!(status["lastFailureAt"], 0);
     assert!(status["lastError"].is_null());
+
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create_push)]
+async fn web_push_prunes_gone_subscription_and_reports_status(app: Application) -> laravel::Result<()> {
+    let token = register_and_login(&app, "webpush-prune@example.com").await?;
+    let origin_token = login(&app, "webpush-prune@example.com").await;
+    let endpoint = "https://fcm.googleapis.com/fcm/send/web-token-prune";
+    app.post("/api/push/subscription")
+        .header("token", &token)
+        .json(json!({
+            "provider": "webpush",
+            "transport": "webpush",
+            "endpoint": endpoint,
+        }))
+        .await
+        .assert_ok();
+    let admin_token = admin_token(&app, &token).await;
+
+    let http = client::fake()
+        .prevent_stray_requests()
+        .with("fcm.googleapis.com/fcm/send/*", client::response().status(410));
+    app.post("/api/timer")
+        .header("token", &origin_token)
+        .json(json!({ "title": "Prune web push", "laps": [] }))
+        .await
+        .assert_ok();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(http.sent().len(), 1);
+    assert_eq!(subscription_count().await?, 0);
+
+    let status = app
+        .get("/admin/push-status")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await;
+    status.assert_ok();
+    let status = status.json().clone();
+    assert_eq!(status["deliveryAttempts"], 1);
+    assert_eq!(status["deliveryPruned"], 1);
+    assert_eq!(status["subscriptions"], 0);
+    assert_eq!(status["webPushSubscriptions"], 0);
+    assert_eq!(status["deliveryFailures"], 0);
+    assert_eq!(status["configErrors"], 0);
+
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create_push)]
+async fn web_push_config_errors_and_retries_update_health_metrics(app: Application) -> laravel::Result<()> {
+    let token = register_and_login(&app, "webpush-health@example.com").await?;
+    let origin_token = login(&app, "webpush-health@example.com").await;
+    let endpoint = "https://fcm.googleapis.com/fcm/send/web-token-health";
+    app.post("/api/push/subscription")
+        .header("token", &token)
+        .json(json!({
+            "provider": "webpush",
+            "transport": "webpush",
+            "endpoint": endpoint,
+        }))
+        .await
+        .assert_ok();
+    let admin_token = admin_token(&app, &token).await;
+
+    let http = client::fake()
+        .prevent_stray_requests()
+        .with("fcm.googleapis.com/fcm/send/*", client::response().status(403));
+    app.post("/api/timer")
+        .header("token", &origin_token)
+        .json(json!({ "title": "Trigger config error", "laps": [] }))
+        .await
+        .assert_ok();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(http.sent().len(), 1);
+    drop(http);
+
+    let status = app
+        .get("/admin/push-status")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await;
+    status.assert_ok();
+    let status = status.json().clone();
+    assert_eq!(status["deliveryAttempts"], 1);
+    assert_eq!(status["deliverySuccesses"], 0);
+    assert_eq!(status["configErrors"], 1);
+    assert_eq!(status["subscriptions"], 1);
+    assert!(status["lastFailureAt"].as_u64().unwrap() > 0);
+    assert!(status["lastError"].as_str().unwrap().contains("VAPID"));
+
+    let http = client::fake().prevent_stray_requests().with(
+        "fcm.googleapis.com/fcm/send/*",
+        client::sequence()
+            .push(client::response().status(503))
+            .push(client::response().status(503))
+            .push(client::response().status(503)),
+    );
+    app.post("/api/timer")
+        .header("token", &origin_token)
+        .json(json!({ "title": "Trigger retry failure", "laps": [] }))
+        .await
+        .assert_ok();
+    tokio::time::sleep(Duration::from_millis(2_500)).await;
+    assert_eq!(http.sent().len(), 3);
+    drop(http);
+
+    let status = app
+        .get("/admin/push-status")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await;
+    status.assert_ok();
+    let status = status.json().clone();
+    assert_eq!(status["deliveryAttempts"], 4);
+    assert_eq!(status["deliveryRetries"], 2);
+    assert_eq!(status["deliveryFailures"], 1);
+    assert_eq!(status["configErrors"], 1);
+    assert_eq!(status["subscriptions"], 1);
+    assert!(status["lastError"].as_str().unwrap().contains("failed after retries"));
+    let row = db::query!("SELECT FailureCount FROM push_subscriptions")
+        .select_one()
+        .await?
+        .unwrap();
+    assert_eq!(row.try_get::<i64>("FailureCount")?, 2);
 
     Ok(())
 }

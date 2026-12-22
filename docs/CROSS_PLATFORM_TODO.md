@@ -61,9 +61,14 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       autopush-rs deployment).
 - [ ] Verify push wake-ups while the app is backgrounded/killed and in Doze:
       headless snapshot sync, `AlarmManager` reschedule, and running-UI refresh.
-- [ ] Verify push edge cases: opt-in off, server disabled, expired/revoked
+- [x] Verify push edge cases: opt-in off, server disabled, expired/revoked
       subscription, FCM token rotation, logout/clear-settings cleanup, offline
       cleanup retry, session expiry, and bridge restart.
+      Backend/core suites cover config disabled, invalid/expired endpoints,
+      autopush/FCM registration/token refresh/keepalive/unregister, logout and
+      session cleanup, offline cleanup retry, web-push 410 prune, config-error
+      metrics, and retry/failure health counters; physical-device Doze
+      behavior remains tracked separately below.
 - [ ] Measure real background/Doze delivery latency; add a pinned high-priority
       FCM patch or upstream PR if normal priority is too slow.
 - [x] Add push delivery metrics / health indicator and document alerting.
