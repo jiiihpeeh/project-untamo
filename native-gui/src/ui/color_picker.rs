@@ -156,6 +156,7 @@ pub fn hex_color_picker(
         ui.scope_id().with("hex_picker_saturation"),
         Sense::click_and_drag(),
     );
+    sat_response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(state.s), "Saturation"));
     if (sat_response.is_pointer_button_down_on()
         || sat_response.clicked()
         || sat_response.dragged())
@@ -175,6 +176,7 @@ pub fn hex_color_picker(
         ui.scope_id().with("hex_picker_hue"),
         Sense::click_and_drag(),
     );
+    hue_response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(state.h), "Hue"));
     if (hue_response.is_pointer_button_down_on()
         || hue_response.clicked()
         || hue_response.dragged())

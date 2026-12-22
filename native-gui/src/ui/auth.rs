@@ -99,6 +99,7 @@ impl UntamoApp {
                                         "",
                                         false,
                                         inner_width,
+                                        "Email",
                                     );
                                     ui.add_space(4.0);
                                     form_label(ui, p, "Password");
@@ -110,6 +111,7 @@ impl UntamoApp {
                                         "",
                                         true,
                                         inner_width,
+                                        "Password",
                                     );
                                     ui.add_space(4.0);
                                     widgets::divider(ui, p);
@@ -224,6 +226,9 @@ impl UntamoApp {
                 };
                 let (qr_rect, qr_resp) =
                     ui.allocate_exact_size(egui::vec2(48.0, 48.0), egui::Sense::click());
+                qr_resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Scan QR code")
+                });
                 if qr_resp.is_pointer_button_down_on() || qr_resp.hovered() {
                     let factor = if qr_resp.is_pointer_button_down_on() {
                         0.86
@@ -291,6 +296,7 @@ impl UntamoApp {
                         "",
                         false,
                         form_width - 40.0,
+                        "First name",
                     );
                     ui.add_space(6.0);
                     form_label(ui, p, "Last name (Optional)");
@@ -301,6 +307,7 @@ impl UntamoApp {
                         "",
                         false,
                         form_width - 40.0,
+                        "Last name",
                     );
                     ui.add_space(6.0);
                     form_label(ui, p, "Email (Required)");
@@ -311,6 +318,7 @@ impl UntamoApp {
                         "",
                         false,
                         form_width - 40.0,
+                        "Email",
                     );
                     ui.add_space(6.0);
                     form_label(ui, p, "Password");
@@ -324,6 +332,7 @@ impl UntamoApp {
                             "",
                             true,
                             form_width - 78.0,
+                            "Password",
                         );
                         icons::icon(
                             ui,
@@ -357,6 +366,7 @@ impl UntamoApp {
                             "",
                             true,
                             form_width - 78.0,
+                            "Confirm Password",
                         );
                         icons::icon(
                             ui,
@@ -405,7 +415,15 @@ impl UntamoApp {
                 |ui| {
                     ui.set_width(width);
                     widgets::field_label(ui, p, "Enter Activation Code");
-                    widgets::text_input(ui, p, &mut self.activate.verification, "", false, width);
+                    widgets::text_input(
+                        ui,
+                        p,
+                        &mut self.activate.verification,
+                        "",
+                        false,
+                        width,
+                        "Enter Activation Code",
+                    );
                     if !self.activate.captcha_image.is_empty() {
                         ui.add_space(10.0);
                         widgets::field_label(ui, p, "Enter Captcha");
@@ -418,7 +436,15 @@ impl UntamoApp {
                                 .fit_to_exact_size(egui::vec2(300.0, 100.0)),
                         );
                         ui.add_space(6.0);
-                        widgets::text_input(ui, p, &mut self.activate.captcha, "", false, width);
+                        widgets::text_input(
+                            ui,
+                            p,
+                            &mut self.activate.captcha,
+                            "",
+                            false,
+                            width,
+                            "Enter Captcha",
+                        );
                         if widgets::button(
                             ui,
                             p,
@@ -455,7 +481,15 @@ impl UntamoApp {
                 let form_width = (ui.available_width() * 0.9).min(500.0);
                 auth_form(ui, p, form_width, |ui| {
                     form_label(ui, p, "Email");
-                    widgets::text_input(ui, p, &mut self.reset.email, "", false, form_width - 40.0);
+                    widgets::text_input(
+                        ui,
+                        p,
+                        &mut self.reset.email,
+                        "",
+                        false,
+                        form_width - 40.0,
+                        "Email",
+                    );
                     ui.add_space(6.0);
                     form_label(ui, p, "Password");
                     widgets::text_input(
@@ -465,6 +499,7 @@ impl UntamoApp {
                         "",
                         true,
                         form_width - 40.0,
+                        "Password",
                     );
                     ui.add_space(4.0);
                     widgets::divider(ui, p);
@@ -476,11 +511,20 @@ impl UntamoApp {
                         "",
                         true,
                         form_width - 40.0,
+                        "Confirm Password",
                     );
                     ui.add_space(4.0);
                     widgets::divider(ui, p);
                     form_label(ui, p, "Password Reset Token");
-                    widgets::text_input(ui, p, &mut self.reset.token, "", true, form_width - 40.0);
+                    widgets::text_input(
+                        ui,
+                        p,
+                        &mut self.reset.token,
+                        "",
+                        true,
+                        form_width - 40.0,
+                        "Password Reset Token",
+                    );
                     ui.add_space(4.0);
                     widgets::divider(ui, p);
                     let enabled = can_reset_password(
@@ -546,7 +590,7 @@ impl UntamoApp {
                         .color(p.base_content),
                 );
                 ui.add_space(6.0);
-                widgets::text_input(ui, p, &mut self.forgot.email, "", false, 512.0);
+                widgets::text_input(ui, p, &mut self.forgot.email, "", false, 512.0, "Email");
                 ui.add_space(24.0);
                 ui.horizontal(|ui| {
                     if widgets::button(ui, p, "Cancel", ButtonVariant::Primary, ButtonSize::Md)
@@ -591,7 +635,7 @@ impl UntamoApp {
                         .color(p.base_content),
                 );
                 ui.add_space(6.0);
-                widgets::text_input(ui, p, &mut self.resend.email, "", false, 512.0);
+                widgets::text_input(ui, p, &mut self.resend.email, "", false, 512.0, "Email");
                 ui.add_space(24.0);
                 ui.horizontal(|ui| {
                     if widgets::button(ui, p, "Cancel", ButtonVariant::Primary, ButtonSize::Md)

@@ -608,20 +608,28 @@ pub fn circle_icon_button(
     response
 }
 
-pub fn toggle(ui: &mut Ui, p: &Palette, value: &mut bool, enabled: bool) -> Response {
-    toggle_sized(ui, p, value, enabled, vec2(42.0, 24.0), 9.0, 3.0)
+pub fn toggle(ui: &mut Ui, p: &Palette, value: &mut bool, enabled: bool, label: &str) -> Response {
+    toggle_sized(ui, p, value, enabled, label, vec2(42.0, 24.0), 9.0, 3.0)
 }
 
 /// DaisyUI `toggle toggle-sm`: 20px tall, 33px wide, 15px knob.
-pub fn toggle_small(ui: &mut Ui, p: &Palette, value: &mut bool, enabled: bool) -> Response {
-    toggle_sized(ui, p, value, enabled, vec2(33.0, 20.0), 7.5, 2.5)
+pub fn toggle_small(
+    ui: &mut Ui,
+    p: &Palette,
+    value: &mut bool,
+    enabled: bool,
+    label: &str,
+) -> Response {
+    toggle_sized(ui, p, value, enabled, label, vec2(33.0, 20.0), 7.5, 2.5)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn toggle_sized(
     ui: &mut Ui,
     p: &Palette,
     value: &mut bool,
     enabled: bool,
+    label: &str,
     size: Vec2,
     radius: f32,
     margin: f32,
@@ -638,6 +646,7 @@ fn toggle_sized(
         *value = !*value;
         response.mark_changed();
     }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, *value, label));
     if ui.is_rect_visible(rect) {
         let t = ui.ctx().animate_bool_responsive(response.id, *value);
         let track = if !enabled {
@@ -662,7 +671,13 @@ fn toggle_sized(
     response
 }
 
-pub fn checkbox(ui: &mut Ui, p: &Palette, value: &mut bool, enabled: bool) -> Response {
+pub fn checkbox(
+    ui: &mut Ui,
+    p: &Palette,
+    value: &mut bool,
+    enabled: bool,
+    label: &str,
+) -> Response {
     let size = 20.0;
     let (rect, mut response) = ui.allocate_exact_size(
         Vec2::splat(size),
@@ -676,6 +691,8 @@ pub fn checkbox(ui: &mut Ui, p: &Palette, value: &mut bool, enabled: bool) -> Re
         *value = !*value;
         response.mark_changed();
     }
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *value, label));
     if ui.is_rect_visible(rect) {
         let bg = if *value { p.primary } else { p.base_100 };
         let border = if *value {
@@ -715,7 +732,7 @@ pub fn checkbox(ui: &mut Ui, p: &Palette, value: &mut bool, enabled: bool) -> Re
     response
 }
 
-pub fn radio(ui: &mut Ui, p: &Palette, selected: bool, enabled: bool) -> Response {
+pub fn radio(ui: &mut Ui, p: &Palette, selected: bool, enabled: bool, label: &str) -> Response {
     let (rect, mut response) = ui.allocate_exact_size(
         Vec2::splat(20.0),
         if enabled {
@@ -727,6 +744,9 @@ pub fn radio(ui: &mut Ui, p: &Palette, selected: bool, enabled: bool) -> Respons
     if enabled && response.clicked() {
         response.mark_changed();
     }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::RadioButton, enabled, selected, label)
+    });
     if ui.is_rect_visible(rect) {
         let color = if selected {
             p.primary
@@ -758,7 +778,7 @@ pub fn radio(ui: &mut Ui, p: &Palette, selected: bool, enabled: bool) -> Respons
 pub fn radio_option(ui: &mut Ui, p: &Palette, label: &str, selected: bool, enabled: bool) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        let radio_resp = radio(ui, p, selected, enabled);
+        let radio_resp = radio(ui, p, selected, enabled, label);
         let label_resp = ui.add(
             egui::Label::new(
                 RichText::new(label)
@@ -895,6 +915,7 @@ pub fn slider_f32(
     range: std::ops::RangeInclusive<f32>,
     step: Option<f32>,
     enabled: bool,
+    label: &str,
 ) -> Response {
     let width = ui.available_width();
     let (rect, mut response) = ui.allocate_exact_size(
@@ -926,6 +947,40 @@ pub fn slider_f32(
             response.mark_changed();
         }
     }
+    if enabled && response.has_focus() {
+        let step_size = step.unwrap_or_else(|| ((max - min) / 100.0).max(f32::EPSILON));
+        let mut next = *value;
+        let mut changed = false;
+        ui.input(|input| {
+            if input.key_pressed(egui::Key::ArrowLeft) || input.key_pressed(egui::Key::ArrowDown) {
+                next -= step_size;
+                changed = true;
+            } else if input.key_pressed(egui::Key::ArrowRight)
+                || input.key_pressed(egui::Key::ArrowUp)
+            {
+                next += step_size;
+                changed = true;
+            } else if input.key_pressed(egui::Key::Home) {
+                next = min;
+                changed = true;
+            } else if input.key_pressed(egui::Key::End) {
+                next = max;
+                changed = true;
+            }
+        });
+        if changed {
+            next = next.clamp(min, max);
+            if step_size > 0.0 {
+                next = ((next - min) / step_size).round() * step_size + min;
+            }
+            next = next.clamp(min, max);
+            if (next - *value).abs() > f32::EPSILON {
+                *value = next;
+                response.mark_changed();
+            }
+        }
+    }
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from(*value), label));
     if ui.is_rect_visible(rect) {
         let track_rect = egui::Rect::from_min_max(
             pos2(rect.left() + 9.0, rect.center().y - 3.0),
@@ -970,8 +1025,9 @@ pub fn text_input(
     hint: &str,
     password: bool,
     width: f32,
+    label: &str,
 ) -> Response {
-    text_input_with_rect(ui, p, value, hint, password, width).0
+    text_input_with_rect(ui, p, value, hint, password, width, label).0
 }
 
 /// Like [`text_input`], also returning the outer styled field rectangle (useful
@@ -983,6 +1039,7 @@ pub fn text_input_with_rect(
     hint: &str,
     password: bool,
     width: f32,
+    label: &str,
 ) -> (Response, egui::Rect) {
     let enabled = ui.is_enabled();
     let width = width.min(ui.available_width()).max(60.0);
@@ -1012,7 +1069,7 @@ pub fn text_input_with_rect(
         ui.add(edit)
     });
     let field_rect = output.response.rect;
-    let mut response = output.inner;
+    let mut response = output.inner.accessible_name(label);
     super::text_edit_menu::attach_context_menu(ui, p, value, &mut response, password, false);
     crate::platform::ime_widget(ui.ctx(), response.id, &response, value, password);
     (response, field_rect)
@@ -1025,6 +1082,7 @@ pub fn text_area(
     hint: &str,
     width: f32,
     rows: usize,
+    label: &str,
 ) -> Response {
     let enabled = ui.is_enabled();
     let width = width.min(ui.available_width()).max(60.0);
@@ -1051,7 +1109,8 @@ pub fn text_area(
                     .interactive(enabled),
             )
         })
-        .inner;
+        .inner
+        .accessible_name(label);
     super::text_edit_menu::attach_context_menu(ui, p, value, &mut response, false, true);
     crate::platform::ime_widget(ui.ctx(), response.id, &response, value, false);
     response
@@ -1417,6 +1476,7 @@ pub(crate) fn modal_close_button(ui: &mut Ui, p: &Palette) -> Response {
     response
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn dropdown<T: PartialEq + Clone>(
     ui: &mut Ui,
     p: &Palette,
@@ -1425,10 +1485,11 @@ pub fn dropdown<T: PartialEq + Clone>(
     options: &[T],
     label: impl Fn(&T) -> String,
     width: f32,
+    accessible_label: &str,
 ) -> bool {
     let mut changed = false;
     let width = width.min(ui.available_width()).max(80.0);
-    egui::ComboBox::from_id_salt(id)
+    let outcome = egui::ComboBox::from_id_salt(id)
         .selected_text(
             RichText::new(label(selected))
                 .font(regular_font(15.0))
@@ -1448,6 +1509,7 @@ pub fn dropdown<T: PartialEq + Clone>(
                 }
             }
         });
+    outcome.response.accessible_name(accessible_label);
     changed
 }
 

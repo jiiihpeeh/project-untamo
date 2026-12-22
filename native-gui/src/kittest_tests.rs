@@ -106,7 +106,7 @@ fn render_snapshot(
         .with_size(size)
         .with_pixels_per_point(1.0)
         .with_theme(theme)
-        .with_accessibility_check(false)
+        .with_accessibility_check(true)
         .with_context_setup(|ctx| {
             crate::ui::theme::install_fonts(ctx);
             egui_extras::install_image_loaders(ctx);
@@ -137,7 +137,7 @@ fn build_harness(
     let mut harness = Harness::builder()
         .with_size(size)
         .with_pixels_per_point(1.0)
-        .with_accessibility_check(false)
+        .with_accessibility_check(true)
         .with_context_setup(|ctx| {
             crate::ui::theme::install_fonts(ctx);
             egui_extras::install_image_loaders(ctx);
@@ -155,6 +155,38 @@ fn build_harness(
         });
     harness.run();
     harness
+}
+
+fn build_harness_with_app(
+    state: PersistedState,
+    setup: impl FnOnce(&mut UntamoApp) + 'static,
+    size: egui::Vec2,
+) -> (Harness<'static, ()>, Rc<RefCell<Option<UntamoApp>>>) {
+    let state_slot = RefCell::new(Some(state));
+    let app_slot: Rc<RefCell<Option<UntamoApp>>> = Rc::new(RefCell::new(None));
+    let app_handle = app_slot.clone();
+    let mut setup = Some(setup);
+    let harness = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(1.0)
+        .with_accessibility_check(true)
+        .with_context_setup(|ctx| {
+            crate::ui::theme::install_fonts(ctx);
+            egui_extras::install_image_loaders(ctx);
+        })
+        .build_ui(move |ui| {
+            let mut slot = app_handle.borrow_mut();
+            if slot.is_none() {
+                let state = state_slot.borrow_mut().take().expect("state");
+                let mut created = UntamoApp::new_for_test(ui.ctx(), state);
+                if let Some(setup) = setup.take() {
+                    setup(&mut created);
+                }
+                *slot = Some(created);
+            }
+            slot.as_mut().expect("app").draw(ui);
+        });
+    (harness, app_slot)
 }
 
 #[test]
@@ -580,7 +612,7 @@ fn admin_page_renders_on_narrow_screen() {
     let _ = harness.get_by_label("Update User List");
     let _ = harness.get_by_label("Server Configuration (Owner Only)");
     assert!(harness.get_all_by_label("Active:").count() >= 2);
-    let _ = harness.get_by_label_contains("demo@example.com");
+    let _ = harness.get_by_label("Email: demo@example.com");
 }
 
 #[test]
@@ -626,6 +658,105 @@ fn owner_page_renders_on_narrow_screen() {
 }
 
 #[test]
+fn settings_modal_closes_on_escape() {
+    let _guard = test_guard();
+    let state = with_alarms(base_state(ColorMode::Light));
+    let (mut harness, app_slot) = build_harness_with_app(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.settings.show = true;
+        },
+        egui::vec2(900.0, 760.0),
+    );
+    harness.run();
+    assert!(app_slot.borrow().as_ref().unwrap().settings.show);
+
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!app_slot.borrow().as_ref().unwrap().settings.show);
+}
+
+#[test]
+fn profile_checkbox_and_cancel_work_from_keyboard() {
+    let _guard = test_guard();
+    let state = base_state(ColorMode::Light);
+    let (mut harness, app_slot) = build_harness_with_app(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.profile.open = true;
+        },
+        egui::vec2(900.0, 760.0),
+    );
+    harness.run();
+    assert!(
+        !app_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .profile
+            .change_password_enabled
+    );
+
+    harness
+        .get_by_role_and_label(egui::Role::CheckBox, "Change Password")
+        .focus();
+    harness.run();
+    harness.key_press(egui::Key::Space);
+    harness.run();
+    assert!(
+        app_slot
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .profile
+            .change_password_enabled
+    );
+
+    harness.get_by_label("Cancel").focus();
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert!(!app_slot.borrow().as_ref().unwrap().profile.open);
+}
+
+#[test]
+fn settings_slider_works_from_keyboard() {
+    let _guard = test_guard();
+    let state = with_alarms(base_state(ColorMode::Light));
+    let (mut harness, app_slot) = build_harness_with_app(
+        state,
+        |app| {
+            app.session = SessionStatus::Valid;
+            app.route = Route::Alarms;
+            app.settings.show = true;
+        },
+        egui::vec2(900.0, 760.0),
+    );
+    harness.run();
+    assert_eq!(app_slot.borrow().as_ref().unwrap().state.height, 56);
+
+    harness
+        .get_by_role_and_label(egui::Role::Slider, "Panel Size")
+        .focus();
+    harness.run();
+    harness.key_press(egui::Key::ArrowRight);
+    harness.run();
+    assert_eq!(app_slot.borrow().as_ref().unwrap().state.height, 57);
+
+    harness
+        .get_by_role_and_label(egui::Role::Slider, "Panel Size")
+        .focus();
+    harness.run();
+    harness.key_press(egui::Key::ArrowLeft);
+    harness.run();
+    assert_eq!(app_slot.borrow().as_ref().unwrap().state.height, 56);
+}
+
+#[test]
 fn alarm_pop_toggles_and_closes_on_outside_click() {
     let _guard = test_guard();
     let state = with_alarms(base_state(ColorMode::Dark));
@@ -640,7 +771,7 @@ fn alarm_pop_toggles_and_closes_on_outside_click() {
         .with_size(egui::vec2(900.0, 700.0))
         .with_pixels_per_point(1.0)
         .with_theme(egui::Theme::Dark)
-        .with_accessibility_check(false)
+        .with_accessibility_check(true)
         .with_context_setup(|ctx| {
             crate::ui::theme::install_fonts(ctx);
             egui_extras::install_image_loaders(ctx);

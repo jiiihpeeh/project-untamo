@@ -356,6 +356,9 @@ impl UntamoApp {
             let clock_size = (min_dim * 0.35).clamp(170.0, 300.0);
             let (rect, response) =
                 ui.allocate_exact_size(egui::vec2(clock_size, clock_size), Sense::click_and_drag());
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Snooze alarm")
+            });
             if ui.is_rect_visible(rect) {
                 let center = rect.center();
                 let outer = clock_size / 2.0 * clock_scale;
@@ -441,7 +444,7 @@ impl UntamoApp {
                     .color(p.base_content),
             );
             let mut off = self.turn_off_toggle;
-            if widgets::toggle(ui, p, &mut off, true).changed() {
+            if widgets::toggle(ui, p, &mut off, true, "Turn alarm OFF").changed() {
                 self.turn_off_toggle = off;
                 if off {
                     self.turn_off_requested(&ctx);
@@ -471,7 +474,7 @@ impl UntamoApp {
                 let locked = self.task.solved_until.is_some();
                 let before = self.task.input.clone();
                 ui.add_enabled_ui(!locked, |ui| {
-                    widgets::text_input(ui, p, &mut self.task.input, "", false, 150.0);
+                    widgets::text_input(ui, p, &mut self.task.input, "", false, 150.0, "Answer");
                 });
                 if before != self.task.input && !locked {
                     let trimmed = self.task.input.trim();

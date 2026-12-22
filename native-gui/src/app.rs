@@ -2165,6 +2165,9 @@ impl UntamoApp {
                     egui::vec2(brand_width, content_rect.height()),
                     egui::Sense::click(),
                 );
+                brand_resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Open settings")
+                });
                 let motion = animations_enabled();
                 if brand_resp.hovered() && motion {
                     if self.logo_anim_start.is_none()
@@ -2257,6 +2260,13 @@ impl UntamoApp {
                             egui::vec2(avatar_size, avatar_size),
                             egui::Sense::click(),
                         );
+                        avatar_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                ui.is_enabled(),
+                                "User menu",
+                            )
+                        });
                         ui.painter().circle_filled(
                             avatar_rect.center(),
                             avatar_size / 2.0,

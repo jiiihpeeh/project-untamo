@@ -661,7 +661,15 @@ impl UntamoApp {
                 widgets::divider(ui, p);
                 ui.add_space(4.0);
                 widgets::field_label(ui, p, "Or enter QR token / JSON payload");
-                widgets::text_input(ui, p, &mut self.qr.login_input, "", false, 380.0);
+                widgets::text_input(
+                    ui,
+                    p,
+                    &mut self.qr.login_input,
+                    "",
+                    false,
+                    380.0,
+                    "QR token or JSON payload",
+                );
                 if let Some(error) = &self.qr.login_error {
                     ui.label(
                         RichText::new(error)

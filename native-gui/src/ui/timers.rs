@@ -387,6 +387,7 @@ impl UntamoApp {
                             "Session title",
                             false,
                             input_width,
+                            "Session title",
                         );
                         let can_save = !self.stopwatch.running && elapsed > 0;
                         if ui
@@ -641,6 +642,7 @@ impl UntamoApp {
                         "Timer title (optional)",
                         false,
                         input_width,
+                        "Timer title",
                     );
                     ui.add_space(8.0);
                     let spin_width = 46.0;
@@ -682,17 +684,17 @@ impl UntamoApp {
                     let mut devices_to_toggle: Option<String> = None;
                     for device in &self.state.devices {
                         let mut checked = self.timer_editor.devices.contains(&device.id);
+                        let device_label =
+                            format!("{} ({})", device.device_name, device.device_type);
                         ui.horizontal(|ui| {
-                            if widgets::checkbox(ui, p, &mut checked, true).changed() {
+                            if widgets::checkbox(ui, p, &mut checked, true, &device_label).changed()
+                            {
                                 devices_to_toggle = Some(device.id.clone());
                             }
                             ui.label(
-                                RichText::new(format!(
-                                    "{} ({})",
-                                    device.device_name, device.device_type
-                                ))
-                                .font(theme::regular_font(14.0))
-                                .color(p.base_content),
+                                RichText::new(&device_label)
+                                    .font(theme::regular_font(14.0))
+                                    .color(p.base_content),
                             );
                         });
                     }
@@ -943,6 +945,13 @@ fn spinbox(
                 )
                 .sense(Sense::click()),
             );
+            number.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::Role::Button,
+                    ui.is_enabled(),
+                    format!("Set {label}"),
+                )
+            });
             number_center_y = number.rect.center().y;
             if number
                 .on_hover_cursor(egui::CursorIcon::PointingHand)

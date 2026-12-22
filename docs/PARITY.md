@@ -186,7 +186,10 @@ Implemented in the first slice:
   play alarm, user menu, profile, alarm colors, about, QR login/pairing, add
   device, delete alarm, timers, timer picker/finished popup, and stopwatch
   across light/dark and desktop/mobile widths; admin/owner narrow layouts have
-  accessibility/semantic assertions. Goldens live under
+  accessibility/semantic assertions. Harnesses run with egui_kittest's
+  accessible-name check enabled; custom widgets and text inputs expose
+  AccessKit labels/roles, with keyboard tests for Escape modal close,
+  checkbox/button activation, and slider arrow keys. Goldens live under
   `native-gui/tests/snapshots` and are refreshed with
   `UPDATE_SNAPSHOTS=1 cargo test -p untamo-egui --lib kittest_tests`. Harness
   runs are serialized to avoid concurrent llvmpipe context crashes.

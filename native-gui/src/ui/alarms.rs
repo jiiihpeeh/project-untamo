@@ -224,15 +224,22 @@ impl UntamoApp {
                     // above this background hit area and keep receiving clicks.
                     if ui.input(|input| input.has_touch_screen())
                         && let Some(rect) = previous_rect
-                        && ui
-                            .interact(
-                                rect,
-                                ui.make_persistent_id(("alarm_card_tap", alarm.id.as_str())),
-                                egui::Sense::click(),
-                            )
-                            .clicked()
                     {
-                        pending_action = Some(AlarmAction::ToggleExpanded(alarm.id.clone()));
+                        let tap = ui.interact(
+                            rect,
+                            ui.make_persistent_id(("alarm_card_tap", alarm.id.as_str())),
+                            egui::Sense::click(),
+                        );
+                        tap.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                ui.is_enabled(),
+                                format!("Toggle actions for {}", alarm.label),
+                            )
+                        });
+                        if tap.clicked() {
+                            pending_action = Some(AlarmAction::ToggleExpanded(alarm.id.clone()));
+                        }
                     }
 
                     let frame = egui::Frame::new()
@@ -619,6 +626,10 @@ impl UntamoApp {
                                                                     p,
                                                                     &mut active,
                                                                     true,
+                                                                    &format!(
+                                                                        "Active for {}",
+                                                                        alarm.label
+                                                                    ),
                                                                 )
                                                                 .changed()
                                                                 {
@@ -784,6 +795,7 @@ impl UntamoApp {
                         "Alarm",
                         false,
                         input_width,
+                        "Message",
                     );
                     if self.emoji.picker_open && self.emoji.target == Some(EmojiTarget::AlarmLabel)
                     {
@@ -812,6 +824,7 @@ impl UntamoApp {
                         "Alarm",
                         false,
                         input_width,
+                        "Message",
                     );
                     if self.emoji.picker_open && self.emoji.target == Some(EmojiTarget::AlarmLabel)
                     {
@@ -856,6 +869,9 @@ impl UntamoApp {
                         ui.make_persistent_id("alarm_time_screen"),
                         egui::Sense::click(),
                     );
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Alarm time")
+                    });
                     if response.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
@@ -941,6 +957,7 @@ impl UntamoApp {
                         &options,
                         |case| capitalize(case.as_str()),
                         drop_width,
+                        "Alarm type",
                     );
                     if matches!(
                         self.alarm_editor.alarm.occurrence,
@@ -991,7 +1008,7 @@ impl UntamoApp {
                 ui.add_space(6.0);
                 widgets::label_bold(ui, p, "Date");
                 let mut date_text = self.alarm_editor.date_text.clone();
-                widgets::text_input(ui, p, &mut date_text, "YYYY-MM-DD", false, 190.0);
+                widgets::text_input(ui, p, &mut date_text, "YYYY-MM-DD", false, 190.0, "Date");
                 self.alarm_editor.date_text = date_text;
                 if let Some(date) = parse_iso_date(&self.alarm_editor.date_text) {
                     self.alarm_editor.alarm.date = date;
@@ -1009,12 +1026,13 @@ impl UntamoApp {
             let mut devices_to_toggle: Option<String> = None;
             for device in &self.state.devices {
                 let mut checked = self.alarm_editor.alarm.devices.contains(&device.id);
+                let device_label = format!("{} ({})", device.device_name, device.device_type);
                 ui.horizontal(|ui| {
-                    if widgets::checkbox(ui, p, &mut checked, true).changed() {
+                    if widgets::checkbox(ui, p, &mut checked, true, &device_label).changed() {
                         devices_to_toggle = Some(device.id.clone());
                     }
                     ui.label(
-                        RichText::new(format!("{} ({})", device.device_name, device.device_type))
+                        RichText::new(&device_label)
                             .font(theme::regular_font(14.0))
                             .color(p.base_content),
                     );
@@ -1037,13 +1055,13 @@ impl UntamoApp {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let mut active = self.alarm_editor.alarm.active;
-                if widgets::toggle(ui, p, &mut active, true).changed() {
+                if widgets::toggle(ui, p, &mut active, true, "Active").changed() {
                     self.alarm_editor.alarm.active = active;
                 }
                 widgets::label(ui, p, "Active");
                 ui.add_space(18.0);
                 let mut close_task = self.alarm_editor.alarm.close_task;
-                if widgets::toggle(ui, p, &mut close_task, true).changed() {
+                if widgets::toggle(ui, p, &mut close_task, true, "Closing Task").changed() {
                     self.alarm_editor.alarm.close_task = close_task;
                 }
                 widgets::label(ui, p, "Closing Task");
@@ -1068,6 +1086,7 @@ impl UntamoApp {
                     &tunes,
                     |tune| tune.clone(),
                     tune_width,
+                    "Alarm tune",
                 );
                 let tune = self.alarm_editor.alarm.tune.clone();
                 let previewing =

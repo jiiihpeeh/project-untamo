@@ -138,11 +138,13 @@ fn circular_slider(
     max: f32,
     arc_color: Color32,
     background_color: Color32,
+    label: &str,
 ) {
     let (rect, response) = ui.allocate_exact_size(
         egui::vec2(SLIDER_SIZE, SLIDER_SIZE),
         Sense::click_and_drag(),
     );
+    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(*value), label));
     let center = rect.center();
     if let Some(pos) = response.interact_pointer_pos() {
         let t = slider_angle_at(center, pos) / std::f32::consts::TAU;
@@ -432,20 +434,24 @@ fn timer_unit_input(
     value: &mut f32,
     max: Option<u64>,
     focused: bool,
+    label: &str,
 ) -> bool {
     let display = match max {
         Some(max) => (*value).floor().clamp(0.0, max as f32) as u64,
         None => (*value).round().max(0.0) as u64,
     };
-    let label = format!("{display:02}");
+    let display_label = format!("{display:02}");
     let number = ui.add(
         egui::Label::new(
-            RichText::new(label)
+            RichText::new(display_label)
                 .font(theme::bold_font(32.0))
                 .color(p.base_content),
         )
         .sense(Sense::click()),
     );
+    number.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), format!("Set {label}"))
+    });
     if focused && ui.is_rect_visible(number.rect) {
         ui.painter().rect_stroke(
             number.rect.expand(3.0),
@@ -464,6 +470,7 @@ fn hour_ruler(ui: &mut Ui, p: &Palette, value: &mut f32) {
         egui::vec2(HOUR_RULER_WIDTH, HOUR_RULER_HEIGHT),
         Sense::click_and_drag(),
     );
+    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(*value), "Hours"));
     let center_x = rect.center().x;
     if response.dragged() {
         let delta = response.drag_delta().x;
@@ -682,7 +689,7 @@ impl UntamoApp {
                         |ui| {
                             ui.set_width(hour_row_w);
                             ui.spacing_mut().item_spacing.x = 12.0;
-                            if timer_unit_input(ui, p, &mut hours, None, focus == 0) {
+                            if timer_unit_input(ui, p, &mut hours, None, focus == 0, "Hours") {
                                 focus = 0;
                                 digits.clear();
                             }
@@ -712,6 +719,7 @@ impl UntamoApp {
                                         60.0,
                                         MINUTES_ARC_COLOR,
                                         MINUTES_BG_COLOR,
+                                        "Minutes",
                                     );
                                 },
                             );
@@ -729,6 +737,7 @@ impl UntamoApp {
                                         60.0,
                                         HOURS_ARC_COLOR,
                                         MINUTES_BG_COLOR,
+                                        "Seconds",
                                     );
                                 },
                             );
@@ -913,6 +922,7 @@ impl UntamoApp {
                                         24.0,
                                         HOURS_ARC_COLOR,
                                         HOURS_BG_COLOR,
+                                        "Hours",
                                     );
                                 },
                             );
@@ -930,6 +940,7 @@ impl UntamoApp {
                                         60.0,
                                         MINUTES_ARC_COLOR,
                                         MINUTES_BG_COLOR,
+                                        "Minutes",
                                     );
                                 },
                             );

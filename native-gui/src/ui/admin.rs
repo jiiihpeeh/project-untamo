@@ -205,7 +205,13 @@ impl UntamoApp {
                                     widgets::label_bold(ui, p, "Active:");
                                     let mut active = user.active;
                                     let resp = ui.add_enabled_ui(!locked, |ui| {
-                                        widgets::toggle(ui, p, &mut active, !locked)
+                                        widgets::toggle(
+                                            ui,
+                                            p,
+                                            &mut active,
+                                            !locked,
+                                            &format!("Active for {}", user.email),
+                                        )
                                     });
                                     if resp.inner.changed() {
                                         pending =
@@ -217,7 +223,13 @@ impl UntamoApp {
                                     widgets::label_bold(ui, p, "Admin:");
                                     let mut admin = user.admin;
                                     let resp = ui.add_enabled_ui(!locked, |ui| {
-                                        widgets::toggle(ui, p, &mut admin, !locked)
+                                        widgets::toggle(
+                                            ui,
+                                            p,
+                                            &mut admin,
+                                            !locked,
+                                            &format!("Admin for {}", user.email),
+                                        )
                                     });
                                     if resp.inner.changed() {
                                         pending =
@@ -253,7 +265,13 @@ impl UntamoApp {
                                             widgets::label_bold(ui, p, "Active:");
                                             let mut active = user.active;
                                             let resp = ui.add_enabled_ui(!locked, |ui| {
-                                                widgets::toggle(ui, p, &mut active, !locked)
+                                                widgets::toggle(
+                                                    ui,
+                                                    p,
+                                                    &mut active,
+                                                    !locked,
+                                                    &format!("Active for {}", user.email),
+                                                )
                                             });
                                             if resp.inner.changed() {
                                                 pending = Some(AdminConfirm::ToggleActive(
@@ -270,7 +288,13 @@ impl UntamoApp {
                                             widgets::label_bold(ui, p, "Admin:");
                                             let mut admin = user.admin;
                                             let resp = ui.add_enabled_ui(!locked, |ui| {
-                                                widgets::toggle(ui, p, &mut admin, !locked)
+                                                widgets::toggle(
+                                                    ui,
+                                                    p,
+                                                    &mut admin,
+                                                    !locked,
+                                                    &format!("Admin for {}", user.email),
+                                                )
                                             });
                                             if resp.inner.changed() {
                                                 pending = Some(AdminConfirm::ToggleAdmin(
@@ -429,6 +453,7 @@ impl UntamoApp {
                             p,
                             &mut config.owner_id,
                             &mut self.owner.show_owner_id,
+                            "Owner ID",
                         );
                     });
                     ui.add_space(8.0);
@@ -486,19 +511,20 @@ impl UntamoApp {
                     widgets::card_frame(p).show(ui, |ui| {
                         ui.set_width((width - 32.0).max(120.0));
                         widgets::field_label(ui, p, "Email Address");
-                        owner_field(ui, p, &mut config.email, false);
+                        owner_field(ui, p, &mut config.email, false, "Email Address");
                         widgets::field_label(ui, p, "Identity");
-                        owner_field(ui, p, &mut config.email_identity, false);
+                        owner_field(ui, p, &mut config.email_identity, false, "Identity");
                         let field_total = ui.available_width();
                         if field_total < 420.0 {
                             widgets::field_label(ui, p, "Server");
-                            owner_field(ui, p, &mut config.email_server, false);
+                            owner_field(ui, p, &mut config.email_server, false, "Server");
                             widgets::field_label(ui, p, "Port");
                             owner_port_field(
                                 ui,
                                 p,
                                 &mut config.email_port,
                                 &mut self.owner.port_text,
+                                "Port",
                             );
                         } else {
                             let gap = 12.0;
@@ -512,7 +538,13 @@ impl UntamoApp {
                                     |ui| {
                                         ui.set_width(server_width);
                                         widgets::field_label(ui, p, "Server");
-                                        owner_field(ui, p, &mut config.email_server, false);
+                                        owner_field(
+                                            ui,
+                                            p,
+                                            &mut config.email_server,
+                                            false,
+                                            "Server",
+                                        );
                                     },
                                 );
                                 ui.allocate_ui_with_layout(
@@ -526,6 +558,7 @@ impl UntamoApp {
                                             p,
                                             &mut config.email_port,
                                             &mut self.owner.port_text,
+                                            "Port",
                                         );
                                     },
                                 );
@@ -537,6 +570,7 @@ impl UntamoApp {
                             p,
                             &mut config.password,
                             &mut self.owner.show_password_email,
+                            "Email Password",
                         );
                         ui.add_space(4.0);
                         if narrow {
@@ -566,8 +600,14 @@ impl UntamoApp {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 16.0;
                                 ui.vertical(|ui| {
-                                    widgets::toggle(ui, p, &mut config.email_plain_auth, true)
-                                        .changed();
+                                    widgets::toggle(
+                                        ui,
+                                        p,
+                                        &mut config.email_plain_auth,
+                                        true,
+                                        "PlainAuth",
+                                    )
+                                    .changed();
                                     ui.label(
                                         RichText::new("PlainAuth")
                                             .font(theme::regular_font(13.0))
@@ -575,7 +615,13 @@ impl UntamoApp {
                                     );
                                 });
                                 ui.vertical(|ui| {
-                                    let _ = widgets::toggle(ui, p, &mut config.activate_auto, true);
+                                    let _ = widgets::toggle(
+                                        ui,
+                                        p,
+                                        &mut config.activate_auto,
+                                        true,
+                                        "Activate Automatically",
+                                    );
                                     ui.label(
                                         RichText::new("Activate Automatically")
                                             .font(theme::regular_font(13.0))
@@ -586,7 +632,13 @@ impl UntamoApp {
                                     let activate_auto = config.activate_auto;
                                     let resp = ui.add_enabled_ui(!activate_auto, |ui| {
                                         let mut v = config.activate_email;
-                                        let r = widgets::toggle(ui, p, &mut v, !activate_auto);
+                                        let r = widgets::toggle(
+                                            ui,
+                                            p,
+                                            &mut v,
+                                            !activate_auto,
+                                            "Email Activation",
+                                        );
                                         config.activate_email = v;
                                         r
                                     });
@@ -678,9 +730,9 @@ impl UntamoApp {
     }
 }
 
-fn owner_field(ui: &mut Ui, p: &Palette, value: &mut String, password: bool) {
+fn owner_field(ui: &mut Ui, p: &Palette, value: &mut String, password: bool, label: &str) {
     let width = ui.available_width().max(80.0);
-    widgets::text_input(ui, p, value, "", password, width);
+    widgets::text_input(ui, p, value, "", password, width, label);
 }
 
 fn owner_read_only_value(ui: &mut Ui, p: &Palette, value: &str) {
@@ -696,14 +748,14 @@ fn owner_read_only_value(ui: &mut Ui, p: &Palette, value: &str) {
     );
 }
 
-fn owner_secret_field(ui: &mut Ui, p: &Palette, value: &mut String, show: &mut bool) {
+fn owner_secret_field(ui: &mut Ui, p: &Palette, value: &mut String, show: &mut bool, label: &str) {
     let total = ui.available_width().max(140.0);
     let gap = 8.0;
     let button_width = 64.0;
     let input_width = (total - button_width - gap).max(80.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        widgets::text_input(ui, p, value, "", !*show, input_width);
+        widgets::text_input(ui, p, value, "", !*show, input_width, label);
         if widgets::button(
             ui,
             p,
@@ -722,7 +774,7 @@ fn owner_toggle_line(ui: &mut Ui, p: &Palette, label: &str, value: &mut bool, en
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.add_enabled_ui(enabled, |ui| {
-            let _ = widgets::toggle(ui, p, value, enabled);
+            let _ = widgets::toggle(ui, p, value, enabled, label);
         });
         ui.label(
             RichText::new(label)
@@ -732,9 +784,9 @@ fn owner_toggle_line(ui: &mut Ui, p: &Palette, label: &str, value: &mut bool, en
     });
 }
 
-fn owner_port_field(ui: &mut Ui, p: &Palette, port: &mut u16, port_text: &mut String) {
+fn owner_port_field(ui: &mut Ui, p: &Palette, port: &mut u16, port_text: &mut String, label: &str) {
     if crate::platform::push_supported() {
-        let resp = widgets::text_input(ui, p, port_text, "", false, 120.0);
+        let resp = widgets::text_input(ui, p, port_text, "", false, 120.0, label);
         if resp.changed()
             && let Ok(parsed) = port_text.trim().parse::<u16>()
             && parsed <= 9000
@@ -742,7 +794,8 @@ fn owner_port_field(ui: &mut Ui, p: &Palette, port: &mut u16, port_text: &mut St
             *port = parsed;
         }
     } else {
-        ui.add(egui::DragValue::new(port).range(0..=9000).speed(1.0));
+        ui.add(egui::DragValue::new(port).range(0..=9000).speed(1.0))
+            .accessible_name(label);
     }
 }
 
@@ -837,7 +890,8 @@ fn owner_number_cell(
                     ui.add_sized(
                         [value_width, 24.0],
                         egui::DragValue::new(value).range(min..=max).speed(1.0),
-                    );
+                    )
+                    .accessible_name(label);
                 }
                 if widgets::icon_button(ui, p, Icon::Plus, ButtonVariant::Default, ButtonSize::Xs)
                     .clicked()

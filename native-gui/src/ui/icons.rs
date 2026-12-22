@@ -219,6 +219,9 @@ pub fn icon(ui: &mut Ui, icon: Icon, color: Color32, size: f32) -> Response {
 /// Inline icon with a click sense (useful for plain icon labels).
 pub fn clickable_icon(ui: &mut Ui, icon: Icon, color: Color32, size: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), icon.name())
+    });
     if ui.is_rect_visible(rect) {
         paint(ui.painter(), ui.ctx(), rect, icon, color);
     }

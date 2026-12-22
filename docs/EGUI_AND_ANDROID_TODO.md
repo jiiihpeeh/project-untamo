@@ -1339,6 +1339,11 @@ Android when logged in (record in `PARITY.md`).
 - [ ] Accessibility/polish: AccessKit labels on interactive widgets, focus
       order, Escape/Enter handling, screen reader labels on Android where
       supported, contrast check against tokens, test at font scale/large DPI.
+      Native custom controls/text inputs now expose AccessKit names and roles,
+      kittest harnesses enforce the unnamed-input check, and keyboard tests
+      cover Escape modal close, checkbox/button activation, and slider arrow
+      keys; remaining: full focus-order audit, Android screen-reader pass,
+      contrast token check, and large font/DPI testing.
 - [ ] Update top-level `README.md` with egui desktop/Android build/run
       instructions and opt-in push setup (autopush-rs deploy + Firebase +
       backend env), keeping existing web/backend docs intact; add helper

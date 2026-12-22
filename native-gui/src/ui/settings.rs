@@ -218,8 +218,16 @@ impl UntamoApp {
                     let mut value = self.state.height as f32;
                     let value_text = format!("{} px", self.state.height);
                     slider_with_value(ui, p, &value_text, |ui| {
-                        if widgets::slider_f32(ui, p, &mut value, 25.0..=80.0, Some(1.0), true)
-                            .changed()
+                        if widgets::slider_f32(
+                            ui,
+                            p,
+                            &mut value,
+                            25.0..=80.0,
+                            Some(1.0),
+                            true,
+                            "Panel Size",
+                        )
+                        .changed()
                         {
                             self.state.set_panel_size(value.round() as i64);
                             self.save();
@@ -266,8 +274,16 @@ impl UntamoApp {
                     let mut value = self.state.snooze_press as f32;
                     let value_text = format!("{} ms", self.state.snooze_press);
                     slider_with_value(ui, p, &value_text, |ui| {
-                        if widgets::slider_f32(ui, p, &mut value, 3.0..=800.0, Some(1.0), true)
-                            .changed()
+                        if widgets::slider_f32(
+                            ui,
+                            p,
+                            &mut value,
+                            3.0..=800.0,
+                            Some(1.0),
+                            true,
+                            "Press time for snooze (ms)",
+                        )
+                        .changed()
                         {
                             self.state.snooze_press = value.round() as i64;
                             self.save();
@@ -279,8 +295,16 @@ impl UntamoApp {
                     let mut value = self.state.volume.clamp(0.0, 1.0);
                     let value_text = format!("{:.0}%", self.state.volume * 100.0);
                     slider_with_value(ui, p, &value_text, |ui| {
-                        if widgets::slider_f32(ui, p, &mut value, 0.0..=1.0, Some(0.01), true)
-                            .changed()
+                        if widgets::slider_f32(
+                            ui,
+                            p,
+                            &mut value,
+                            0.0..=1.0,
+                            Some(0.01),
+                            true,
+                            "Alarm volume",
+                        )
+                        .changed()
                         {
                             self.state.volume = value;
                             self.save();
@@ -299,6 +323,7 @@ impl UntamoApp {
                         &options,
                         |v| capitalize(v.as_str()),
                         180.0,
+                        "Close Task",
                     ) {
                         self.state.close_task = value;
                         self.save();
@@ -332,6 +357,7 @@ impl UntamoApp {
                         &options,
                         notification_option_label,
                         180.0,
+                        "Notification",
                     ) {
                         self.state.notification_type = value;
                         self.save();
@@ -905,6 +931,13 @@ impl UntamoApp {
                                             ui.scope_id().with(("load_scheme", name.as_str())),
                                             egui::Sense::click(),
                                         );
+                                        name_resp.widget_info(|| {
+                                            egui::WidgetInfo::labeled(
+                                                egui::Role::Button,
+                                                ui.is_enabled(),
+                                                format!("Load {name}"),
+                                            )
+                                        });
                                         if name_resp.hovered() {
                                             ui.painter().rect_filled(row_rect, 4.0, p.base_200);
                                             ui.ctx()
@@ -933,6 +966,15 @@ impl UntamoApp {
                                                 egui::Sense::hover()
                                             },
                                         );
+                                        if deletable {
+                                            delete_resp.widget_info(|| {
+                                                egui::WidgetInfo::labeled(
+                                                    egui::Role::Button,
+                                                    ui.is_enabled(),
+                                                    format!("Delete {name}"),
+                                                )
+                                            });
+                                        }
                                         if deletable && delete_resp.hovered() {
                                             ui.ctx()
                                                 .set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1023,6 +1065,7 @@ impl UntamoApp {
                             "Scheme name",
                             false,
                             input_width,
+                            "Scheme name",
                         );
                         let name = self.colors.scheme_name.trim().to_owned();
                         let exists = self.state.web_colors.contains_key(&name);
@@ -1157,28 +1200,76 @@ impl UntamoApp {
             |ui| {
                 let mut close = false;
                 widgets::field_label(ui, p, "Profile name");
-                widgets::text_input(ui, p, &mut self.profile.screen_name, "", false, 512.0);
+                widgets::text_input(
+                    ui,
+                    p,
+                    &mut self.profile.screen_name,
+                    "",
+                    false,
+                    512.0,
+                    "Profile name",
+                );
                 widgets::field_label(ui, p, "First Name");
-                widgets::text_input(ui, p, &mut self.profile.first_name, "", false, 512.0);
+                widgets::text_input(
+                    ui,
+                    p,
+                    &mut self.profile.first_name,
+                    "",
+                    false,
+                    512.0,
+                    "First Name",
+                );
                 widgets::field_label(ui, p, "Last Name");
-                widgets::text_input(ui, p, &mut self.profile.last_name, "", false, 512.0);
+                widgets::text_input(
+                    ui,
+                    p,
+                    &mut self.profile.last_name,
+                    "",
+                    false,
+                    512.0,
+                    "Last Name",
+                );
                 widgets::field_label(ui, p, "E-mail");
-                widgets::text_input(ui, p, &mut self.profile.email, "", false, 512.0);
+                widgets::text_input(ui, p, &mut self.profile.email, "", false, 512.0, "E-mail");
                 widgets::field_label(ui, p, "Current Password");
-                widgets::text_input(ui, p, &mut self.profile.password, "", true, 512.0);
+                widgets::text_input(
+                    ui,
+                    p,
+                    &mut self.profile.password,
+                    "",
+                    true,
+                    512.0,
+                    "Current Password",
+                );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let mut enabled = self.profile.change_password_enabled;
-                    if widgets::checkbox(ui, p, &mut enabled, true).changed() {
+                    if widgets::checkbox(ui, p, &mut enabled, true, "Change Password").changed() {
                         self.profile.change_password_enabled = enabled;
                     }
                     widgets::label(ui, p, "Change Password");
                 });
                 if self.profile.change_password_enabled {
                     widgets::field_label(ui, p, "New Password");
-                    widgets::text_input(ui, p, &mut self.profile.change_password, "", true, 512.0);
+                    widgets::text_input(
+                        ui,
+                        p,
+                        &mut self.profile.change_password,
+                        "",
+                        true,
+                        512.0,
+                        "New Password",
+                    );
                     widgets::field_label(ui, p, "Confirm new Password");
-                    widgets::text_input(ui, p, &mut self.profile.confirm_password, "", true, 512.0);
+                    widgets::text_input(
+                        ui,
+                        p,
+                        &mut self.profile.confirm_password,
+                        "",
+                        true,
+                        512.0,
+                        "Confirm new Password",
+                    );
                 }
                 let current_len_ok =
                     self.profile.password.is_empty() || self.profile.password.chars().count() >= 6;
@@ -1252,6 +1343,7 @@ impl UntamoApp {
                         "http://localhost:3001",
                         false,
                         input_width,
+                        "Server Address",
                     );
                     let test = ui.add_enabled_ui(!self.server.testing, |ui| {
                         widgets::button(ui, p, "Test", ButtonVariant::Neutral, ButtonSize::Md)
@@ -1539,7 +1631,7 @@ impl UntamoApp {
                             ui.spacing_mut().interact_size.y = 40.0;
                             ui.spacing_mut().button_padding = egui::vec2(12.0, 8.0);
                             let input_text = p.input_text();
-                            egui::ComboBox::from_id_salt("change_colors_scheme")
+                            let combo = egui::ComboBox::from_id_salt("change_colors_scheme")
                                 .selected_text(
                                     RichText::new(selected_label)
                                         .font(theme::regular_font(16.0))
@@ -1581,6 +1673,7 @@ impl UntamoApp {
                                         );
                                     }
                                 });
+                            combo.response.accessible_name("Load Theme");
                         });
                         ui.add_space(24.0);
                         widgets::modal_actions(ui, |ui| {
@@ -1686,6 +1779,7 @@ impl UntamoApp {
                     "Account password",
                     true,
                     384.0,
+                    "Password",
                 );
                 if self.user_menu.admin_focus {
                     field.request_focus();

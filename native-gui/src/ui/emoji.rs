@@ -282,6 +282,7 @@ impl UntamoApp {
                             "Search emoji",
                             false,
                             inner_width,
+                            "Search emoji",
                         );
                         ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {

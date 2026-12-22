@@ -100,7 +100,7 @@ impl UntamoApp {
                         .map(|d| d.device_name.clone())
                         .unwrap_or_else(|| "Select a Device".to_owned());
                     let mut changed_to: Option<String> = None;
-                    egui::ComboBox::from_id_salt("welcome_device_picker")
+                    let combo = egui::ComboBox::from_id_salt("welcome_device_picker")
                         .selected_text(
                             RichText::new(selected_name)
                                 .font(theme::regular_font(16.0))
@@ -127,6 +127,7 @@ impl UntamoApp {
                                 }
                             }
                         });
+                    combo.response.accessible_name("Select a Device");
                     if let Some(id) = changed_to {
                         self.state.current_device = Some(id);
                         self.save();
@@ -324,7 +325,15 @@ impl UntamoApp {
                                     ui.add_space(((columns[1] - 20.0) / 2.0).max(0.0));
                                     let mut viewable =
                                         self.state.viewable_devices.contains(&device.id);
-                                    if widgets::checkbox(ui, p, &mut viewable, true).changed() {
+                                    if widgets::checkbox(
+                                        ui,
+                                        p,
+                                        &mut viewable,
+                                        true,
+                                        &format!("Show {}", device.device_name),
+                                    )
+                                    .changed()
+                                    {
                                         action = Some(DeviceMenuAction::ToggleViewable(
                                             device.id.clone(),
                                             viewable,
@@ -342,7 +351,15 @@ impl UntamoApp {
                                     ui.add_space(((columns[2] - 20.0) / 2.0).max(0.0));
                                     let selected = self.state.current_device.as_deref()
                                         == Some(device.id.as_str());
-                                    if widgets::radio(ui, p, selected, true).clicked() && !selected
+                                    if widgets::radio(
+                                        ui,
+                                        p,
+                                        selected,
+                                        true,
+                                        &format!("Use {}", device.device_name),
+                                    )
+                                    .clicked()
+                                        && !selected
                                     {
                                         action = Some(DeviceMenuAction::Select(device.id.clone()));
                                     }
@@ -502,6 +519,7 @@ impl UntamoApp {
                         "Device name",
                         false,
                         input_width,
+                        "Device name",
                     );
                     if self.emoji.picker_open
                         && self.emoji.target == Some(EmojiTarget::DeviceAddName)
@@ -538,6 +556,7 @@ impl UntamoApp {
                         &options,
                         |t| t.to_string(),
                         160.0,
+                        "Device type",
                     );
                     if self.add_device.device_type != current {
                         // dropdown already mutated
@@ -596,6 +615,7 @@ impl UntamoApp {
                     "Device name",
                     false,
                     input_width,
+                    "Device name",
                 );
                 if self.emoji.picker_open && self.emoji.target == Some(EmojiTarget::DeviceEditName)
                 {
@@ -624,6 +644,7 @@ impl UntamoApp {
                     &options,
                     |t| t.to_string(),
                     160.0,
+                    "Device type",
                 );
             });
             ui.add_space(24.0);

@@ -129,6 +129,12 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       modal/alarm popover, and toasts use a polite live region.
 - [ ] Accessibility pass remaining: AccessKit labels, focus order, full
       keyboard/Escape/Enter audit, contrast checks, and large font/DPI testing.
+      Native custom controls and text inputs now expose AccessKit names/roles
+      (buttons, switches, checkboxes, radio buttons, sliders, combo boxes, and
+      text inputs); all kittest harnesses run with accessibility checks enabled
+      and include keyboard tests for Escape modal close, checkbox/button
+      activation, and slider arrow keys. Remaining: full focus-order audit,
+      contrast checks, and large font/DPI testing.
 - [x] Performance: web fast tick only updates the reactive clock/timer state
       while the stopwatch or a countdown timer is running (or an alarm is
       ringing), avoiding idle 30 Hz signal updates; desktop windowless tray
