@@ -160,9 +160,16 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 
 ## P2 — Verification and documentation
 
-- [ ] Add integration tests against a temporary `backend` instance covering all
+- [x] Add integration tests against a temporary `backend` instance covering all
       REST endpoints, auth/activation/reset/QR, offline alarms, two-session WS
       sync, audio downloads, admin/owner flows, and push config/subscription.
+      Backend integration suites cover auth/activation/reset/QR, CRUD, timers,
+      colors, admin/owner, and push; core `sync_engine` covers offline/sync;
+      `core/tests/live_backend.rs` (ignored by default, run with
+      `UNTAMO_LIVE_SERVER`) now exercises CBOR REST/WS, devices, alarms, timers,
+      web colors, profile edit, QR token/login, token/ws refresh, captcha,
+      WAV/Opus audio, emoji, admin/owner, push config, and logout against a
+      temporary backend (verified locally).
 - [x] Add `wasm-bindgen` tests for CBOR/JSON transport helpers/content-type
       decoding, model round-trips, alarm-time/domain helpers, localStorage state
       persistence, and IndexedDB audio cache round-trip/clear (4 tests run in
