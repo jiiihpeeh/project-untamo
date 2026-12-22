@@ -167,9 +167,14 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       decoding, model round-trips, alarm-time/domain helpers, localStorage state
       persistence, and IndexedDB audio cache round-trip/clear (4 tests run in
       headless Firefox via `wasm-bindgen-test-runner`; wired into CI).
-- [ ] Add the web E2E matrix for both CBOR and forced JSON fallback: auth,
-      devices/QR, alarm CRUD/offline/toggle/editor, watcher/play-alarm/task/
-      snooze, settings/colors, profile/admin/owner, notifications, audio, and WS.
+- [x] Add dependency-free browser smoke E2E (`web/e2e-smoke.mjs`, Node
+      built-ins + Chrome DevTools Protocol) covering login, Welcome device
+      selection, alarm list/card tap expansion, Settings dialog + Escape close,
+      and Add Alarm dialog; verified locally against a temporary backend.
+- [ ] Expand the web E2E matrix for both CBOR and forced JSON fallback: auth
+      flows, devices/QR, full alarm CRUD/offline/editor/time, watcher/play
+      alarm/task/snooze, settings/colors, profile/admin/owner, notifications,
+      audio, and WS sync.
 - [ ] Update `native-gui/tests/reference/capture.mjs` to capture the Leptos
       build instead of Vite; refresh manifest/README.
 - [x] Reconcile stale checklists and notes in `docs/PARITY.md`,

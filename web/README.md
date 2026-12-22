@@ -19,6 +19,13 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
   cargo test --target wasm32-unknown-unknown
 ```
 
+Dependency-free browser smoke E2E (requires a running seeded backend and
+Chromium/Chrome):
+
+```sh
+UNTAMO_E2E_SERVER=http://127.0.0.1:3001 node web/e2e-smoke.mjs
+```
+
 The build uses `wasm-bindgen` (matching the pinned `wasm-bindgen` crate
 version) and copies `index.html`, `style.css`, `extra.css`, fonts, logo/favicon,
 `assets/emoji-data.cbor`, and `pkg/untamo_web.js` + `pkg/untamo_web_bg.wasm` into
