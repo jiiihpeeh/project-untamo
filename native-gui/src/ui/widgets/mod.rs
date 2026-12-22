@@ -1131,7 +1131,7 @@ pub fn card_frame(p: &Palette) -> Frame {
         })
 }
 
-fn modal_card_padded(p: &Palette, padding: i8) -> Frame {
+pub(crate) fn modal_card_padded(p: &Palette, padding: i8) -> Frame {
     Frame::new()
         .fill(p.base_100)
         .stroke(Stroke::new(1.0, p.border()))
@@ -1383,7 +1383,7 @@ pub fn modal_actions(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 /// DaisyUI `btn btn-sm btn-circle btn-ghost`: a transparent 32px circle with
 /// a small ✕ glyph, matching the modal close buttons in the reference.
-fn modal_close_button(ui: &mut Ui, p: &Palette) -> Response {
+pub(crate) fn modal_close_button(ui: &mut Ui, p: &Palette) -> Response {
     let enabled = ui.is_enabled();
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, "close"));

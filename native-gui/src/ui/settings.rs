@@ -120,7 +120,7 @@ impl UntamoApp {
     }
 
     pub(crate) fn show_settings_modal(&mut self, ctx: &egui::Context, p: &Palette) {
-        if !self.settings.show {
+        if !self.settings.show || self.user_menu.show_change_colors {
             return;
         }
         #[cfg(target_os = "android")]
@@ -199,6 +199,7 @@ impl UntamoApp {
                     ) {
                         self.apply_theme_mode(ctx, mode);
                         self.user_menu.show_change_colors = true;
+                        self.user_menu.change_colors_scheme.clear();
                     }
                 });
 
@@ -1431,55 +1432,199 @@ impl UntamoApp {
         if !self.user_menu.show_change_colors {
             return;
         }
-        let outcome = widgets::modal(
-            ctx,
-            p,
-            "change-colors-modal",
-            "Color Mode Change",
-            384.0,
-            220.0,
-            |ui| {
-                let mut close = false;
-                ui.label(
-                    RichText::new("Do you want to change the alarm colors?")
-                        .font(theme::regular_font(15.0))
-                        .color(p.base_content),
-                );
-                ui.add_space(24.0);
-                widgets::modal_actions(ui, |ui| {
-                    if widgets::button(ui, p, "Default", ButtonVariant::Success, ButtonSize::Md)
-                        .clicked()
-                    {
-                        self.state.card_colors = if self.light(ctx) {
-                            default_card_light()
-                        } else {
-                            default_card_dark()
-                        };
-                        self.colors.colors = self.state.card_colors.clone();
-                        self.save();
-                        close = true;
-                    }
-                    if widgets::button(ui, p, "Load Theme", ButtonVariant::Primary, ButtonSize::Md)
-                        .clicked()
-                    {
-                        self.colors.open = true;
-                        self.colors.colors = self.state.card_colors.clone();
-                        self.colors.target = 0; // odd
-                        self.colors.show_save = false;
-                        self.colors.show_load = false;
-                        close = true;
-                    }
-                    if widgets::button(ui, p, "Cancel", ButtonVariant::Error, ButtonSize::Md)
-                        .clicked()
-                    {
-                        close = true;
-                    }
-                });
-                close
-            },
+        let screen = ctx.viewport_rect();
+        let insets = crate::platform::system_insets();
+        let safe = egui::Rect::from_min_max(
+            egui::pos2(
+                screen.left() + insets.left.max(0.0),
+                screen.top() + insets.top.max(0.0),
+            ),
+            egui::pos2(
+                screen.right() - insets.right.max(0.0),
+                screen.bottom() - insets.bottom.max(insets.ime).max(0.0),
+            ),
         );
-        if outcome.close || outcome.inner {
+        let narrow = safe.width() < 600.0 || crate::platform::push_supported();
+        let outer_margin = if narrow { 16.0 } else { 24.0 };
+        let padding: i8 = if narrow { 16 } else { 24 };
+        let padding_f = padding as f32;
+        let max_inner_width = (safe.width() - 2.0 * outer_margin - 2.0 * padding_f).max(180.0);
+        let content_width = 384.0_f32.min(max_inner_width);
+        let max_inner_height = (safe.height() - 2.0 * outer_margin - 2.0 * padding_f).max(160.0);
+        let center_offset = safe.center() - screen.center();
+        let id = egui::Id::unique("change-colors-modal");
+        let area = egui::Modal::default_area(id)
+            .anchor(egui::Align2::CENTER_CENTER, center_offset)
+            .fade_in(false);
+        let mut close_clicked = false;
+        let mut close = false;
+        let response = egui::Modal::new(id)
+            .area(area)
+            .backdrop_color(Color32::from_black_alpha(120))
+            .frame(widgets::modal_card_padded(p, padding))
+            .show(ctx, |ui| {
+                ui.set_width(content_width);
+                let content_origin = ui.cursor().min;
+                // Match the web modal's absolute `right-2 top-2` close button.
+                let close_rect = egui::Rect::from_min_size(
+                    content_origin + egui::vec2(content_width - 16.0, -16.0),
+                    egui::vec2(32.0, 32.0),
+                );
+                let close_resp = ui.interact(
+                    close_rect,
+                    ui.scope_id().with("change_colors_close"),
+                    egui::Sense::click(),
+                );
+                close_resp.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "close")
+                });
+                if ui.is_rect_visible(close_rect) {
+                    if close_resp.is_pointer_button_down_on() {
+                        ui.painter()
+                            .circle_filled(close_rect.center(), 16.0, p.base_300);
+                    } else if close_resp.hovered() {
+                        ui.painter()
+                            .circle_filled(close_rect.center(), 16.0, p.base_200);
+                    }
+                    let icon_rect =
+                        egui::Rect::from_center_size(close_rect.center(), egui::Vec2::splat(14.0));
+                    icons::paint(
+                        ui.painter(),
+                        ui.ctx(),
+                        icon_rect,
+                        Icon::Close,
+                        p.base_content,
+                    );
+                }
+                if close_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                close_clicked = close_resp.clicked();
+
+                egui::ScrollArea::vertical()
+                    .id_salt(("change_colors_scroll", id))
+                    .max_height(max_inner_height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.set_width(content_width);
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+                        // Web modal spacing: h3 top margin, 16px gaps, 40px select,
+                        // 24px gap above the 40px action buttons.
+                        ui.add_space(18.0);
+                        centered_modal_text(
+                            ui,
+                            p,
+                            "Color Mode Change",
+                            theme::bold_font(18.0),
+                            28.0,
+                        );
+                        ui.add_space(16.0);
+                        centered_modal_text(
+                            ui,
+                            p,
+                            "Do you want to change the alarm colors?",
+                            theme::regular_font(16.0),
+                            24.0,
+                        );
+                        ui.add_space(16.0);
+
+                        let mut options = vec![String::new()];
+                        options.extend(self.state.web_colors.keys().cloned());
+                        let selected_label = if self.user_menu.change_colors_scheme.is_empty() {
+                            "Load Theme".to_owned()
+                        } else {
+                            self.user_menu.change_colors_scheme.clone()
+                        };
+                        ui.scope(|ui| {
+                            ui.spacing_mut().interact_size.y = 40.0;
+                            ui.spacing_mut().button_padding = egui::vec2(12.0, 8.0);
+                            egui::ComboBox::from_id_salt("change_colors_scheme")
+                                .selected_text(
+                                    RichText::new(selected_label)
+                                        .font(theme::regular_font(16.0))
+                                        .color(p.input_text()),
+                                )
+                                .width(content_width)
+                                .truncate()
+                                .height(220.0)
+                                .show_ui(ui, |ui| {
+                                    ui.spacing_mut().interact_size.y = 32.0;
+                                    ui.spacing_mut().item_spacing.y = 4.0;
+                                    for option in &options {
+                                        let label = if option.is_empty() {
+                                            "Load Theme".to_owned()
+                                        } else {
+                                            option.clone()
+                                        };
+                                        let text = RichText::new(label)
+                                            .font(theme::regular_font(16.0))
+                                            .color(p.input_text());
+                                        ui.selectable_value(
+                                            &mut self.user_menu.change_colors_scheme,
+                                            option.clone(),
+                                            text,
+                                        );
+                                    }
+                                });
+                        });
+                        ui.add_space(24.0);
+                        widgets::modal_actions(ui, |ui| {
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Default",
+                                ButtonVariant::Success,
+                                ButtonSize::Md,
+                            )
+                            .clicked()
+                            {
+                                self.state.card_colors = if self.light(ctx) {
+                                    default_card_light()
+                                } else {
+                                    default_card_dark()
+                                };
+                                self.colors.colors = self.state.card_colors.clone();
+                                self.save();
+                                close = true;
+                            }
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Load",
+                                ButtonVariant::Primary,
+                                ButtonSize::Md,
+                            )
+                            .clicked()
+                            {
+                                let name = self.user_menu.change_colors_scheme.clone();
+                                if !name.is_empty()
+                                    && let Some(colors) = self.state.web_colors.get(&name).cloned()
+                                {
+                                    self.state.card_colors = colors.clone();
+                                    self.colors.colors = colors;
+                                    self.save();
+                                    close = true;
+                                }
+                            }
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Cancel",
+                                ButtonVariant::Error,
+                                ButtonSize::Md,
+                            )
+                            .clicked()
+                            {
+                                close = true;
+                            }
+                        });
+                    });
+            });
+        if close_clicked || response.should_close() || close {
             self.user_menu.show_change_colors = false;
+            self.user_menu.change_colors_scheme.clear();
+            // Web closes the prompt back into the Settings modal.
+            self.settings.show = true;
         }
     }
 
@@ -1612,6 +1757,22 @@ fn ordered_color_schemes(web_colors: &UserColors) -> Vec<String> {
         }
     }
     names
+}
+
+/// Draw a single centered modal text line with an explicit CSS-like line box.
+fn centered_modal_text(ui: &mut Ui, p: &Palette, text: &str, font: egui::FontId, height: f32) {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), text));
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, p.base_content);
+    let pos = egui::pos2(
+        rect.center().x - galley.size().x / 2.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter()
+        .galley_with_override_text_color(pos, galley, p.base_content);
 }
 
 struct ModalButtonStyle {
