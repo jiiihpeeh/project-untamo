@@ -183,12 +183,57 @@ async function main() {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
     await waitFor(`!document.querySelector('[role="dialog"]')`, 'settings dialog close');
 
-    // Add Alarm FAB opens the editor dialog.
+    // Add Alarm FAB opens the editor dialog; create and delete a temporary alarm.
     await evaluate(`document.querySelector('[aria-label="Add alarm"]').click()`);
-    await waitFor(`!!document.querySelector('[role="dialog"]')`, 'add alarm dialog');
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await waitFor(`!document.querySelector('[role="dialog"]')`, 'add alarm dialog close');
+    await waitFor(`!!document.querySelector('#add_alarm_modal')`, 'add alarm dialog');
+    await evaluate(`(() => {
+        const input = document.querySelector('#add_alarm_modal input[type="text"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, 'E2E smoke alarm');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+    })()`);
+    await evaluate(`(() => {
+        const button = [...document.querySelectorAll('#add_alarm_modal button')].find((el) => el.textContent.trim() === 'Save');
+        if (!button) throw new Error('Save alarm button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(
+        `!document.querySelector('#add_alarm_modal') && document.body.innerText.includes('E2E smoke alarm')`,
+        'created alarm card',
+    );
+    await evaluate(`(() => {
+        const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm'));
+        if (!card) throw new Error('created alarm card not found');
+        card.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => { const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm')); return card && card.classList.contains('expanded'); })()`,
+        'created alarm expanded',
+    );
+    await evaluate(`(() => {
+        const card = [...document.querySelectorAll('[id^="alarmCardContainer"]')].find((el) => el.textContent.includes('E2E smoke alarm'));
+        const button = card.querySelector('[aria-label="Delete alarm"]');
+        if (!button) throw new Error('Delete alarm button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(
+        `(() => { const d = document.querySelector('[role="dialog"]'); return d && d.textContent.includes('Are you sure?'); })()`,
+        'delete alarm confirm',
+    );
+    await evaluate(`(() => {
+        const button = [...document.querySelectorAll('[role="dialog"] button')].find((el) => el.textContent.trim() === 'OK');
+        if (!button) throw new Error('Delete alarm confirm button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitFor(
+        `!document.body.innerText.includes('E2E smoke alarm')`,
+        'created alarm deleted',
+    );
 
     // Edit Alarm opens from the expanded card action row.
     await evaluate(`document.querySelector('[aria-label="Edit alarm"]').click()`);

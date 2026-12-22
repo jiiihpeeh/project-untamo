@@ -181,10 +181,10 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       headless Firefox via `wasm-bindgen-test-runner`; wired into CI).
 - [x] Add dependency-free browser smoke E2E (`web/e2e-smoke.mjs`, Node
       built-ins + Chrome DevTools Protocol) covering login, Welcome device
-      selection, alarm list/card tap expansion, Edit Alarm and Add Alarm
-      dialogs, Settings dialog + Escape close, Device Options modal,
-      Stopwatch/Timers route navigation, and uncaught page exception checks;
-      verified locally against a temporary backend.
+      selection, alarm list/card tap expansion, alarm create + delete flow,
+      Edit Alarm and Add Alarm dialogs, Settings dialog + Escape close, Device
+      Options modal, Stopwatch/Timers route navigation, and uncaught page
+      exception checks; verified locally against a temporary backend.
 - [ ] Expand the web E2E matrix for both CBOR and forced JSON fallback: auth
       flows, devices/QR, full alarm CRUD/offline/editor/time, watcher/play
       alarm/task/snooze, settings/colors, profile/admin/owner, notifications,
