@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::http::middleware::session_context;
 use crate::http::response::{data, message, ok_message, parse_body};
-use crate::services::push::{PushService, upsert_subscription};
+use crate::services::push::{PushService, upsert_subscription, validate_web_push_endpoint};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,23 +74,32 @@ pub async fn subscribe(push: Inject<PushService>, request: Request) -> Response 
     let Ok(body) = parse_body::<PushSubscriptionRequest>(&request) else {
         return message(400, "Bad request");
     };
-    if body.provider != "autopush"
-        || body.transport != "fcm"
-        || !config.validate_subscription_endpoint(&body.endpoint)
-        || !is_valid_uuid(&body.uaid)
-        || !is_valid_uuid(&body.channel_id)
-    {
+    let valid = match (body.provider.as_str(), body.transport.as_str()) {
+        ("autopush", "fcm") => {
+            config.validate_subscription_endpoint(&body.endpoint)
+                && is_valid_uuid(&body.uaid)
+                && is_valid_uuid(&body.channel_id)
+        }
+        ("webpush", "webpush") => validate_web_push_endpoint(&body.endpoint),
+        _ => false,
+    };
+    if !valid {
         return message(400, "Bad request");
     }
 
+    let (uaid, channel_id) = if body.provider == "webpush" {
+        ("", "")
+    } else {
+        (body.uaid.as_str(), body.channel_id.as_str())
+    };
     match upsert_subscription(
         &context.session.user_id,
         &context.session.id,
         &body.provider,
         &body.transport,
         &body.endpoint,
-        &body.uaid,
-        &body.channel_id,
+        uaid,
+        channel_id,
     )
     .await
     {

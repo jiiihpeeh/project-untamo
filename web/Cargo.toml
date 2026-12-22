@@ -27,6 +27,8 @@ web-sys = { version = "=0.3.107", features = [
   "HtmlVideoElement", "MediaStream", "MediaStreamTrack", "MediaDevices",
   "MediaStreamConstraints", "Notification", "NotificationOptions",
   "NotificationPermission", "TouchEvent", "ServiceWorkerContainer",
+  "ServiceWorkerRegistration", "ServiceWorker", "PushManager",
+  "PushSubscription", "PushSubscriptionOptionsInit", "CacheStorage", "Cache",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -359,6 +359,18 @@ impl TimerEditorState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum WebPushState {
+    #[default]
+    Unknown,
+    Unsupported,
+    Unavailable,
+    Off,
+    Enabling,
+    On,
+    Error(String),
+}
+
 #[derive(Clone, Debug)]
 pub struct AppData {
     pub state: WebState,
@@ -376,6 +388,7 @@ pub struct AppData {
     pub finished_timers: Vec<Timer>,
     pub now: i64,
     pub toast_seq: u64,
+    pub web_push_state: WebPushState,
 }
 
 #[derive(Clone, Copy)]
@@ -665,6 +678,72 @@ thread_local! {
     static LAST_SESSION_RETRY_MS: Cell<i64> = const { Cell::new(0) };
 }
 
+fn service_worker_container() -> Option<web_sys::ServiceWorkerContainer> {
+    let win = web_sys::window()?;
+    let navigator = win.navigator();
+    if !js_sys::Reflect::has(&navigator, &JsValue::from_str("serviceWorker")).unwrap_or(false) {
+        return None;
+    }
+    Some(web_sys::Navigator::service_worker(&navigator))
+}
+
+fn web_push_supported() -> bool {
+    let Some(win) = web_sys::window() else {
+        return false;
+    };
+    js_sys::Reflect::has(&win, &JsValue::from_str("PushManager")).unwrap_or(false)
+        && service_worker_container().is_some()
+}
+
+fn post_worker_message(message: &JsValue) {
+    let Some(container) = service_worker_container() else {
+        return;
+    };
+    let Ok(ready) = container.ready() else {
+        return;
+    };
+    let message = message.clone();
+    spawn_local(async move {
+        let Ok(value) = JsFuture::from(ready).await else {
+            return;
+        };
+        let Ok(registration) = value.dyn_into::<web_sys::ServiceWorkerRegistration>() else {
+            return;
+        };
+        if let Some(worker) = registration
+            .active()
+            .or_else(|| registration.waiting())
+            .or_else(|| registration.installing())
+        {
+            let _ = worker.post_message(&message);
+        }
+    });
+}
+
+fn worker_message(kind: &str, address: Option<&str>, token: Option<&str>) {
+    let message = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(
+        &message,
+        &JsValue::from_str("type"),
+        &JsValue::from_str(kind),
+    );
+    if let Some(address) = address {
+        let _ = js_sys::Reflect::set(
+            &message,
+            &JsValue::from_str("address"),
+            &JsValue::from_str(address),
+        );
+    }
+    if let Some(token) = token {
+        let _ = js_sys::Reflect::set(
+            &message,
+            &JsValue::from_str("token"),
+            &JsValue::from_str(token),
+        );
+    }
+    post_worker_message(&message.into());
+}
+
 fn secure_notifications(address: &str) -> bool {
     address.trim().starts_with("https://")
 }
@@ -805,6 +884,7 @@ impl Store {
             finished_timers: Vec::new(),
             now: now_ms(),
             toast_seq: 0,
+            web_push_state: WebPushState::Unknown,
         });
         let store = Self {
             data,
@@ -855,6 +935,23 @@ impl Store {
             let _ = window
                 .add_event_listener_with_callback("resize", callback.as_ref().unchecked_ref());
             callback.forget();
+            if let Some(container) = service_worker_container() {
+                let listener_store = *self;
+                let listener = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
+                    move |event: web_sys::MessageEvent| {
+                        let data = event.data();
+                        let kind = js_sys::Reflect::get(&data, &JsValue::from_str("type"))
+                            .ok()
+                            .and_then(|value| value.as_string());
+                        if kind.as_deref() == Some("untamo-push-sync") {
+                            listener_store.background_refresh_force();
+                        }
+                    },
+                );
+                let _ = container
+                    .add_event_listener_with_callback("message", listener.as_ref().unchecked_ref());
+                listener.forget();
+            }
             for event_name in ["online", "focus"] {
                 let refresh_store = *self;
                 let refresh = Closure::<dyn FnMut()>::new(move || {
@@ -896,6 +993,8 @@ impl Store {
                 listener.forget();
             }
         }
+        self.update_web_push_auth();
+        self.check_web_push_status();
     }
 
     async fn boot_async(&self) {
@@ -910,6 +1009,7 @@ impl Store {
             }
             return;
         }
+        apply_cached_push_update(*self).await;
         let client = self.client();
         match client.is_session_valid().await {
             Ok(_) => {
@@ -927,6 +1027,7 @@ impl Store {
                     });
                 }
                 self.connect_action_socket();
+                self.update_web_push_auth();
             }
             Err(error) if error.is_unauthorized() => {
                 self.clear_session();
@@ -1022,6 +1123,7 @@ impl Store {
             data.state.ws_register = format!("{ws}/register-check");
         });
         persist(*self);
+        self.update_web_push_auth();
     }
 
     pub fn update_state(&self, update: UpdateResponse) {
@@ -1132,6 +1234,7 @@ impl Store {
                                 });
                             }
                             store.connect_action_socket();
+                            store.update_web_push_auth();
                         }
                         Err(error) if error.is_unauthorized() => {
                             store.clear_session();
@@ -1191,9 +1294,190 @@ impl Store {
         }
     }
 
+    fn background_refresh_force(&self) {
+        LAST_BACKGROUND_REFRESH_MS.with(|last| last.set(0));
+        LAST_SESSION_RETRY_MS.with(|last| last.set(0));
+        self.background_refresh_now();
+    }
+
+    pub fn update_web_push_auth(&self) {
+        let (address, token) = self
+            .data
+            .with_untracked(|data| (data.state.address.clone(), data.state.token.clone()));
+        if token.is_empty() {
+            worker_message("untamo-signout", None, None);
+        } else {
+            worker_message("untamo-auth", Some(&address), Some(&token));
+        }
+    }
+
+    pub fn check_web_push_status(&self) {
+        let store = *self;
+        if matches!(
+            store
+                .data
+                .with_untracked(|data| data.web_push_state.clone()),
+            WebPushState::Enabling
+        ) {
+            return;
+        }
+        spawn_local(async move {
+            if !web_push_supported() {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                return;
+            }
+            let Some(container) = service_worker_container() else {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                return;
+            };
+            let Ok(ready) = container.ready() else {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                return;
+            };
+            let Ok(value) = JsFuture::from(ready).await else {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                return;
+            };
+            let Ok(registration) = value.dyn_into::<web_sys::ServiceWorkerRegistration>() else {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                return;
+            };
+            let Ok(manager) = registration.push_manager() else {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                return;
+            };
+            let Ok(promise) = manager.get_subscription() else {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                return;
+            };
+            let Ok(existing) = JsFuture::from(promise).await else {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                return;
+            };
+            let has_subscription = !existing.is_null() && !existing.is_undefined();
+            store.data.update(|data| {
+                data.web_push_state = if has_subscription {
+                    WebPushState::On
+                } else {
+                    WebPushState::Off
+                };
+            });
+            if has_subscription {
+                store.update_web_push_auth();
+            }
+        });
+    }
+
+    pub fn enable_web_push(&self) {
+        let store = *self;
+        if matches!(
+            store
+                .data
+                .with_untracked(|data| data.web_push_state.clone()),
+            WebPushState::Enabling
+        ) {
+            return;
+        }
+        store
+            .data
+            .update(|data| data.web_push_state = WebPushState::Enabling);
+        spawn_local(async move {
+            match enable_web_push_async(store).await {
+                Ok(()) => {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::On);
+                    store.update_web_push_auth();
+                    store.toast(
+                        ToastKind::Success,
+                        "Background sync",
+                        "Background sync enabled",
+                    );
+                }
+                Err(error) => {
+                    let (state, message) = match error {
+                        WebPushEnableError::Unavailable => (
+                            WebPushState::Unavailable,
+                            "Server push is not configured".to_owned(),
+                        ),
+                        WebPushEnableError::Message(message) => {
+                            (WebPushState::Error(message.clone()), message)
+                        }
+                    };
+                    store.data.update(|data| data.web_push_state = state);
+                    store.toast(
+                        ToastKind::Error,
+                        "Background sync",
+                        if message.is_empty() {
+                            "Could not enable background sync".to_owned()
+                        } else {
+                            message
+                        },
+                    );
+                }
+            }
+        });
+    }
+
+    pub fn disable_web_push(&self) {
+        let store = *self;
+        if matches!(
+            store
+                .data
+                .with_untracked(|data| data.web_push_state.clone()),
+            WebPushState::Enabling
+        ) {
+            return;
+        }
+        spawn_local(async move {
+            let client = store.client();
+            let _ = client.delete_push_subscription().await;
+            if let Some(container) = service_worker_container()
+                && let Ok(ready) = container.ready()
+                && let Ok(value) = JsFuture::from(ready).await
+                && let Ok(registration) = value.dyn_into::<web_sys::ServiceWorkerRegistration>()
+                && let Ok(manager) = registration.push_manager()
+                && let Ok(promise) = manager.get_subscription()
+                && let Ok(existing) = JsFuture::from(promise).await
+                && !existing.is_null()
+                && !existing.is_undefined()
+                && let Ok(subscription) = existing.dyn_into::<web_sys::PushSubscription>()
+                && let Ok(unsubscribe) = subscription.unsubscribe()
+            {
+                let _ = JsFuture::from(unsubscribe).await;
+            }
+            worker_message("untamo-signout", None, None);
+            store
+                .data
+                .update(|data| data.web_push_state = WebPushState::Off);
+            store.toast(
+                ToastKind::Info,
+                "Background sync",
+                "Background sync disabled",
+            );
+        });
+    }
+
     pub fn clear_session(&self) {
         self.disconnect_action_socket();
         ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
+        worker_message("untamo-signout", None, None);
         self.data.update(|data| {
             data.state.user = UserInfo::default();
             data.state.token.clear();
@@ -1271,6 +1555,7 @@ impl Store {
                         Route::Welcome
                     });
                     store.connect_action_socket();
+                    store.update_web_push_auth();
                 }
                 Err(_) => {
                     store
@@ -1328,6 +1613,7 @@ impl Store {
                         Route::Welcome
                     });
                     store.connect_action_socket();
+                    store.update_web_push_auth();
                 }
                 Err(error) => {
                     store.toast(ToastKind::Error, "QR Login", error.message);
@@ -1373,6 +1659,7 @@ impl Store {
             });
             store.modal.set(None);
             store.disconnect_action_socket();
+            worker_message("untamo-signout", None, None);
             stop_audio();
             persist(store);
             store.navigate(Route::Login);
@@ -1420,6 +1707,7 @@ impl Store {
                     store.refresh_data().await;
                     store.navigate(Route::Welcome);
                     store.connect_action_socket();
+                    store.update_web_push_auth();
                 }
                 Err(_) => store.toast(ToastKind::Error, "Activate", "Account activation failed"),
             }
@@ -2941,6 +3229,7 @@ impl Store {
                     persist(store);
                     store.refresh_data().await;
                     store.connect_action_socket();
+                    store.update_web_push_auth();
                     if notify {
                         store.toast(ToastKind::Success, "Session", "Session refreshed");
                     }
@@ -2965,6 +3254,163 @@ impl Store {
     pub fn force_update(&self) {
         self.refresh_session(true);
     }
+}
+
+async fn apply_cached_push_update(store: Store) {
+    let Some(win) = window() else {
+        return;
+    };
+    let Ok(caches) = win.caches() else {
+        return;
+    };
+    let open = caches.open("untamo-runtime-v1");
+    let Ok(cache_value) = JsFuture::from(open).await else {
+        return;
+    };
+    let Ok(cache) = cache_value.dyn_into::<web_sys::Cache>() else {
+        return;
+    };
+    let match_promise = cache.match_with_str("/__untamo_update");
+    let Ok(response_value) = JsFuture::from(match_promise).await else {
+        return;
+    };
+    if response_value.is_null() || response_value.is_undefined() {
+        return;
+    }
+    let Ok(response) = response_value.dyn_into::<web_sys::Response>() else {
+        return;
+    };
+    let Ok(json_promise) = response.json() else {
+        return;
+    };
+    let Ok(json_value) = JsFuture::from(json_promise).await else {
+        return;
+    };
+    let Ok(text) = js_sys::JSON::stringify(&json_value) else {
+        return;
+    };
+    let Some(text) = text.as_string() else {
+        return;
+    };
+    let Ok(payload) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return;
+    };
+    let stored_token = payload
+        .get("token")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let current_token = store.data.with_untracked(|data| data.state.token.clone());
+    if stored_token.is_empty() || stored_token != current_token {
+        return;
+    }
+    let Some(update_value) = payload.get("update").cloned() else {
+        return;
+    };
+    let Ok(update) = serde_json::from_value::<UpdateResponse>(update_value) else {
+        return;
+    };
+    store.update_state(update);
+    let delete = cache.delete_with_str("/__untamo_update");
+    let _ = JsFuture::from(delete).await;
+}
+
+enum WebPushEnableError {
+    Unavailable,
+    Message(String),
+}
+
+impl From<String> for WebPushEnableError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+
+async fn enable_web_push_async(store: Store) -> Result<(), WebPushEnableError> {
+    use base64::Engine as _;
+
+    if !web_push_supported() {
+        return Err("Push is not supported in this browser".to_owned().into());
+    }
+    let client = store.client();
+    let config = client.push_config().await.map_err(|error| error.message)?;
+    if !config.enabled {
+        return Err(WebPushEnableError::Unavailable);
+    }
+    let Some(vapid_public_key) = config.vapid_public_key else {
+        return Err("Server push has no VAPID public key".to_owned().into());
+    };
+
+    let mut permission = web_sys::Notification::permission();
+    if permission == web_sys::NotificationPermission::Default {
+        let promise = web_sys::Notification::request_permission()
+            .map_err(|error| crate::api::js_error(&error))?;
+        JsFuture::from(promise)
+            .await
+            .map_err(|error| crate::api::js_error(&error))?;
+        permission = web_sys::Notification::permission();
+    }
+    if permission != web_sys::NotificationPermission::Granted {
+        return Err("Notification permission was denied".to_owned().into());
+    }
+
+    let container =
+        service_worker_container().ok_or_else(|| "Service workers are unavailable".to_owned())?;
+    let ready = container
+        .ready()
+        .map_err(|error| crate::api::js_error(&error))?;
+    let value = JsFuture::from(ready)
+        .await
+        .map_err(|error| crate::api::js_error(&error))?;
+    let registration = value
+        .dyn_into::<web_sys::ServiceWorkerRegistration>()
+        .map_err(|_| "Service worker registration is unavailable".to_owned())?;
+    let manager = registration
+        .push_manager()
+        .map_err(|error| crate::api::js_error(&error))?;
+    let existing_promise = manager
+        .get_subscription()
+        .map_err(|error| crate::api::js_error(&error))?;
+    let existing = JsFuture::from(existing_promise)
+        .await
+        .map_err(|error| crate::api::js_error(&error))?;
+    let subscription = if !existing.is_null() && !existing.is_undefined() {
+        existing
+            .dyn_into::<web_sys::PushSubscription>()
+            .map_err(|_| "Browser returned an invalid push subscription".to_owned())?
+    } else {
+        let key_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(vapid_public_key.trim().trim_end_matches('='))
+            .map_err(|_| "Server VAPID public key is invalid".to_owned())?;
+        let key = Uint8Array::from(key_bytes.as_slice());
+        let options = web_sys::PushSubscriptionOptionsInit::new();
+        options.set_user_visible_only(true);
+        options.set_application_server_key_opt_u8_array(Some(&key));
+        let promise = manager
+            .subscribe_with_options(&options)
+            .map_err(|error| crate::api::js_error(&error))?;
+        let value = JsFuture::from(promise)
+            .await
+            .map_err(|error| crate::api::js_error(&error))?;
+        value
+            .dyn_into::<web_sys::PushSubscription>()
+            .map_err(|_| "Browser returned an invalid push subscription".to_owned())?
+    };
+    let endpoint = subscription.endpoint();
+    if endpoint.is_empty() {
+        return Err("Browser returned an empty push endpoint".to_owned().into());
+    }
+    let request = PushSubscriptionRequest {
+        provider: "webpush".to_owned(),
+        transport: "webpush".to_owned(),
+        endpoint,
+        uaid: String::new(),
+        channel_id: String::new(),
+    };
+    client
+        .register_push_subscription(&request)
+        .await
+        .map_err(|error| error.message)?;
+    Ok(())
 }
 
 fn play_audio(bytes: &[u8], volume: f64) {

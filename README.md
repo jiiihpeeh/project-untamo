@@ -89,7 +89,11 @@ endpoint (`/api/stopwatch/export.xlsx`). It is installable as a PWA with an
 offline app-shell service worker; because browser timers require a live page,
 alarms ring only while the tab/installed app is open (stated in Settings).
 State refreshes on focus/visibility/online events and every five minutes while
-open, with retry after transient startup failures.
+open, with retry after transient startup failures. When the backend has
+VAPID/autopush push configured, Settings also offers opt-in browser Background
+sync: the service worker receives bodyless Web Push wake-ups, fetches and
+caches `/api/update`, notifies open clients, and applies cached updates on the
+next launch (local alarm firing still requires an open tab/app).
 
 Existing SQLite databases from the old Go backend can be reused by pointing
 `DATABASE_URL` in `backend/.env` at the file (for example

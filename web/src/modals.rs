@@ -15,7 +15,8 @@ use crate::api::WebClient;
 use crate::emoji::EmojiPicker;
 use crate::icons::{DeviceIcon, Icon, LucideIcon};
 use crate::state::{
-    AdminAction, AlarmEditor, Modal, Store, ToastKind, alarm_time_label, format_countdown,
+    AdminAction, AlarmEditor, Modal, Store, ToastKind, WebPushState, alarm_time_label,
+    format_countdown,
 };
 use crate::ui::{input_checked, input_value, select_value};
 
@@ -1487,7 +1488,10 @@ fn DeleteAlarmModal(id: String) -> impl IntoView {
 #[component]
 fn SettingsModal() -> impl IntoView {
     let store = expect_context::<Store>();
+    store.check_web_push_status();
     let close = move || store.close_modal();
+    let web_push_state =
+        Signal::derive(move || store.data.with(|data| data.web_push_state.clone()));
     let theme = move || store.data.with(|data| data.state.color_mode);
     let nav_top = move || store.data.with(|data| data.state.nav_bar_top);
     let clock24 = move || store.data.with(|data| data.state.clock24);
@@ -1701,10 +1705,57 @@ fn SettingsModal() -> impl IntoView {
                                 />
                             </td>
                         </tr>
+                        <tr>
+                            <td class=cell_class>"Background sync"</td>
+                            <td class=cell_class>
+                                {move || match web_push_state.get() {
+                                    WebPushState::Unknown => view! {
+                                        <span class="text-xs opacity-70">"Checking…"</span>
+                                    }.into_any(),
+                                    WebPushState::Unsupported => view! {
+                                        <span class="text-xs opacity-70">"Not supported in this browser"</span>
+                                    }.into_any(),
+                                    WebPushState::Unavailable => view! {
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-xs opacity-70">"Server push is not configured"</span>
+                                            <button class="btn btn-xs" on:click=move |_| store.enable_web_push()>
+                                                "Retry"
+                                            </button>
+                                        </div>
+                                    }.into_any(),
+                                    WebPushState::Off => view! {
+                                        <button class="btn btn-sm w-full" on:click=move |_| store.enable_web_push()>
+                                            "Enable"
+                                        </button>
+                                    }.into_any(),
+                                    WebPushState::Enabling => view! {
+                                        <button class="btn btn-sm w-full" disabled=true>
+                                            "Enabling…"
+                                        </button>
+                                    }.into_any(),
+                                    WebPushState::On => view! {
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-sm font-medium">"On"</span>
+                                            <button class="btn btn-sm" on:click=move |_| store.disable_web_push()>
+                                                "Disable"
+                                            </button>
+                                        </div>
+                                    }.into_any(),
+                                    WebPushState::Error(message) => view! {
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="text-xs text-error">{message}</span>
+                                            <button class="btn btn-xs" on:click=move |_| store.enable_web_push()>
+                                                "Retry"
+                                            </button>
+                                        </div>
+                                    }.into_any(),
+                                }}
+                            </td>
+                        </tr>
                     </tbody>
                 </table>
                 <p class="text-xs opacity-70 mt-3">
-                    "Alarms ring only while this tab or installed app is open in your browser. Keep it open or install Untamo and leave it running in the background."
+                    "Alarms ring only while this tab or installed app is open in your browser. Keep it open or install Untamo and leave it running in the background. Background sync wakes the app shell for remote updates while it is closed."
                 </p>
             </div>
             <div class="modal-backdrop" on:click=move |_| close()></div>

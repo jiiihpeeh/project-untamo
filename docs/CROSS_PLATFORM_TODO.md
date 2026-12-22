@@ -29,19 +29,30 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       Added installable PWA manifest/icons and an app-shell/offline service
       worker; Settings now explicitly states that alarms only ring while the tab
       or installed app is open (closed-tab firing still requires Web Push).
-- [ ] Web: add Web Push / Background Sync for cross-device updates while the app
+- [x] Web: add Web Push / Background Sync for cross-device updates while the app
       is closed; keep local alarm scheduling authoritative.
+      Backend accepts allowlisted standard browser Web Push endpoints
+      (`webpush`/`webpush`) and delivers bodyless VAPID wake-ups with the push
+      service origin as `aud`; Settings exposes a Background sync toggle; the
+      service worker fetches/caches `/api/update` while closed, notifies open
+      clients to refresh, applies cached updates on next launch, and shows a
+      quiet notification when no client is open. Local alarm firing still
+      requires an open tab/installed app.
 - [x] Desktop: add periodic background refresh and retry session validation when
       the server was unreachable at startup.
 - [x] Web: refresh state on `online`/`focus`/`visibilitychange` and poll every
       5 minutes while open, with session retry after transient startup failures.
-- [ ] Closed clients: make remote alarm/device changes arrive while the web app
-      is fully closed or the desktop process is not running (Web Push / OS
-      background service), rather than relying on next launch.
+- [x] Closed web client: remote alarm/device changes arrive via Web Push while
+      the installed PWA is closed, and cached updates are applied on next launch.
+- [ ] Desktop: optional OS background service/scheduler that continues alarms
+      and updates after the user explicitly chooses Quit (normal login autostart
+      covers reboot/login while the tray process remains alive).
 - [ ] Android: verify the always-available 15-minute WorkManager baseline sync
       independent of opt-in push, including offline queue flush and
-      `AlarmManager` rescheduling. Core `sync_baseline` tests pass; emulator
-      verification is still pending.
+      `AlarmManager` rescheduling. Core `sync_baseline` tests pass and the
+      x86_64 debug APK builds/installs, but emulator verification is still
+      pending (the API 35 AVD boots headlessly, while the app launch under
+      SwiftShader wgpu crashed with SIGSEGV in this environment).
 
 ## P1 — Push and sync completion
 

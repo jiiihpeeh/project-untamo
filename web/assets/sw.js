@@ -1,4 +1,7 @@
 const CACHE_NAME = "untamo-shell-v1";
+const RUNTIME_CACHE = "untamo-runtime-v1";
+const AUTH_CACHE_KEY = "/__untamo_auth";
+const UPDATE_CACHE_KEY = "/__untamo_update";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -70,18 +73,15 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) {
-        return cached;
-      }
-      return fetch(request).then((response) => {
+    fetch(request)
+      .then((response) => {
         if (response.ok) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }
         return response;
-      });
-    })
+      })
+      .catch(() => caches.match(request))
   );
 });
 
@@ -96,5 +96,80 @@ self.addEventListener("notificationclick", (event) => {
       }
       return self.clients.openWindow("/");
     })
+  );
+});
+
+self.addEventListener("message", (event) => {
+  const message = event.data;
+  if (!message || typeof message !== "object") {
+    return;
+  }
+  if (message.type === "untamo-auth") {
+    const auth = {
+      address: typeof message.address === "string" ? message.address.replace(/\/+$/, "") : "",
+      token: typeof message.token === "string" ? message.token : "",
+    };
+    event.waitUntil(
+      caches.open(RUNTIME_CACHE).then((cache) =>
+        cache.put(
+          AUTH_CACHE_KEY,
+          new Response(JSON.stringify(auth), {
+            headers: { "Content-Type": "application/json" },
+          })
+        )
+      )
+    );
+  } else if (message.type === "untamo-signout") {
+    event.waitUntil(
+      caches.open(RUNTIME_CACHE).then((cache) => cache.delete(AUTH_CACHE_KEY))
+    );
+  }
+});
+
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    (async () => {
+      const authCache = await caches.open(RUNTIME_CACHE);
+      const authResponse = await authCache.match(AUTH_CACHE_KEY);
+      if (!authResponse) {
+        return;
+      }
+      const auth = await authResponse.json();
+      if (!auth || !auth.address || !auth.token) {
+        return;
+      }
+      const response = await fetch(auth.address + "/api/update", {
+        headers: {
+          token: auth.token,
+          Accept: "application/json",
+        },
+      });
+      if (response.status === 401) {
+        await authCache.delete(AUTH_CACHE_KEY);
+        return;
+      }
+      if (!response.ok) {
+        return;
+      }
+      const update = await response.json();
+      await authCache.put(
+        UPDATE_CACHE_KEY,
+        new Response(JSON.stringify({ fetchedAt: Date.now(), token: auth.token, update }), {
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of clients) {
+        client.postMessage({ type: "untamo-push-sync" });
+      }
+      if (clients.length === 0) {
+        await self.registration.showNotification("Untamo", {
+          body: "Alarms updated from another device",
+          tag: "untamo-sync",
+          icon: "/icon-192.png",
+          silent: true,
+        });
+      }
+    })()
   );
 });

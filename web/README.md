@@ -64,6 +64,14 @@ download fallback), and synced countdown timers with per-device selection and a
 finished-timer popup. WebSocket transport also falls back to JSON when a legacy
 server does not negotiate `untamo.cbor`.
 
+When the backend has VAPID/autopush push configured, Settings → Background sync
+enables standard browser Web Push (VAPID key from `/api/push/config`, endpoint
+registered as `webpush`/`webpush`). The service worker handles bodyless wake-ups
+by fetching `/api/update` with the stored session, caching it for the next
+launch, notifying open clients to refresh, and showing a quiet notification when
+no client is open. Alarms themselves still require an open tab or installed app;
+push wake-ups only refresh/cache state.
+
 See `../docs/LEPTOS_FRONTEND_TODO.md` for remaining polish/verification items
 (reference screenshots, mobile layout pass, retiring the legacy TypeScript
 frontend archived in `../old_experiments/front/`).

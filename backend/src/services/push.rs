@@ -144,6 +144,10 @@ impl AutopushConfig {
     }
 
     fn authorization(&self) -> Result<String, String> {
+        self.authorization_for_audience(&self.origin)
+    }
+
+    fn authorization_for_audience(&self, audience: &str) -> Result<String, String> {
         let now_seconds = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -152,7 +156,7 @@ impl AutopushConfig {
             .encode(serde_json::to_vec(&json!({ "typ": "JWT", "alg": "ES256" })).map_err(|error| error.to_string())?);
         let claims = URL_SAFE_NO_PAD.encode(
             serde_json::to_vec(&json!({
-                "aud": self.origin,
+                "aud": audience,
                 "exp": now_seconds.saturating_add(VAPID_TOKEN_LIFETIME_SECONDS),
                 "sub": self.subject,
             }))
@@ -162,6 +166,39 @@ impl AutopushConfig {
         let signature: Signature = self.signing_key.sign(signing_input.as_bytes());
         let signature = URL_SAFE_NO_PAD.encode(signature.to_bytes());
         Ok(format!("vapid t={signing_input}.{signature},k={}", self.public_key))
+    }
+}
+
+/// Validates standard browser Web Push endpoints against a small allowlist of
+/// push-service origins so authenticated clients cannot turn the backend into
+/// an arbitrary HTTPS requester.
+pub fn validate_web_push_endpoint(endpoint: &str) -> bool {
+    if endpoint.len() > 4096 {
+        return false;
+    }
+    let Ok(url) = Url::parse(endpoint) else {
+        return false;
+    };
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || !matches!(url.port(), None | Some(443))
+    {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let path = url.path();
+    match host {
+        "fcm.googleapis.com" => path
+            .strip_prefix("/fcm/send/")
+            .is_some_and(|token| !token.is_empty() && !token.contains('/')),
+        "updates.push.services.mozilla.com" => path.strip_prefix("/wpush/").is_some_and(|token| !token.is_empty()),
+        "web.push.apple.com" => path.len() > 1,
+        _ if host.ends_with(".notify.windows.com") => path.starts_with("/w/"),
+        _ => false,
     }
 }
 
@@ -370,7 +407,10 @@ impl PushService {
                 return Ok(());
             };
 
-            let action = if let Some(fcm) = config.fcm.as_ref()
+            let action = if subscription.provider == "webpush" {
+                self.deliver_webpush(config, &subscription.endpoint, subscription_id)
+                    .await?
+            } else if let Some(fcm) = config.fcm.as_ref()
                 && let Some(endpoint_token) = config.local_endpoint_token(&subscription.endpoint)
             {
                 self.deliver_fcm(config, fcm, &endpoint_token, subscription_id).await?
@@ -410,6 +450,42 @@ impl PushService {
             }
         }
         Ok(())
+    }
+
+    async fn deliver_webpush(
+        &self,
+        config: &AutopushConfig,
+        endpoint: &str,
+        subscription_id: i64,
+    ) -> laravel::Result<DeliveryAction> {
+        let Ok(url) = Url::parse(endpoint) else {
+            return Ok(DeliveryAction::ConfigError(0));
+        };
+        let audience = url.origin().ascii_serialization();
+        let authorization = match config.authorization_for_audience(&audience) {
+            Ok(authorization) => authorization,
+            Err(error) => {
+                self.log_config_error(0, &error);
+                return Ok(DeliveryAction::ConfigError(0));
+            }
+        };
+        let action = match self
+            .inner
+            .http
+            .post(endpoint)
+            .header("TTL", config.ttl_seconds.to_string())
+            .header("Topic", PUSH_TOPIC)
+            .header("Authorization", authorization)
+            .redact_url()
+            .await
+        {
+            Ok(response) => classify_delivery_status(response.status().as_u16()),
+            Err(error) => {
+                tracing::warn!(%error, subscription_id, "web push delivery failed");
+                DeliveryAction::Retry
+            }
+        };
+        Ok(action)
     }
 
     async fn deliver_external(
@@ -681,6 +757,30 @@ mod tests {
             fcm_base_url: "https://fcm.googleapis.com".to_owned(),
             fcm_registration_ttl_days: 60,
         }
+    }
+
+    #[test]
+    fn validates_web_push_endpoint_allowlist() {
+        assert!(validate_web_push_endpoint("https://fcm.googleapis.com/fcm/send/token"));
+        assert!(validate_web_push_endpoint(
+            "https://updates.push.services.mozilla.com/wpush/v2/token"
+        ));
+        assert!(validate_web_push_endpoint("https://web.push.apple.com/abc"));
+        assert!(validate_web_push_endpoint(
+            "https://wns2-par02p.notify.windows.com/w/?token=abc"
+        ));
+        assert!(!validate_web_push_endpoint("https://evil.example/fcm/send/token"));
+        assert!(!validate_web_push_endpoint("http://fcm.googleapis.com/fcm/send/token"));
+        assert!(!validate_web_push_endpoint(
+            "https://fcm.googleapis.com:8443/fcm/send/token"
+        ));
+        assert!(!validate_web_push_endpoint(
+            "https://user@fcm.googleapis.com/fcm/send/token"
+        ));
+        assert!(!validate_web_push_endpoint("https://fcm.googleapis.com/fcm/send/"));
+        assert!(!validate_web_push_endpoint(
+            "https://updates.push.services.mozilla.com/other/token"
+        ));
     }
 
     #[test]

@@ -438,6 +438,90 @@ async fn push_delivery_prunes_gone_and_does_not_retry_bad_requests(app: Applicat
 }
 
 #[laravel::test(app = app::testing::create_push)]
+async fn web_push_subscription_validates_and_delivers_bodyless_wake(app: Application) -> laravel::Result<()> {
+    let token = register_and_login(&app, "webpush@example.com").await?;
+    let origin_token = login(&app, "webpush@example.com").await;
+
+    let invalid = [
+        "https://evil.example/fcm/send/token",
+        "https://fcm.googleapis.com/not-a-push-path",
+        "http://fcm.googleapis.com/fcm/send/token",
+        "https://fcm.googleapis.com:8443/fcm/send/token",
+        "https://user@fcm.googleapis.com/fcm/send/token",
+        "https://fcm.googleapis.com/fcm/send/",
+    ];
+    for endpoint in invalid {
+        app.post("/api/push/subscription")
+            .header("token", &token)
+            .json(json!({
+                "provider": "webpush",
+                "transport": "webpush",
+                "endpoint": endpoint,
+            }))
+            .await
+            .assert_bad_request();
+    }
+    assert_eq!(subscription_count().await?, 0);
+
+    let endpoint = "https://fcm.googleapis.com/fcm/send/web-token-123";
+    app.post("/api/push/subscription")
+        .header("token", &token)
+        .json(json!({
+            "provider": "webpush",
+            "transport": "webpush",
+            "endpoint": endpoint,
+        }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "message": "Push subscription saved" }));
+    let row = db::query!("SELECT Provider, Transport, Endpoint, UAID, ChannelID FROM push_subscriptions")
+        .select_one()
+        .await?
+        .unwrap();
+    assert_eq!(row.try_get::<String>("Provider")?, "webpush");
+    assert_eq!(row.try_get::<String>("Transport")?, "webpush");
+    assert_eq!(row.try_get::<String>("Endpoint")?, endpoint);
+    assert_eq!(row.try_get::<String>("UAID")?, "");
+    assert_eq!(row.try_get::<String>("ChannelID")?, "");
+
+    let http = client::fake()
+        .prevent_stray_requests()
+        .with("fcm.googleapis.com/fcm/send/*", client::response().status(201));
+    app.post("/api/timer")
+        .header("token", &origin_token)
+        .json(json!({ "title": "Wake web", "laps": [] }))
+        .await
+        .assert_ok();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let sent = http.sent();
+    assert_eq!(sent.len(), 1, "expected one web push request, sent: {sent:?}");
+    let request = &sent[0];
+    assert_eq!(request.method(), "POST");
+    assert_eq!(request.url(), endpoint);
+    assert_eq!(request.header("ttl"), Some("300"));
+    assert_eq!(request.header("topic"), Some("untamo-sync"));
+    assert!(request.body().is_empty());
+    let authorization = request.header("authorization").expect("vapid authorization");
+    let token_part = authorization
+        .strip_prefix("vapid t=")
+        .and_then(|rest| rest.split(',').next())
+        .expect("vapid token");
+    let claims_part = token_part.split('.').nth(1).expect("jwt claims");
+    use base64::Engine as _;
+    let claims: Value = serde_json::from_slice(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(claims_part)
+            .expect("decode claims"),
+    )
+    .expect("claims json");
+    assert_eq!(claims["aud"], "https://fcm.googleapis.com");
+    assert_eq!(claims["sub"], "mailto:admin@example.com");
+
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create_push)]
 async fn transient_push_failures_retry_then_mark_success(app: Application) -> laravel::Result<()> {
     let token = register_and_login(&app, "push-retry@example.com").await?;
     let registration = register_bridge(&app, "fcm-token-retry", CHANNEL_ID).await;

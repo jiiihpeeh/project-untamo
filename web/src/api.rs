@@ -558,6 +558,24 @@ impl WebClient {
         self.request_bytes("/api/stopwatch/export.xlsx").await
     }
 
+    pub async fn push_config(&self) -> Result<PushConfig, ApiError> {
+        self.request::<PushConfig, ()>("GET", "/api/push/config", None)
+            .await
+    }
+
+    pub async fn register_push_subscription(
+        &self,
+        subscription: &PushSubscriptionRequest,
+    ) -> Result<ApiMessage, ApiError> {
+        self.request::<ApiMessage, _>("POST", "/api/push/subscription", Some(subscription))
+            .await
+    }
+
+    pub async fn delete_push_subscription(&self) -> Result<ApiMessage, ApiError> {
+        self.request::<ApiMessage, ()>("DELETE", "/api/push/subscription", None)
+            .await
+    }
+
     pub async fn activation_captcha(&self) -> Result<Vec<u8>, ApiError> {
         self.request_bytes("/api/activation-captcha").await
     }
