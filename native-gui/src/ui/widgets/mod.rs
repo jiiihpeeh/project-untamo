@@ -155,6 +155,92 @@ pub fn button_full(
     button_sized(ui, p, label, variant, size, Some(width))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn button_with_icon(
+    ui: &mut Ui,
+    p: &Palette,
+    icon: Icon,
+    label: impl Into<WidgetText>,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    width: Option<f32>,
+) -> Response {
+    let enabled = ui.is_enabled();
+    let label: WidgetText = label.into();
+    let font = semibold_font(size.font_size());
+    let galley = label.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, font);
+    let icon_size = (size.font_size() + 2.0).max(13.0);
+    let gap = 6.0;
+    let natural_width = icon_size + gap + galley.size().x + size.pad_x() * 2.0 + 2.0;
+    let available = ui.available_width();
+    let width = width
+        .unwrap_or(natural_width)
+        .max(size.height())
+        .min(available.max(size.height()));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, size.height()), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, galley.text()));
+    let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let (base_bg, base_fg, border) = if enabled {
+        button_colors(p, variant)
+    } else {
+        (p.disabled_bg, p.disabled_fg, Some(p.disabled_border))
+    };
+    let bg = if pressed {
+        if matches!(
+            variant,
+            ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::ErrorOutline
+        ) {
+            p.base_300
+        } else {
+            shade(base_bg, 0.84)
+        }
+    } else if hovered {
+        match variant {
+            ButtonVariant::Ghost | ButtonVariant::Outline | ButtonVariant::ErrorOutline => {
+                p.base_200
+            }
+            _ => shade(base_bg, 0.93),
+        }
+    } else {
+        base_bg
+    };
+    let fg = if enabled { base_fg } else { p.disabled_fg };
+    if ui.is_rect_visible(rect) {
+        if bg.a() > 0 {
+            ui.painter().rect_filled(rect, CornerRadius::same(4), bg);
+        }
+        if let Some(border) = border {
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(4),
+                Stroke::new(1.0, border),
+                StrokeKind::Inside,
+            );
+        }
+        let content_width = icon_size + gap + galley.size().x;
+        let left = rect.center().x - content_width / 2.0;
+        let icon_rect = egui::Rect::from_min_size(
+            pos2(left, rect.center().y - icon_size / 2.0),
+            vec2(icon_size, icon_size),
+        );
+        let ctx = ui.ctx().clone();
+        icons::paint(ui.painter(), &ctx, icon_rect, icon, fg);
+        ui.painter().galley(
+            pos2(
+                left + icon_size + gap,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            fg,
+        );
+    }
+    if enabled && response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    response
+}
+
 pub fn button_sized(
     ui: &mut Ui,
     p: &Palette,

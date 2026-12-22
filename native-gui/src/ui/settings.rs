@@ -182,6 +182,22 @@ impl UntamoApp {
                 {
                     next_dialog_size = current_dialog_size.saturating_sub(1);
                 }
+                ui.add_space(2.0);
+                if widgets::button_with_icon(
+                    ui,
+                    p,
+                    Icon::Github,
+                    "GitHub",
+                    ButtonVariant::Default,
+                    ButtonSize::Xs,
+                    None,
+                )
+                .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(
+                        "https://github.com/jiiihpeeh/project-untamo",
+                    ));
+                }
             },
             |ui| {
                 setting_row(ui, p, dialog_size, "Color Mode", |ui| {
@@ -1514,8 +1530,7 @@ impl UntamoApp {
                 }
                 let can_apply = !self.user_menu.admin_password.trim().is_empty()
                     && !self.user_menu.admin_pending;
-                let enter_pressed =
-                    ui.input(|input| input.key_pressed(egui::Key::Enter));
+                let enter_pressed = ui.input(|input| input.key_pressed(egui::Key::Enter));
                 let submit_by_enter =
                     can_apply && enter_pressed && (field.has_focus() || field.lost_focus());
                 if let Some(error) = &self.user_menu.admin_error {
@@ -1563,8 +1578,7 @@ impl UntamoApp {
             return;
         }
         if submitted {
-            self.user_menu.admin_request_seq =
-                self.user_menu.admin_request_seq.wrapping_add(1);
+            self.user_menu.admin_request_seq = self.user_menu.admin_request_seq.wrapping_add(1);
             let request_id = self.user_menu.admin_request_seq;
             let password = self.user_menu.admin_password.clone();
             let api = self.api.clone();
@@ -1573,10 +1587,7 @@ impl UntamoApp {
             self.user_menu.admin_error = None;
             self.runtime.spawn(async move {
                 let result = api.admin_login(&password).await;
-                events.send(AppEvent::AdminLogin {
-                    request_id,
-                    result,
-                });
+                events.send(AppEvent::AdminLogin { request_id, result });
             });
         }
     }

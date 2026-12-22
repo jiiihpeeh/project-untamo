@@ -42,6 +42,7 @@ pub enum Icon {
     Tablet,
     Timer,
     Trash2,
+    Github,
 }
 
 impl Icon {
@@ -75,6 +76,7 @@ impl Icon {
             Icon::Tablet => "tablet",
             Icon::Timer => "timer",
             Icon::Trash2 => "trash-2",
+            Icon::Github => "github",
         }
     }
 
@@ -108,6 +110,7 @@ impl Icon {
             Icon::Tablet => include_str!("../../assets/icons/lucide/tablet.svg"),
             Icon::Timer => include_str!("../../assets/icons/lucide/timer.svg"),
             Icon::Trash2 => include_str!("../../assets/icons/lucide/trash-2.svg"),
+            Icon::Github => include_str!("../../assets/icons/lucide/github.svg"),
         }
     }
 

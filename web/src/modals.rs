@@ -1577,6 +1577,13 @@ fn SettingsModal() -> impl IntoView {
                         }>
                         <LucideIcon icon=Icon::Minus size=12 />
                     </button>
+                    <a class="btn btn-xs" href="https://github.com/jiiihpeeh/project-untamo"
+                        target="_blank" rel="noopener noreferrer"
+                        aria-label="Open GitHub repository" title="GitHub Repository"
+                        style="display: inline-flex; align-items: center; gap: 0.3rem;">
+                        <LucideIcon icon=Icon::Github size=13 />
+                        <span>"GitHub"</span>
+                    </a>
                 </div>
                 <table class="table table-zebra w-full">
                     <tbody>
