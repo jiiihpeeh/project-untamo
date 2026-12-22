@@ -124,8 +124,12 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 - [ ] Accessibility pass remaining: AccessKit labels, focus order,
       keyboard/Escape/Enter handling audit, contrast checks, and large
       font/DPI testing.
-- [ ] Performance/battery pass: idle repaint rate, memory/texture leak checks,
-      APK size/startup time, and push/worker battery/network impact.
+- [x] Performance: web fast tick only updates the reactive clock/timer state
+      while the stopwatch or a countdown timer is running (or an alarm is
+      ringing), avoiding idle 30 Hz signal updates.
+- [ ] Performance/battery pass remaining: desktop hidden-loop repaint/sleep
+      tuning, memory/texture leak checks, APK size/startup time, and
+      push/worker battery/network impact.
 
 ## P1 — Build, release, and deployment
 

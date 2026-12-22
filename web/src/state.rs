@@ -3178,6 +3178,18 @@ impl Store {
     }
 
     fn fast_tick(&self) {
+        let active = self.data.with_untracked(|data| {
+            data.stopwatch.running
+                || data
+                    .state
+                    .timers
+                    .iter()
+                    .any(|timer| timer.is_countdown() && timer.running)
+                || data.ringing_alarm.is_some()
+        });
+        if !active {
+            return;
+        }
         self.fast_now.set(now_ms());
         self.tick_timers();
     }
