@@ -77,10 +77,12 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       delivery attempts/successes/failures/retries/pruned, config errors,
       last success/failure timestamps, and the last error; alerting guidance is
       documented in `android/README.md`.
-- [ ] Add the optional pinned `deploy/autopush/` Compose stack and ops README
-      (secrets, TLS reverse proxy, backups, upgrades, VAPID rotation), or remove
-      stale references if the integrated backend FCM path is the only supported
-      deployment.
+- [x] Resolve optional `deploy/autopush/` deployment: integrated backend FCM
+      bridge/push sender is the supported single-service path
+      (`deploy/README.md`); `deploy/autopush/README.md` documents external
+      autopush-rs configuration, pinned-deployment/ops guidance, secrets,
+      backups, health, and VAPID rotation without shipping an unverified
+      Compose stack.
 
 ## P1 — Feature parity and polish
 

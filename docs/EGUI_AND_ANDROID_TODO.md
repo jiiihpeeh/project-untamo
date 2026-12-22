@@ -365,7 +365,7 @@ reads the updated snapshot on resume (or receives an event if running).
 Server/deployment additions outside `native-gui/`:
 
 ```text
-deploy/autopush/            # pinned autopush-rs compose + env template + reverse proxy notes
+deploy/autopush/            # external autopush-rs configuration/ops notes (integrated FCM is default)
 backend/src/services/push.rs         # VAPID signing, endpoint POST, coalescing/retry worker
 backend/src/http/handlers/push.rs    # /api/push/config + subscription routes
 backend/database/migrations/...      # push_subscriptions table + cleanup
@@ -1224,10 +1224,10 @@ Android when logged in (record in `PARITY.md`).
 
 ### M6 — Opt-in autopush-rs push sync (Android background freshness)
 
-- [ ] **Deployment (`deploy/autopush/`):** optional external pinned autopush-rs
-      compose stack (the integrated `backend` FCM server now covers the
-      common single-service deployment; keep this stack for parity/testing if
-      desired):
+- [x] **Deployment (`deploy/autopush/`):** integrated backend FCM bridge is
+      the supported single-service deployment; external pinned autopush-rs
+      remains optional and its configuration/ops guidance lives in
+      `deploy/autopush/README.md` (no unverified Compose stack bundled).
       (`autoendpoint`, `autoconnect`, Redis/Valkey, `--no-default-features
       --features redis`), env template with generated `AUTOCONNECT__CRYPTO_KEY`,
       `AUTOEND__CRYPTO_KEYS`, `AUTOEND__AUTH_KEYS`, public
@@ -1528,8 +1528,9 @@ cargo run --release                      # desktop, wgpu
 PROFILE=release ./android/build.sh # signed release APK/AAB
 
 # push server + backend (opt-in feature)
-cd ../deploy/autopush && docker compose up -d
-cd ../../backend && cargo test         # includes push unit/integration tests
+# Integrated mode: configure AUTOPUSH_* in backend/.env (see deploy/README.md).
+# External autopush-rs (optional): provision per deploy/autopush/README.md.
+cd ../backend && cargo test         # includes push unit/integration tests
 ```
 
 ### Test layers
@@ -1546,10 +1547,11 @@ cd ../../backend && cargo test         # includes push unit/integration tests
    tests with a mock autoendpoint: config gating, subscription validation/
    SSRF, session exclusion, VAPID JWT/TTL/Topic headers, bodyless request,
    debounce/retry, 404/410 pruning, logout/session cleanup.
-4. **Push server integration:** run pinned `deploy/autopush/` compose locally;
-   verify backend can register (test script/client), send and observe
-   autoendpoint logs; use Firebase emulator/mock FCM URL in CI where real FCM
-   is unavailable. On device test real FCM/Doze delivery separately.
+4. **Push server integration:** backend tests use mock FCM/autopush HTTP
+   endpoints; for optional external autopush-rs provision it per
+   `deploy/autopush/README.md` and verify autoendpoint logs, or use the
+   integrated backend FCM bridge with a real Firebase service account. On
+   device test real FCM/Doze delivery separately.
 5. **UI tests:** `egui_kittest` with `snapshot` + `wgpu`; accessibility-driven
    clicks/typing for flows; golden snapshots per screen/modal/theme/viewport.
    Compare with TS Puppeteer captures visually; store reference images and
