@@ -1,0 +1,255 @@
+# Cartoon Alarm Clock Animation — TODO (egui + web)
+
+Status: **In progress — first implementation landed** (egui rig + web inline SVG/CSS; see progress notes below; remaining polish items stay unchecked below)  
+Goal: make the alarm clock SVG feel cartoonishly alive — snapping bells,
+bouncing body, spinning hands — on both `native-gui` (egui) and `web`
+(Leptos), using **transform-only animation** over cached part sprites and
+leaving idle CPU and retained memory essentially unchanged.
+
+## Progress (implemented)
+
+- [x] Shared analytic pose spec (`Ring` 0.9 s loop, `Hello` 2 s one-shot,
+      `Idle` rest) with pivots from the SVG part table: `native-gui/src/ui/alarm_clock.rs`
+      and matching sampled CSS keyframes in `web/assets/extra.css`.
+- [x] **egui**: per-part textures rasterized once per slot/scale, tight-cropped
+      and cached in egui temp data (`Header` + `Ringing` slots only, clamped to
+      ≤ 1024 px tall); static artwork packed into one body texture; drawn as
+      transform-only textured quads. Header logo now runs `Hello`; PlayAlarm
+      uses the SVG rig in `Ring` mode with alarm-time hands.
+- [x] **web**: `web/build.rs` generates prefixed inline SVG variants from the
+      canonical `native-gui/assets/icons/alarm-clock.svg` (unique IDs per
+      slot, animated parts wrapped in `<g class="clock-*">`); new
+      `web/src/clock.rs` `AnimatedClock` component replaces the animated `<img>`
+      in the header and PlayAlarm snooze button. Animations are CSS keyframes
+      on `transform` with `prefers-reduced-motion` disabling them; no JS loop.
+      PlayAlarm passes the alarm time via `--clock-hour-base` / `--clock-minute-base`
+      so the hands start at the alarm time even under reduced motion.
+- [x] Removed the duplicate `native-gui/assets/icons/logo.svg` (unused) and
+      `web/assets/logo.svg`; `web/build.sh` now derives `dist/logo.svg` from the
+      canonical alarm-clock SVG, and `backend/public/logo.svg` stays the
+      generated static fallback for favicon/PWA use.
+- [x] Texture accounting: `ClockRig` tracks `pixel_bytes`, logs it with
+      `tracing::debug!`, debug-asserts a 4 MB worst-case budget at the 1024 px
+      clamp, and a unit test checks tight cropping / bounded size.
+- [x] Verification so far: native `cargo test --lib` (109 passed, snapshots
+      updated for new logo/PlayAlarm rendering); web release build
+      (`PROFILE=release ./web/build.sh`, `backend/public` synced); existing
+      `web/e2e-smoke.mjs` passed against a temp server; CDP check confirmed
+      inline clock idle/active modes, animation names, and reduced-motion;
+      standalone Chromium checks covered ring/hello poses and alarm-time hands.
+- [ ] Deferred optional: real-time idle hands were left at 12:00 for the
+      header logo to keep golden snapshots deterministic (PlayAlarm hands use
+      the alarm time instead); revisit only with an injected clock/time
+      override in the snapshot harness.
+
+Related files:
+- `native-gui/assets/icons/alarm-clock.svg` (canonical detailed clock; web
+  build script and `dist/logo.svg` derive from it)
+- `web/assets/logo.svg` / `native-gui/assets/icons/logo.svg` (removed duplicates;
+  `backend/public/logo.svg` remains the generated static fallback)
+- `native-gui/src/app.rs` (header logo, whole-image rotate/scale shake)
+- `native-gui/src/ui/play_alarm.rs` (procedural ringing clock, no SVG yet)
+- `web/src/lib.rs` (header logo `<img>` + `.LogoClock`)
+- `web/src/pages.rs` (PlayAlarm snooze button `<img>` + `.AlarmClock`)
+- `web/assets/extra.css` (hand-maintained CSS; copied by `web/build.sh`)
+- `web/assets/style.css` (generated/prebuilt; do not hand-edit)
+
+## Current state
+
+- The detailed clock SVG is ~30 KB Inkscape output, `viewBox="0 0 222.62 303.61"`,
+  with **no visible text labels** but semantic `id`s on its parts (see table).
+  Five identical copies exist across `native-gui/assets/icons/`,
+  `web/assets/`, `backend/public/`, and `old_experiments/`.
+- **egui**: header logo is one `egui::Image::from_bytes("bytes://logo.svg")`
+  rasterized as a whole; animation fakes a nudge by rotating/scaling the
+  entire image for 2 s (`logo_anim_start/until`, `app.rs` ~L2170–2230,
+  repaint gate ~L2599). Icons use a cached-tint texture helper in
+  `native-gui/src/ui/icons.rs` (resvg via `egui_extras`) that we can mirror.
+  The PlayAlarm screen paints its own procedural clock (rings, ticks, hands)
+  and only bobs/rotates the whole drawing (`play_alarm.rs` ~L320–390).
+- **web**: header logo is `<img src="/logo.svg">` animated by CSS
+  `.LogoClock` (`rotation` 2 s loop, `lib.rs` ~L148–170, timeout cleared
+  after 2 s); PlayAlarm is `<button class="AlarmClock">` wrapping the same
+  `<img>`, animated by CSS `.AlarmClock` (`rotation` 1 s loop). Both spin/
+  wobble the entire bitmap-like SVG image; individual parts cannot move.
+- Both platforms already have reduced-motion gates: `animations_enabled()`
+  (`UNTAMO_REDUCED_MOTION`) on egui, and web should use
+  `@media (prefers-reduced-motion: reduce)`.
+
+## Part rig (IDs in the SVG)
+
+Layer order below is the SVG document order (bottom → top). Coordinates are SVG
+user units; pivots for non-hand parts should be confirmed visually once and
+then kept as constants.
+
+| `id` | Role | Motion / pivot |
+|---|---|---|
+| `leg_left`, `leg_right` | Legs | Static unless body hops; kick ±8–12° about hip (top of each leg) |
+| `face_background` | Clock face | Static |
+| `numbers` | Numerals 1–12 | Static |
+| `minute_grid` | Minute ticks | Static |
+| `bell_holder` | Handle/arch | Static (moves with root/body) |
+| `frame` | Round body rim | Static; root body gets squash/stretch + hop |
+| `hourHand` | Hour hand | Rotate about center pivot ≈ `(111.3, 187.7)` |
+| `minuteHand` | Minute hand | Rotate about center pivot ≈ `(111.3, 187.7)` |
+| `nub` | Center cap | Top layer; static relative to pivot or tiny scale pulse |
+| `bell_left`, `bell_right` | Bells | Rock ±15–22° about mounting point near inner top of each bell |
+| `clang` | Striker between bells | Wiggle ±10–15° at 2× bell frequency, opposite phase |
+
+Static artwork can be rendered/drawn as one background layer; only the moving
+parts above need per-part sprites/transforms.
+
+## Shared motion spec
+
+One analytic pose function of elapsed seconds, used by both platforms so they
+look the same. Pure arithmetic (`sin`/`cos` + fixed matrices), no allocations.
+
+- **Modes**:
+  - `Idle` — rest pose (0 cost). Optional later: real-time minute/hour hands
+    derived from local time, updated at most once per minute.
+  - `Ring` — looping, period `T ≈ 0.8–1.0 s`, two "beats" per cycle.
+  - `Hello` — one-shot `1.8–2.0 s` damped burst for header logo click/hover
+    (replaces the current whole-image shake).
+- **Suggested `Ring` pose** (`τ = elapsed / T`, angles in degrees):
+  - root/body: rotate `3° · sin(2πτ)`, vertical hop
+    `-4px · |sin(2πτ)|` (scaled to display size), squash/stretch
+    `scale(1 + 0.04·cos(4πτ), 1 - 0.04·cos(4πτ))`.
+  - bells: left `+18° · sin(4πτ)`, right `-18° · sin(4πτ)` (mirrored slap),
+    small outer bounce optional.
+  - clang: `+12° · sin(4πτ + π)` (hits alternate bells).
+  - legs: left `-10° · sin(4πτ)`, right `+10° · sin(4πτ)`.
+  - hands: minute hand makes one full revolution per cycle (or ±15° fast
+    wobble if full spin looks too wild), hour hand `360°/12` per cycle plus
+    wobble around the alarm time. Keep `nub` on top at the pivot.
+- **Suggested `Hello` pose** (`τ = elapsed / T_hello`, envelope
+  `e = sin(πτ)`): bells `±14° · e · sin(6πτ)`, clang opposite, one small
+  hop + squash, hands one eased full turn; rest at start/end.
+- **Reduced motion**: return the rest pose when disabled.
+
+## Shared asset prep
+
+- [ ] Pick one canonical SVG source (e.g. `native-gui/assets/icons/alarm-clock.svg`)
+      and generate/sync `web/assets/logo.svg` and `native-gui/assets/icons/logo.svg`
+      from it in the build (or a checked script) so copies cannot drift;
+      remember `backend/public/` is regenerated from `web/dist` by `web/build.sh`.
+- [ ] Optimize the SVG once (at build or committed): strip `sodipodi:namedview`,
+      inkscape metadata, comments, unused defs; keep the part `id`s, gradients
+      and filter references intact. Optionally drop the Gaussian blur filter on
+      the frame if it costs raster time; visual check required.
+- [ ] Add a small guard/test (script or Rust test) asserting the expected part
+      `id`s still exist in the optimized SVG.
+- [ ] Decide the part split: static background
+      (`leg_left/right` when idle, `face_background`, `numbers`, `minute_grid`,
+      `bell_holder`, `frame`) + moving parts (`bell_left`, `bell_right`,
+      `clang`, `leg_left/right`, `hourHand`, `minuteHand`, `nub`).
+
+## egui plan (`native-gui/`)
+
+- [ ] Add `native-gui/src/ui/alarm_clock.rs` (module wired in `ui/mod.rs`)
+      owning the rig: part IDs, pivots, z-order, pose function, and cached
+      sprite textures.
+- [ ] Rasterize **once per part**, lazily on first use, keyed by rounded
+      `pixels_per_point` (clamped, e.g. `≤ 2.5–3×`, never unbounded DPR):
+      parse the SVG with `usvg` once, hide all other groups, render that part
+      with `resvg` into a pixmap, crop to tight bounds + ~1–2 px padding to
+      avoid bleeding. Cache `TextureHandle`s (context temp cache like
+      `ui/icons.rs`, or app state). Drop/replace on scale change; never
+      rasterize or parse SVG in the draw loop.
+      - Memory sanity: one full-canvas RGBA raster is ~0.27 MB at 1× (222×303)
+        and ~1.1 MB at 2×. Tight-cropped part textures pack into roughly one
+        clock's worth of pixels; avoid N full-canvas copies (13 × full canvas
+        = ~3.5 MB at 1×, ~14 MB at 2×). Atlas packing is optional; if not,
+        cap scale and keep textures tight-cropped.
+- [ ] Draw via painter as transformed textured quads in original z-order
+      (`egui::Shape::Mesh` / painter image with rotated UVs, or `Image::rotate`
+      with pivot); the GPU does the transform. Pose returns a fixed-size array
+      (`[PartPose; N]`, no heap allocations) and draw reuses/creates only a
+      handful of quads per frame (≤ ~8); no string formatting or SVGs in the
+      hot path.
+- [ ] Respect `crate::app::animations_enabled()` (`UNTAMO_REDUCED_MOTION`):
+      rest pose, no repaint requests.
+- [ ] Header logo (`app.rs` ~L2170–2230): replace the single-image
+      `.rotate(...)`/scale with the rig in `Hello` mode, preserving the
+      existing click → toggle settings behavior, hover cursor, sizing, and
+      2 s duration. Remove now-unused `logo_anim_start`/`logo_anim_until`
+      handling if replaced; keep repaint gated (`request_repaint_after(16ms)`
+      only while animating, ~L2599).
+- [ ] PlayAlarm (`native-gui/src/ui/play_alarm.rs` ~L320–390): swap the
+      procedural clock for the SVG rig in `Ring` mode inside the same
+      `clock_size` (170–300 px) circular button area, keeping the radial
+      background/button affordance, press-and-hold snooze, `WidgetInfo`
+      accessibility label ("Snooze alarm"), and setting the hands initially
+      from the alarm time before adding spin/wobble. Request repaints only
+      while the ringing screen is visible.
+- [ ] Tests/snapshots (kittest): unit tests for the pose function (finite,
+      periodic loop boundary continuous, rest pose at t=0, reduced motion
+      returns rest, no allocations implied by array return); add/update
+      snapshots for a fixed ringing frame and logo `Hello` frame; verify the
+      cache holds bounded textures after ring/stop cycles.
+
+## Web plan (`web/`)
+
+- [ ] Inline the optimized clock SVG in a small Leptos component (e.g.
+      `web/src/clock.rs`) so parts are DOM-addressable and CSS can target
+      `#bell_left`, `#bell_right`, `#clang`, `#leg_left`, `#leg_right`,
+      `#hourHand`, `#minuteHand`, `#nub` with transforms. Do **not** use
+      `<img>` for animated instances; keep `/logo.svg` for favicon/PWA/static
+      uses (`state.rs` icon, etc.) and as fallback.
+- [ ] Make IDs collision-safe: either render at most one clock instance per
+      view or prefix all `id`/`url(#…)` references (gradients/filters too) per
+      instance.
+- [ ] Replace animated `<img>` usages:
+      - header logo in `web/src/lib.rs` (~L148–170): root clock gets
+        `Hello` mode while `logo_animate` is true (~2 s), preserving click →
+        Settings and hover/touch triggers; drop `.LogoClock` whole-image
+        animation.
+      - PlayAlarm in `web/src/pages.rs` (~L1248–1260): inline clock inside the
+        same snooze `<button>` (keep size, gradient circle, press/touch
+        handlers, `alt` replacement via `aria-label`/`title`); runs `Ring`
+        mode while ringing; drop `.AlarmClock` whole-image animation in favor
+        of rig transforms (button chrome stays). Optionally set initial hand
+        angles from the alarm time via CSS custom properties.
+- [ ] CSS-only animation in `web/assets/extra.css` (copied by `web/build.sh`;
+      `style.css` is generated, don't edit it): keyframes use only `transform`
+      (`rotate`/`translate`/`scale`), explicit pivots via
+      `transform-origin: Xpx Ypx` in SVG user units or `transform-box: fill-box`.
+      Enable animation only when root has `data-mode="ring"`/`"hello"`; idle =
+      no running animation. `@media (prefers-reduced-motion: reduce)` disables
+      transforms. No JS `requestAnimationFrame`, no timers, no per-frame DOM
+      mutations; mode comes from existing Leptos signals/state. Avoid blanket
+      `will-change`; if used, only on the ≤ 8 moving groups while active.
+- [ ] Keep the inline SVG optimized and shared: source it from the canonical
+      asset (checked-in generated Rust module or `include_str!` on an optimized
+      copy) so the wasm/HTML addition stays small; avoid duplicating the full
+      30 KB SVG per instance. No new precached file is needed in `sw.js` if the
+      SVG is inlined.
+- [ ] Verification: DevTools performance/CPU shows idle ≈ 0 animation work,
+      `Ring`/`Hello` smooth, memory flat across repeated toggles; touch hold
+      snooze and click handlers still work; reduced-motion media emulation
+      freezes the clock.
+
+## Guardrails (memory & CPU)
+
+- [ ] No per-frame SVG parsing or `resvg` rasterization anywhere.
+- [ ] No pre-rendered frame sequences / sprite sheets (memory waste).
+- [ ] No canvas/WebGL/JS animation loops on web; CSS transforms only.
+- [ ] No per-frame heap allocations, ID lookups, or SVG/DOM rebuilds.
+- [ ] No per-part full-canvas textures: tight-crop and/or atlas; clamp DPR
+      scale to a small maximum; assert/log texture count and total bytes.
+- [ ] Static layers stay static; only moving parts get transforms.
+- [ ] Repaints/animations only active in `Ring` / `Hello`; rest pose costs 0.
+- [ ] Respect reduced motion: `UNTAMO_REDUCED_MOTION` (egui) and
+      `prefers-reduced-motion` (web).
+
+## Acceptance / verification
+
+- [ ] Unit tests for pose math + egui snapshots updated/passing
+      (`cargo test` in `native-gui/`).
+- [ ] Web release build passes (`PROFILE=release ./web/build.sh`) and
+      `backend/public/` is regenerated from `web/dist`; browser smoke test of
+      header + PlayAlarm animations.
+- [ ] Side-by-side egui/web visual check: same parts move in the same
+      directions, same loop period/amplitudes (minor easing differences OK).
+- [ ] Measured budget: egui cached clock textures stay in the low-MB range
+      (roughly a single full-canvas clock per scale, not per part × frames);
+      web adds no JS runtime loop, no bitmap copies, and negligible wasm size.

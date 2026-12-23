@@ -1,0 +1,675 @@
+//! Transform-only cartoon animation rig for the detailed alarm clock SVG.
+//!
+//! The SVG's top-level parts are rasterized once into tightly cropped,
+//! per-part textures and cached by display scale. Every frame only computes a
+//! handful of affine transforms from an analytic pose function and draws a
+//! quad per part; the SVG is never parsed or rasterized in the draw path.
+
+use std::collections::HashMap;
+
+use eframe::egui::epaint::{Mesh, Vertex};
+use eframe::egui::{self, Color32, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions};
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg;
+
+pub(crate) const CLOCK_SVG: &str = include_str!("../../assets/icons/alarm-clock.svg");
+
+const SVG_W: f32 = 222.62;
+const SVG_H: f32 = 303.61;
+
+pub(crate) const RING_PERIOD: f32 = 0.9;
+pub(crate) const HELLO_PERIOD: f32 = 2.0;
+
+/// Pivot points in SVG user units (see `docs/ALARM_CLOCK_ANIMATION_TODO.md`).
+const ROOT_PIVOT: (f32, f32) = (111.31, 294.0);
+const HAND_PIVOT: (f32, f32) = (111.31, 187.67);
+const CLANG_PIVOT: (f32, f32) = (111.31, 84.1);
+const BELL_LEFT_PIVOT: (f32, f32) = (39.09, 56.6);
+const BELL_RIGHT_PIVOT: (f32, f32) = (182.78, 55.84);
+const LEG_LEFT_PIVOT: (f32, f32) = (63.5, 279.0);
+const LEG_RIGHT_PIVOT: (f32, f32) = (159.1, 279.0);
+
+/// Rasterized parts in SVG document order (bottom to top).
+const LAYERS: &[LayerDef] = &[
+    LayerDef {
+        name: "clang",
+        ids: &["clang"],
+        pivot: CLANG_PIVOT,
+        part: Part::Clang,
+    },
+    LayerDef {
+        name: "bell_right",
+        ids: &["bell_right"],
+        pivot: BELL_RIGHT_PIVOT,
+        part: Part::BellRight,
+    },
+    LayerDef {
+        name: "bell_left",
+        ids: &["bell_left"],
+        pivot: BELL_LEFT_PIVOT,
+        part: Part::BellLeft,
+    },
+    LayerDef {
+        name: "leg_right",
+        ids: &["leg_right"],
+        pivot: LEG_RIGHT_PIVOT,
+        part: Part::LegRight,
+    },
+    LayerDef {
+        name: "leg_left",
+        ids: &["leg_left"],
+        pivot: LEG_LEFT_PIVOT,
+        part: Part::LegLeft,
+    },
+    LayerDef {
+        name: "body",
+        ids: &[
+            "face_background",
+            "numbers",
+            "minute_grid",
+            "bell_holder",
+            "frame",
+        ],
+        pivot: (0.0, 0.0),
+        part: Part::Static,
+    },
+    LayerDef {
+        name: "hour_hand",
+        ids: &["hourHand"],
+        pivot: HAND_PIVOT,
+        part: Part::HourHand,
+    },
+    LayerDef {
+        name: "minute_hand",
+        ids: &["minuteHand"],
+        pivot: HAND_PIVOT,
+        part: Part::MinuteHand,
+    },
+    LayerDef {
+        name: "nub",
+        ids: &["nub"],
+        pivot: HAND_PIVOT,
+        part: Part::Nub,
+    },
+];
+
+const LAYER_CLANG: usize = 0;
+const LAYER_BELL_RIGHT: usize = 1;
+const LAYER_BELL_LEFT: usize = 2;
+const LAYER_LEG_RIGHT: usize = 3;
+const LAYER_LEG_LEFT: usize = 4;
+const LAYER_HOUR_HAND: usize = 6;
+const LAYER_MINUTE_HAND: usize = 7;
+
+struct LayerDef {
+    name: &'static str,
+    ids: &'static [&'static str],
+    pivot: (f32, f32),
+    part: Part,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Clang,
+    BellRight,
+    BellLeft,
+    LegRight,
+    LegLeft,
+    HourHand,
+    MinuteHand,
+    Static,
+    Nub,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ClockSlot {
+    Header,
+    Ringing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClockMode {
+    Idle,
+    Ring,
+    Hello,
+}
+
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PartPose {
+    pub rotate_deg: f32,
+    pub translate: (f32, f32),
+    pub scale: (f32, f32),
+}
+
+impl PartPose {
+    const IDENTITY: Self = Self {
+        rotate_deg: 0.0,
+        translate: (0.0, 0.0),
+        scale: (1.0, 1.0),
+    };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ClockPose {
+    pub root: PartPose,
+    parts: [PartPose; LAYERS.len()],
+}
+
+impl ClockPose {
+    fn rest(alarm_time: Option<(u8, u8)>) -> Self {
+        let (hour_base, minute_base) = base_hand_angles(alarm_time);
+        let mut parts = [PartPose::IDENTITY; LAYERS.len()];
+        parts[LAYER_HOUR_HAND].rotate_deg = hour_base;
+        parts[LAYER_MINUTE_HAND].rotate_deg = minute_base;
+        Self {
+            root: PartPose::IDENTITY,
+            parts,
+        }
+    }
+
+    pub(crate) fn part(&self, index: usize) -> PartPose {
+        self.parts[index]
+    }
+}
+
+fn base_hand_angles(alarm_time: Option<(u8, u8)>) -> (f32, f32) {
+    match alarm_time {
+        Some((hour, minute)) => (
+            ((hour % 12) as f32 + minute as f32 / 60.0) * 30.0,
+            minute as f32 * 6.0,
+        ),
+        None => (0.0, 0.0),
+    }
+}
+
+/// Analytic pose for the clock. Pure arithmetic: no allocation, no state.
+///
+/// `elapsed` is seconds since the mode started (for `Ring` any monotonic time
+/// works because the loop pose is periodic; the minute hand turns once per
+/// [`RING_PERIOD`]).
+pub(crate) fn pose(
+    mode: ClockMode,
+    elapsed: f32,
+    alarm_time: Option<(u8, u8)>,
+) -> ClockPose {
+    let elapsed = if elapsed.is_finite() { elapsed.max(0.0) } else { 0.0 };
+    let mut out = ClockPose::rest(alarm_time);
+    if !crate::app::animations_enabled() {
+        return out;
+    }
+    match mode {
+        ClockMode::Idle => {}
+        ClockMode::Ring => {
+            let tau = elapsed / RING_PERIOD;
+            let one = (tau * std::f32::consts::TAU).sin();
+            let two_sin = (tau * 2.0 * std::f32::consts::TAU).sin();
+            out.root = PartPose {
+                rotate_deg: 2.5 * one,
+                translate: (0.0, -4.0 * one.abs()),
+                scale: (1.0 + 0.035 * two_sin, 1.0 - 0.035 * two_sin),
+            };
+            out.parts[LAYER_CLANG].rotate_deg = -14.0 * two_sin;
+            out.parts[LAYER_BELL_LEFT].rotate_deg = 18.0 * two_sin;
+            out.parts[LAYER_BELL_RIGHT].rotate_deg = -18.0 * two_sin;
+            out.parts[LAYER_LEG_LEFT].rotate_deg = -8.0 * two_sin;
+            out.parts[LAYER_LEG_RIGHT].rotate_deg = 8.0 * two_sin;
+            let (hour_base, minute_base) = base_hand_angles(alarm_time);
+            out.parts[LAYER_HOUR_HAND].rotate_deg = hour_base + 12.0 * two_sin;
+            out.parts[LAYER_MINUTE_HAND].rotate_deg = minute_base + 360.0 * tau;
+        }
+        ClockMode::Hello => {
+            let u = (elapsed / HELLO_PERIOD).clamp(0.0, 1.0);
+            let env = (u * std::f32::consts::PI).sin();
+            let four = u * 4.0 * std::f32::consts::PI;
+            let six = u * 6.0 * std::f32::consts::PI;
+            let w4 = four.sin();
+            let w6 = six.sin();
+            let hop = -6.0 * env * (u * 2.0 * std::f32::consts::PI).sin().abs();
+            let squash = env * w4;
+            out.root = PartPose {
+                rotate_deg: 3.0 * squash,
+                translate: (0.0, hop),
+                scale: (1.0 + 0.03 * squash, 1.0 - 0.03 * squash),
+            };
+            out.parts[LAYER_CLANG].rotate_deg = -12.0 * env * w6;
+            out.parts[LAYER_BELL_LEFT].rotate_deg = 14.0 * env * w6;
+            out.parts[LAYER_BELL_RIGHT].rotate_deg = -14.0 * env * w6;
+            out.parts[LAYER_LEG_LEFT].rotate_deg = -9.0 * env * w4;
+            out.parts[LAYER_LEG_RIGHT].rotate_deg = 9.0 * env * w4;
+            let ease = 1.0 - (1.0 - u).powi(3);
+            let (hour_base, minute_base) = base_hand_angles(alarm_time);
+            out.parts[LAYER_HOUR_HAND].rotate_deg = hour_base + 15.0 * squash;
+            out.parts[LAYER_MINUTE_HAND].rotate_deg = minute_base + 360.0 * ease;
+        }
+    }
+    out
+}
+
+#[derive(Clone)]
+struct LayerTexture {
+    texture: TextureHandle,
+    /// Crop rectangle in SVG user units.
+    crop: (f32, f32, f32, f32),
+}
+
+/// Worst-case budget for one cached rig at the 1024 px height clamp
+/// (tight-cropped static body + animated parts).
+const MAX_RIG_TEXTURE_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Clone)]
+struct ClockRig {
+    pixel_height: u32,
+    layers: Vec<LayerTexture>,
+    pixel_bytes: usize,
+}
+
+fn cache_id(slot: ClockSlot) -> Id {
+    match slot {
+        ClockSlot::Header => Id::unique("untamo-alarm-clock-rig-header"),
+        ClockSlot::Ringing => Id::unique("untamo-alarm-clock-rig-ringing"),
+    }
+}
+
+fn rig_for(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockRig> {
+    let id = cache_id(slot);
+    if let Some(rig) = ctx.data(|data| {
+        data.get_temp::<ClockRig>(id)
+            .filter(|rig| rig.pixel_height == pixel_height)
+    }) {
+        return Some(rig);
+    }
+    let rig = build_rig(ctx, slot, pixel_height)?;
+    ctx.data_mut(|data| data.insert_temp(id, rig.clone()));
+    Some(rig)
+}
+
+fn build_rig(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockRig> {
+    let (defs, elements) = split_top_level(CLOCK_SVG)?;
+    let full_tree = usvg::Tree::from_str(CLOCK_SVG, &usvg::Options::default()).ok()?;
+    let scale = pixel_height as f32 / SVG_H;
+    let options = usvg::Options::default();
+    let mut layers = Vec::with_capacity(LAYERS.len());
+    let mut pixel_bytes = 0usize;
+
+    for def in LAYERS {
+        let mut bounds: Option<(f32, f32, f32, f32)> = None;
+        let mut markup = String::new();
+        for id in def.ids {
+            let node = full_tree.node_by_id(id)?;
+            let rect = node.abs_layer_bounding_box()?;
+            let (x0, y0, x1, y1) = (rect.x(), rect.y(), rect.x() + rect.width(), rect.y() + rect.height());
+            bounds = Some(match bounds {
+                Some((bx0, by0, bx1, by1)) => (bx0.min(x0), by0.min(y0), bx1.max(x1), by1.max(y1)),
+                None => (x0, y0, x1, y1),
+            });
+            markup.push_str(elements.get(id)?);
+        }
+        let (min_x, min_y, max_x, max_y) = bounds?;
+        // Snap the crop to whole pixels with 1px extra padding on each side
+        // to keep filtering from bleeding transparent edges into the art.
+        let px_x0 = ((min_x * scale).floor() as i32 - 1).max(0);
+        let px_y0 = ((min_y * scale).floor() as i32 - 1).max(0);
+        let canvas_w = (SVG_W * scale).ceil() as i32;
+        let canvas_h = (SVG_H * scale).ceil() as i32;
+        let px_x1 = ((max_x * scale).ceil() as i32 + 1).min(canvas_w);
+        let px_y1 = ((max_y * scale).ceil() as i32 + 1).min(canvas_h);
+        let pw = (px_x1 - px_x0).max(1) as u32;
+        let ph = (px_y1 - px_y0).max(1) as u32;
+
+        let doc = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 {SVG_W} {SVG_H}\">{defs}{markup}</svg>"
+        );
+        let tree = usvg::Tree::from_str(&doc, &options).ok()?;
+        let mut pixmap = Pixmap::new(pw, ph)?;
+        let transform = Transform::from_row(
+            scale,
+            0.0,
+            0.0,
+            scale,
+            -(px_x0 as f32),
+            -(px_y0 as f32),
+        );
+        resvg::render(&tree, transform, &mut pixmap.as_mut());
+        let image = egui::ColorImage::from_rgba_premultiplied(
+            [pw as usize, ph as usize],
+            pixmap.data(),
+        );
+        let texture = ctx.load_texture(
+            format!("alarm-clock:{slot:?}:{}:{pixel_height}", def.name),
+            image,
+            TextureOptions::LINEAR,
+        );
+        pixel_bytes = pixel_bytes.saturating_add((pw as usize) * (ph as usize) * 4);
+        layers.push(LayerTexture {
+            texture,
+            crop: (
+                px_x0 as f32 / scale,
+                px_y0 as f32 / scale,
+                pw as f32 / scale,
+                ph as f32 / scale,
+            ),
+        });
+    }
+
+    debug_assert!(
+        pixel_bytes <= MAX_RIG_TEXTURE_BYTES,
+        "alarm clock rig at {pixel_height}px used {pixel_bytes} texture bytes"
+    );
+    tracing::debug!(
+        slot = ?slot,
+        pixel_height,
+        layers = layers.len(),
+        pixel_bytes,
+        "built alarm clock sprite rig"
+    );
+
+    Some(ClockRig {
+        pixel_height,
+        layers,
+        pixel_bytes,
+    })
+}
+
+/// Paints the animated alarm clock fitted inside `rect` (preserving aspect).
+///
+/// `elapsed` is seconds since the mode started. In `Idle` mode the clock is
+/// drawn at rest with hands at `alarm_time` (or 12:00 when `None`).
+pub(crate) fn paint(
+    ctx: &Context,
+    painter: &Painter,
+    rect: Rect,
+    slot: ClockSlot,
+    mode: ClockMode,
+    elapsed: f32,
+    alarm_time: Option<(u8, u8)>,
+) {
+    if !rect.is_positive() {
+        return;
+    }
+    let fit_height_pts = rect
+        .height()
+        .min(rect.width() * SVG_H / SVG_W)
+        .max(1.0);
+    let ppp = ctx.pixels_per_point().max(1.0);
+    let target_px = (fit_height_pts * ppp).round().clamp(16.0, 1024.0);
+    let pixel_height = ((target_px / 4.0).round() * 4.0).max(8.0) as u32;
+    let Some(rig) = rig_for(ctx, slot, pixel_height) else {
+        return;
+    };
+
+    let effective_mode = if crate::app::animations_enabled() {
+        mode
+    } else {
+        ClockMode::Idle
+    };
+    let pose = pose(effective_mode, elapsed, alarm_time);
+    let svg_scale = fit_height_pts / SVG_H;
+    let screen_center = rect.center();
+    let svg_center = (SVG_W / 2.0, SVG_H / 2.0);
+
+    for (index, layer) in rig.layers.iter().enumerate() {
+        let def = &LAYERS[index];
+        let part = pose.part(index);
+        let (cx, cy, cw, ch) = layer.crop;
+        let corners = [(cx, cy), (cx + cw, cy), (cx + cw, cy + ch), (cx, cy + ch)];
+        let mut mesh = Mesh::with_texture(layer.texture.id());
+        mesh.vertices.reserve(4);
+        mesh.indices.reserve(6);
+        for (corner_index, (x, y)) in corners.into_iter().enumerate() {
+            let local = match def.part {
+                Part::Static | Part::Nub => (x, y),
+                _ => apply_part_transform((x, y), def.pivot, part),
+            };
+            let root = apply_part_transform(local, ROOT_PIVOT, pose.root);
+            let pos = Pos2::new(
+                screen_center.x + (root.0 - svg_center.0) * svg_scale,
+                screen_center.y + (root.1 - svg_center.1) * svg_scale,
+            );
+            let uv = match corner_index {
+                0 => Pos2::new(0.0, 0.0),
+                1 => Pos2::new(1.0, 0.0),
+                2 => Pos2::new(1.0, 1.0),
+                _ => Pos2::new(0.0, 1.0),
+            };
+            mesh.vertices.push(Vertex {
+                pos,
+                uv,
+                color: Color32::WHITE,
+            });
+        }
+        mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        painter.add(egui::Shape::mesh(mesh));
+    }
+}
+
+fn apply_part_transform(point: (f32, f32), pivot: (f32, f32), part: PartPose) -> (f32, f32) {
+    let dx = (point.0 - pivot.0) * part.scale.0;
+    let dy = (point.1 - pivot.1) * part.scale.1;
+    let (sin, cos) = part.rotate_deg.to_radians().sin_cos();
+    let rx = dx * cos - dy * sin;
+    let ry = dx * sin + dy * cos;
+    (
+        pivot.0 + rx + part.translate.0,
+        pivot.1 + ry + part.translate.1,
+    )
+}
+
+/// Splits the clock SVG into its `<defs>` block and top-level element markup
+/// keyed by their `id` attribute.
+fn split_top_level(svg: &str) -> Option<(&str, HashMap<&str, &str>)> {
+    let defs_start = svg.find("<defs")?;
+    let defs_end_rel = svg[defs_start..].find("</defs>")?;
+    let defs_end = defs_start + defs_end_rel + "</defs>".len();
+    let defs = &svg[defs_start..defs_end];
+    let body_end = svg.rfind("</svg>")?;
+    if body_end < defs_end {
+        return None;
+    }
+    let body = &svg[defs_end..body_end];
+    let bytes = body.as_bytes();
+    let mut elements = HashMap::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if body[i..].starts_with("<!--") {
+            let end = body[i + 4..].find("-->").map(|pos| i + 4 + pos + 3)?;
+            i = end;
+            continue;
+        }
+        // Find the end of the tag, skipping quoted attribute values.
+        let mut j = i;
+        let mut quote = 0u8;
+        while j < bytes.len() {
+            let c = bytes[j];
+            if quote != 0 {
+                if c == quote {
+                    quote = 0;
+                }
+            } else if c == b'"' || c == b'\'' {
+                quote = c;
+            } else if c == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= bytes.len() {
+            return None;
+        }
+        let tag_end = j + 1;
+        let tag = &body[i..tag_end];
+        let closing = tag.starts_with("</");
+        let special = tag.starts_with("<?") || tag.starts_with("<!");
+        let self_closing = tag.ends_with("/>");
+
+        if depth == 0 {
+            if !closing && !special {
+                start = i;
+                if self_closing {
+                    if let Some(id) = tag_id(tag) {
+                        elements.insert(id, tag);
+                    }
+                } else {
+                    depth = 1;
+                }
+            }
+        } else if !special {
+            if closing {
+                depth -= 1;
+                if depth == 0 {
+                    let element = &body[start..tag_end];
+                    if let Some(id) = tag_id(element) {
+                        elements.insert(id, element);
+                    }
+                }
+            } else if !self_closing {
+                depth += 1;
+            }
+        }
+        i = tag_end;
+    }
+    Some((defs, elements))
+}
+
+fn tag_id(tag: &str) -> Option<&str> {
+    let marker = "id=\"";
+    let start = tag.find(marker)? + marker.len();
+    let end = tag[start..].find('"')? + start;
+    Some(&tag[start..end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    fn close_angle(a: f32, b: f32) -> bool {
+        ((a - b + 180.0).rem_euclid(360.0) - 180.0).abs() < 1e-2
+    }
+
+    #[test]
+    fn rig_textures_are_tight_cropped_and_bounded() {
+        let ctx = egui::Context::default();
+        let large = build_rig(&ctx, ClockSlot::Ringing, 1024).expect("large rig");
+        assert_eq!(large.layers.len(), LAYERS.len());
+        assert!(large.pixel_bytes > 0);
+        assert!(
+            large.pixel_bytes <= MAX_RIG_TEXTURE_BYTES,
+            "1024px rig used {} bytes (budget {MAX_RIG_TEXTURE_BYTES})",
+            large.pixel_bytes
+        );
+        // Tight cropping keeps the rig close to one full-canvas raster instead
+        // of one full canvas per part.
+        let full_canvas_bytes = (SVG_W * (1024.0 / SVG_H)).ceil() as usize
+            * (SVG_H * (1024.0 / SVG_H)).ceil() as usize
+            * 4;
+        assert!(
+            large.pixel_bytes < full_canvas_bytes * 2,
+            "rig textures are not tight-cropped: {} vs full canvas {}",
+            large.pixel_bytes,
+            full_canvas_bytes
+        );
+        let small = build_rig(&ctx, ClockSlot::Header, 128).expect("small rig");
+        assert!(small.pixel_bytes < large.pixel_bytes / 16);
+    }
+
+    #[test]
+    fn splits_all_parts() {
+        let (_defs, elements) = split_top_level(CLOCK_SVG).expect("split");
+        for expected in [
+            "clang",
+            "bell_right",
+            "bell_left",
+            "leg_right",
+            "leg_left",
+            "face_background",
+            "numbers",
+            "minute_grid",
+            "bell_holder",
+            "frame",
+            "hourHand",
+            "minuteHand",
+            "nub",
+        ] {
+            assert!(elements.contains_key(expected), "missing part {expected}");
+        }
+        for layer in LAYERS {
+            for id in layer.ids {
+                assert!(elements.contains_key(id), "missing layer part {id}");
+            }
+        }
+    }
+
+    #[test]
+    fn idle_pose_is_rest() {
+        let p = pose(ClockMode::Idle, 1.7, Some((3, 30)));
+        assert_eq!(p.root, PartPose::IDENTITY);
+        assert!(close(p.part(LAYER_HOUR_HAND).rotate_deg, 105.0));
+        assert!(close(p.part(LAYER_MINUTE_HAND).rotate_deg, 180.0));
+        for i in [LAYER_CLANG, LAYER_BELL_LEFT, LAYER_BELL_RIGHT, LAYER_LEG_LEFT, LAYER_LEG_RIGHT] {
+            assert_eq!(p.part(i), PartPose::IDENTITY);
+        }
+    }
+
+    #[test]
+    fn ring_pose_is_periodic_and_finite() {
+        let start = pose(ClockMode::Ring, 0.0, Some((6, 15)));
+        let period = pose(ClockMode::Ring, RING_PERIOD, Some((6, 15)));
+        assert!(close(start.root.rotate_deg, period.root.rotate_deg));
+        assert!(close(start.root.translate.1, period.root.translate.1));
+        assert!(close(start.root.scale.0, period.root.scale.0));
+        assert!(close(start.part(LAYER_BELL_LEFT).rotate_deg, period.part(LAYER_BELL_LEFT).rotate_deg));
+        assert!(close_angle(
+            start.part(LAYER_MINUTE_HAND).rotate_deg,
+            period.part(LAYER_MINUTE_HAND).rotate_deg
+        ));
+        // Boundary continuity (minute hand grows by 360 degrees, same orientation).
+        let eps = 1e-6;
+        let before = pose(ClockMode::Ring, RING_PERIOD - eps, None);
+        let after = pose(ClockMode::Ring, RING_PERIOD + eps, None);
+        assert!(close(before.root.translate.1, after.root.translate.1));
+        assert!(close(before.root.scale.1, after.root.scale.1));
+        assert!(close(before.part(LAYER_CLANG).rotate_deg, after.part(LAYER_CLANG).rotate_deg));
+        assert!(close_angle(
+            before.part(LAYER_MINUTE_HAND).rotate_deg + 360.0,
+            after.part(LAYER_MINUTE_HAND).rotate_deg
+        ));
+    }
+
+    #[test]
+    fn hello_starts_and_ends_at_rest() {
+        let base = pose(ClockMode::Idle, 0.0, Some((9, 45)));
+        let start = pose(ClockMode::Hello, 0.0, Some((9, 45)));
+        let end = pose(ClockMode::Hello, HELLO_PERIOD, Some((9, 45)));
+        for (a, b) in [(start.root, base.root), (end.root, base.root)] {
+            assert!(close(a.rotate_deg, b.rotate_deg));
+            assert!(close(a.translate.0, b.translate.0));
+            assert!(close(a.translate.1, b.translate.1));
+            assert!(close(a.scale.0, b.scale.0));
+            assert!(close(a.scale.1, b.scale.1));
+        }
+        assert!(close_angle(
+            start.part(LAYER_MINUTE_HAND).rotate_deg,
+            base.part(LAYER_MINUTE_HAND).rotate_deg
+        ));
+        assert!(close_angle(
+            end.part(LAYER_MINUTE_HAND).rotate_deg,
+            base.part(LAYER_MINUTE_HAND).rotate_deg
+        ));
+        assert!(close(start.part(LAYER_BELL_LEFT).rotate_deg, 0.0));
+        assert!(close(end.part(LAYER_BELL_LEFT).rotate_deg, 0.0));
+        // Mid-animation actually moves.
+        let mid = pose(ClockMode::Hello, HELLO_PERIOD * 0.25, Some((9, 45)));
+        assert!(mid.root.translate.1 < -0.5);
+        assert!(mid.part(LAYER_BELL_LEFT).rotate_deg.abs() > 0.5);
+    }
+}

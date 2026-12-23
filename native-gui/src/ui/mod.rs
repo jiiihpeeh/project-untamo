@@ -4,6 +4,7 @@ pub mod time_picker;
 pub mod widgets;
 
 pub mod admin;
+pub mod alarm_clock;
 pub mod alarm_pop;
 pub mod alarms;
 pub mod auth;

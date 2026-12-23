@@ -1,4 +1,5 @@
 mod api;
+mod clock;
 mod emoji;
 mod icons;
 mod modals;
@@ -15,6 +16,7 @@ use crate::pages::{
 };
 use gloo_timers::callback::Timeout;
 
+use crate::clock::{AnimatedClock, ClockSlot};
 use crate::icons::{Icon, LucideIcon};
 use untamo_core::domain::alarm_time::{time_for_next_alarm, time_to_next_alarm, time_to_units};
 use untamo_core::models::Alarm;
@@ -146,9 +148,25 @@ fn NavBar() -> impl IntoView {
         })
     };
     let logo_animate = RwSignal::new(false);
-    let stop_logo_animation = move || {
-        Timeout::new(2000, move || logo_animate.set(false)).forget();
+    let logo_generation = RwSignal::new(0u32);
+    let start_logo_animation = move || {
+        logo_animate.set(true);
+        let generation = logo_generation.get_untracked().wrapping_add(1);
+        logo_generation.set(generation);
+        Timeout::new(2000, move || {
+            if logo_generation.get_untracked() == generation {
+                logo_animate.set(false);
+            }
+        })
+        .forget();
     };
+    let logo_clock_mode = Signal::derive(move || {
+        if logo_animate.get() {
+            "hello"
+        } else {
+            "idle"
+        }
+    });
 
     view! {
         <header id="NavBar" class="navbar px-2" style=header_style on:mousedown=move |ev| ev.prevent_default()>
@@ -156,18 +174,20 @@ fn NavBar() -> impl IntoView {
                 <button class="btn btn-ghost gap-2 px-2"
                     style=move || format!("height: {}px; min-height: {}px;", nav_height(), nav_height())
                     on:click=move |_| {
-                        logo_animate.set(true);
+                        start_logo_animation();
                         store.open_modal(Modal::Settings);
                     }
-                    on:mouseover=move |_| logo_animate.set(true)
-                    on:mouseleave=move |_| stop_logo_animation()
-                    on:touchstart=move |_| {
-                        logo_animate.set(true);
-                        stop_logo_animation();
-                    }>
-                    <img src="/logo.svg" alt="Untamo"
-                        class=move || if logo_animate.get() { "LogoClock" } else { "" }
-                        style=move || format!("height: {}px; pointer-events: none; display: block;", nav_height() as f64 * 0.9) />
+                    on:mouseover=move |_| start_logo_animation()
+                    on:mouseleave=move |_| logo_animate.set(false)
+                    on:touchstart=move |_| start_logo_animation()>
+                    <span class="inline-block"
+                        style=move || format!(
+                            "height: {}px; width: {}px; pointer-events: none;",
+                            nav_height() as f64 * 0.9,
+                            nav_height() as f64 * 0.9 * (222.62 / 303.61)
+                        )>
+                        <AnimatedClock variant=ClockSlot::Nav mode=logo_clock_mode />
+                    </span>
                     <span class="font-bold text-base hidden sm:inline">"Untamo"</span>
                 </button>
             </div>

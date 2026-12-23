@@ -7,6 +7,7 @@ use leptos::prelude::*;
 use untamo_core::models::*;
 use wasm_bindgen_futures::spawn_local;
 
+use crate::clock::{AnimatedClock, ClockSlot};
 use crate::icons::{DeviceIcon, Icon, LucideIcon};
 use crate::modals::TimerPickerModal;
 use crate::state::{
@@ -1245,7 +1246,7 @@ pub fn PlayAlarmPage() -> impl IntoView {
                         <h3 class="text-lg font-medium">"Snooze the Alarm by clicking the clock below"</h3>
                         <button
                             id="Snooze-Button"
-                            class="AlarmClock btn btn-circle p-2"
+                            class="btn btn-circle p-2"
                             title="Press and hold to snooze"
                             style="width: 220px; height: 220px; min-height: 220px; border-radius: 50%; background: radial-gradient(circle, rgba(145,201,179,1) 0%, rgba(9,9,121,1) 0%, rgba(108,27,160,0.79) 0%, rgba(136,32,171,1) 30%, rgba(16,23,135,1) 73%, rgba(50,96,210,1) 99%);"
                             on:mousedown=start_press
@@ -1254,8 +1255,9 @@ pub fn PlayAlarmPage() -> impl IntoView {
                             on:touchstart=start_touch
                             on:touchend=stop_touch
                         >
-                            <img src="/logo.svg" alt="Alarm clock"
-                                style="width: 60%; pointer-events: none;" draggable=false />
+                            <span style="width: 60%; aspect-ratio: 222.62 / 303.61; pointer-events: none;">
+                                <AnimatedClock variant=ClockSlot::Alarm mode=Signal::derive(|| "ring") alarm_time=alarm.time />
+                            </span>
                         </button>
                         <div class="flex flex-col items-center gap-2 mt-4">
                             <label class="font-bold">"Turn alarm OFF"</label>

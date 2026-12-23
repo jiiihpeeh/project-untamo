@@ -1,5 +1,5 @@
 use chrono::Local;
-use eframe::egui::{self, Color32, Context, RichText, Sense, Stroke, Ui};
+use eframe::egui::{self, Color32, Context, RichText, Sense, Ui};
 
 use untamo_core::domain::time_to_next_alarm;
 use untamo_core::models::{Alarm, CloseTask};
@@ -321,14 +321,9 @@ impl UntamoApp {
 
         let animate = crate::app::animations_enabled();
         let clock_scale = if animate {
-            1.0 - 0.15 * (0.5 - 0.5 * (time * std::f32::consts::TAU).cos())
+            1.0 - 0.10 * (0.5 - 0.5 * (time * std::f32::consts::TAU).cos())
         } else {
             1.0
-        };
-        let clock_rotation = if animate {
-            -25.0_f32.to_radians() * (time * std::f32::consts::TAU).sin()
-        } else {
-            0.0
         };
 
         ui.vertical_centered(|ui| {
@@ -387,42 +382,25 @@ impl UntamoApp {
                     ui.painter()
                         .circle_filled(center, outer * (1.0 - t * 0.94), color);
                 }
-                // Analog clock face
-                let face_radius = outer * 0.58;
-                ui.painter().circle_stroke(
+                // Cartoon SVG clock, fitted inside the button's circular face.
+                let clock_side = clock_size * 0.80;
+                let clock_rect = egui::Rect::from_center_size(
                     center,
-                    face_radius,
-                    Stroke::new(2.0, Color32::from_white_alpha(210)),
+                    egui::vec2(clock_side, clock_side),
                 );
-                for tick in 0..12 {
-                    let angle = tick as f32 / 12.0 * std::f32::consts::TAU + clock_rotation;
-                    let dir = egui::vec2(angle.sin(), -angle.cos());
-                    ui.painter().line_segment(
-                        [
-                            center + dir * face_radius * 0.88,
-                            center + dir * face_radius,
-                        ],
-                        Stroke::new(1.5, Color32::from_white_alpha(190)),
-                    );
-                }
-                let hour_angle = ((alarm.time[0] as f32 % 12.0) + alarm.time[1] as f32 / 60.0)
-                    / 12.0
-                    * std::f32::consts::TAU
-                    + clock_rotation;
-                let minute_angle =
-                    (alarm.time[1] as f32 / 60.0) * std::f32::consts::TAU + clock_rotation;
-                let hour_dir = egui::vec2(hour_angle.sin(), -hour_angle.cos());
-                let minute_dir = egui::vec2(minute_angle.sin(), -minute_angle.cos());
-                ui.painter().line_segment(
-                    [center, center + hour_dir * face_radius * 0.48],
-                    Stroke::new(5.0, Color32::WHITE),
+                crate::ui::alarm_clock::paint(
+                    &ctx,
+                    ui.painter(),
+                    clock_rect,
+                    crate::ui::alarm_clock::ClockSlot::Ringing,
+                    if animate {
+                        crate::ui::alarm_clock::ClockMode::Ring
+                    } else {
+                        crate::ui::alarm_clock::ClockMode::Idle
+                    },
+                    time,
+                    Some((alarm.time[0], alarm.time[1])),
                 );
-                ui.painter().line_segment(
-                    [center, center + minute_dir * face_radius * 0.72],
-                    Stroke::new(3.0, Color32::WHITE),
-                );
-                ui.painter()
-                    .circle_filled(center, 5.0, Color32::from_rgb(145, 201, 179));
             }
 
             if response.is_pointer_button_down_on() {

@@ -2181,21 +2181,10 @@ impl UntamoApp {
                 let animate = motion
                     && self.logo_anim_start.is_some()
                     && self.logo_anim_until.is_some_and(|until| now_time < until);
-                let phase = if animate {
-                    let elapsed = now_time - self.logo_anim_start.unwrap_or(now_time);
-                    (elapsed.rem_euclid(2.0) / 2.0) * std::f32::consts::TAU
+                let elapsed = if animate {
+                    now_time - self.logo_anim_start.unwrap_or(now_time)
                 } else {
                     0.0
-                };
-                let angle = if animate {
-                    -15.0_f32.to_radians() * phase.sin()
-                } else {
-                    0.0
-                };
-                let scale = if animate {
-                    1.0 - 0.08 * (0.5 - 0.5 * phase.cos())
-                } else {
-                    1.0
                 };
                 let logo_center = egui::pos2(
                     brand_rect.left() + brand_border + brand_pad_x + logo_width / 2.0,
@@ -2203,17 +2192,23 @@ impl UntamoApp {
                 );
                 let logo_rect = egui::Rect::from_center_size(
                     logo_center,
-                    egui::vec2(logo_width * scale, logo_height * scale),
+                    egui::vec2(logo_width, logo_height),
                 );
-                ui.put(
-                    logo_rect,
-                    egui::Image::from_bytes(
-                        "bytes://logo.svg",
-                        include_bytes!("../assets/icons/logo.svg").as_slice(),
-                    )
-                    .fit_to_exact_size(egui::vec2(logo_width * scale, logo_height * scale))
-                    .rotate(angle, egui::Vec2::splat(0.5)),
-                );
+                if ui.is_rect_visible(logo_rect) {
+                    crate::ui::alarm_clock::paint(
+                        ui.ctx(),
+                        ui.painter(),
+                        logo_rect,
+                        crate::ui::alarm_clock::ClockSlot::Header,
+                        if animate {
+                            crate::ui::alarm_clock::ClockMode::Hello
+                        } else {
+                            crate::ui::alarm_clock::ClockMode::Idle
+                        },
+                        elapsed,
+                        None,
+                    );
+                }
                 if show_brand {
                     let text_x =
                         brand_rect.left() + brand_border + brand_pad_x + logo_width + brand_gap;

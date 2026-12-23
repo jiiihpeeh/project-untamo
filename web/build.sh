@@ -58,7 +58,7 @@ cp assets/style.css dist/style.css
 cp assets/extra.css dist/extra.css
 cp assets/Inter.woff2 dist/fonts/Inter.woff2
 cp assets/favicon.svg dist/favicon.svg
-cp assets/logo.svg dist/logo.svg
+cp ../native-gui/assets/icons/alarm-clock.svg dist/logo.svg
 cp assets/icon-128.png dist/icon-128.png
 cp assets/icon-192.png dist/icon-192.png
 cp assets/icon-512.png dist/icon-512.png
