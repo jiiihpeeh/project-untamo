@@ -44,6 +44,13 @@ pub enum Icon {
     Timer,
     Trash2,
     Github,
+    Pause,
+    Flag,
+    RotateCcw,
+    Save,
+    FileText,
+    FileSpreadsheet,
+    FolderOpen,
 }
 
 impl Icon {
@@ -79,6 +86,13 @@ impl Icon {
             Icon::Timer => "timer",
             Icon::Trash2 => "trash-2",
             Icon::Github => "github",
+            Icon::Pause => "pause",
+            Icon::Flag => "flag",
+            Icon::RotateCcw => "rotate-ccw",
+            Icon::Save => "save",
+            Icon::FileText => "file-text",
+            Icon::FileSpreadsheet => "file-spreadsheet",
+            Icon::FolderOpen => "folder-open",
         }
     }
 
@@ -114,6 +128,13 @@ impl Icon {
             Icon::Timer => include_str!("../../assets/icons/lucide/timer.svg"),
             Icon::Trash2 => include_str!("../../assets/icons/lucide/trash-2.svg"),
             Icon::Github => include_str!("../../assets/icons/lucide/github.svg"),
+            Icon::Pause => include_str!("../../assets/icons/lucide/pause.svg"),
+            Icon::Flag => include_str!("../../assets/icons/lucide/flag.svg"),
+            Icon::RotateCcw => include_str!("../../assets/icons/lucide/rotate-ccw.svg"),
+            Icon::Save => include_str!("../../assets/icons/lucide/save.svg"),
+            Icon::FileText => include_str!("../../assets/icons/lucide/file-text.svg"),
+            Icon::FileSpreadsheet => include_str!("../../assets/icons/lucide/file-spreadsheet.svg"),
+            Icon::FolderOpen => include_str!("../../assets/icons/lucide/folder-open.svg"),
         }
     }
 

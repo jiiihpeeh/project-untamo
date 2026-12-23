@@ -33,7 +33,7 @@ fn default_timer_title() -> String {
     format!("Timer {}", Local::now().format("%Y-%m-%d %H:%M"))
 }
 
-fn button_width(ui: &Ui, label: &str, size: ButtonSize) -> f32 {
+fn icon_button_width(ui: &Ui, label: &str, size: ButtonSize) -> f32 {
     let width = ui
         .painter()
         .layout_no_wrap(
@@ -43,7 +43,8 @@ fn button_width(ui: &Ui, label: &str, size: ButtonSize) -> f32 {
         )
         .size()
         .x;
-    width + size.pad_x() * 2.0 + 2.0
+    let icon_size = (size.font_size() + 2.0).max(13.0);
+    icon_size + 6.0 + width + size.pad_x() * 2.0 + 2.0
 }
 
 fn text_width(ui: &Ui, text: &str, font: FontId) -> f32 {
@@ -256,17 +257,33 @@ impl UntamoApp {
                     );
                     ui.add_space(16.0);
                 });
-                let restart_width = button_width(ui, "Restart", ButtonSize::Sm);
-                let dismiss_width = button_width(ui, "Dismiss", ButtonSize::Sm);
+                let restart_width = icon_button_width(ui, "Restart", ButtonSize::Sm);
+                let dismiss_width = icon_button_width(ui, "Dismiss", ButtonSize::Sm);
                 centered_row(ui, restart_width + dismiss_width + 8.0, |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if widgets::button(ui, p, "Restart", ButtonVariant::Default, ButtonSize::Sm)
-                        .clicked()
+                    if widgets::button_with_icon(
+                        ui,
+                        p,
+                        Icon::RotateCcw,
+                        "Restart",
+                        ButtonVariant::Default,
+                        ButtonSize::Sm,
+                        None,
+                    )
+                    .clicked()
                     {
                         action = Some(TimerPopupAction::Restart);
                     }
-                    if widgets::button(ui, p, "Dismiss", ButtonVariant::Primary, ButtonSize::Sm)
-                        .clicked()
+                    if widgets::button_with_icon(
+                        ui,
+                        p,
+                        Icon::Check,
+                        "Dismiss",
+                        ButtonVariant::Primary,
+                        ButtonSize::Sm,
+                        None,
+                    )
+                    .clicked()
                     {
                         action = Some(TimerPopupAction::Dismiss);
                     }
@@ -325,48 +342,72 @@ impl UntamoApp {
                     });
                     ui.add_space(12.0);
 
-                    let mut labels: Vec<&str> = Vec::new();
-                    if running {
-                        labels.extend(["Lap", "Stop"]);
-                    } else {
-                        labels.push(if has_progress { "Resume" } else { "Start" });
-                        if has_progress {
-                            labels.push("Reset");
-                        }
-                    }
+                    let start_label = if has_progress { "Resume" } else { "Start" };
                     let spacing = 8.0;
-                    let total: f32 = labels
-                        .iter()
-                        .map(|label| button_width(ui, label, ButtonSize::Md))
-                        .sum::<f32>()
-                        + spacing * labels.len().saturating_sub(1) as f32;
+                    let total: f32 = if running {
+                        icon_button_width(ui, "Lap", ButtonSize::Md)
+                            + icon_button_width(ui, "Stop", ButtonSize::Md)
+                            + spacing
+                    } else {
+                        let start_width = icon_button_width(ui, start_label, ButtonSize::Md);
+                        if has_progress {
+                            start_width + spacing + icon_button_width(ui, "Reset", ButtonSize::Md)
+                        } else {
+                            start_width
+                        }
+                    };
                     centered_row(ui, total, |ui| {
                         ui.spacing_mut().item_spacing.x = spacing;
                         if running {
-                            if widgets::button(ui, p, "Lap", ButtonVariant::Default, ButtonSize::Md)
-                                .clicked()
+                            if widgets::button_with_icon(
+                                ui,
+                                p,
+                                Icon::Flag,
+                                "Lap",
+                                ButtonVariant::Default,
+                                ButtonSize::Md,
+                                None,
+                            )
+                            .clicked()
                             {
                                 self.stopwatch.lap();
                             }
-                            if widgets::button(ui, p, "Stop", ButtonVariant::Error, ButtonSize::Md)
-                                .clicked()
+                            if widgets::button_with_icon(
+                                ui,
+                                p,
+                                Icon::Square,
+                                "Stop",
+                                ButtonVariant::Error,
+                                ButtonSize::Md,
+                                None,
+                            )
+                            .clicked()
                             {
                                 self.stopwatch.stop();
                             }
                         } else {
-                            let label = if has_progress { "Resume" } else { "Start" };
-                            if widgets::button(ui, p, label, ButtonVariant::Success, ButtonSize::Md)
-                                .clicked()
+                            if widgets::button_with_icon(
+                                ui,
+                                p,
+                                Icon::Play,
+                                start_label,
+                                ButtonVariant::Success,
+                                ButtonSize::Md,
+                                None,
+                            )
+                            .clicked()
                             {
                                 self.stopwatch.start();
                             }
                             if has_progress
-                                && widgets::button(
+                                && widgets::button_with_icon(
                                     ui,
                                     p,
+                                    Icon::RotateCcw,
                                     "Reset",
                                     ButtonVariant::Outline,
                                     ButtonSize::Md,
+                                    None,
                                 )
                                 .clicked()
                             {
@@ -376,7 +417,7 @@ impl UntamoApp {
                     });
                     ui.add_space(12.0);
 
-                    let save_width = button_width(ui, "Save", ButtonSize::Md);
+                    let save_width = icon_button_width(ui, "Save", ButtonSize::Md);
                     let spacing = 8.0;
                     let input_width = (ui.available_width() - save_width - spacing).max(100.0);
                     ui.horizontal(|ui| {
@@ -393,12 +434,14 @@ impl UntamoApp {
                         let can_save = !self.stopwatch.running && elapsed > 0;
                         if ui
                             .add_enabled_ui(can_save, |ui| {
-                                widgets::button(
+                                widgets::button_with_icon(
                                     ui,
                                     p,
+                                    Icon::Save,
                                     "Save",
                                     ButtonVariant::Primary,
                                     ButtonSize::Md,
+                                    None,
                                 )
                             })
                             .inner
@@ -426,11 +469,14 @@ impl UntamoApp {
                 ui.add_space(12.0);
                 widgets::card(ui, p, width, |ui| {
                     ui.set_min_width(ui.available_width());
-                    ui.label(
-                        RichText::new("Current Laps")
-                            .font(theme::semibold_font(16.0))
-                            .color(p.base_content),
-                    );
+                    ui.horizontal(|ui| {
+                        icons::icon(ui, Icon::Flag, p.base_content, 16.0);
+                        ui.label(
+                            RichText::new("Current Laps")
+                                .font(theme::semibold_font(16.0))
+                                .color(p.base_content),
+                        );
+                    });
                     ui.add_space(4.0);
                     if self.stopwatch.laps.is_empty() {
                         widgets::hint(ui, p, "Tap Lap while running to record split times.");
@@ -473,11 +519,14 @@ impl UntamoApp {
                     .collect();
                 widgets::card(ui, p, width, |ui| {
                     ui.set_min_width(ui.available_width());
-                    ui.label(
-                        RichText::new("Saved Stopwatch Sessions")
-                            .font(theme::semibold_font(16.0))
-                            .color(p.base_content),
-                    );
+                    ui.horizontal(|ui| {
+                        icons::icon(ui, Icon::FolderOpen, p.base_content, 16.0);
+                        ui.label(
+                            RichText::new("Saved Stopwatch Sessions")
+                                .font(theme::semibold_font(16.0))
+                                .color(p.base_content),
+                        );
+                    });
                     ui.add_space(4.0);
                     let can_export = !saved.is_empty();
                     ui.add_enabled_ui(can_export, |ui| {
@@ -501,8 +550,8 @@ impl UntamoApp {
                     } else {
                         for timer in saved {
                             let total = timer.laps.last().copied().unwrap_or(0);
-                            let load_width = button_width(ui, "Load", ButtonSize::Xs);
-                            let delete_width = button_width(ui, "Delete", ButtonSize::Xs);
+                            let load_width = icon_button_width(ui, "Load", ButtonSize::Xs);
+                            let delete_width = icon_button_width(ui, "Delete", ButtonSize::Xs);
                             let buttons_width = load_width + delete_width + 6.0;
                             let info_width = (ui.available_width() - buttons_width - 8.0).max(80.0);
                             ui.horizontal(|ui| {
@@ -528,23 +577,27 @@ impl UntamoApp {
                                         ),
                                     );
                                 });
-                                if widgets::button(
+                                if widgets::button_with_icon(
                                     ui,
                                     p,
+                                    Icon::FolderOpen,
                                     "Load",
                                     ButtonVariant::Outline,
                                     ButtonSize::Xs,
+                                    None,
                                 )
                                 .clicked()
                                 {
                                     load_timer = Some(timer.clone());
                                 }
-                                if widgets::button(
+                                if widgets::button_with_icon(
                                     ui,
                                     p,
+                                    Icon::Trash2,
                                     "Delete",
                                     ButtonVariant::Error,
                                     ButtonSize::Xs,
+                                    None,
                                 )
                                 .clicked()
                                 {
@@ -593,24 +646,28 @@ impl UntamoApp {
                                 .color(p.base_content),
                         );
                         ui.add_space(4.0);
-                        if widgets::button(
+                        if widgets::button_with_icon(
                             ui,
                             p,
+                            Icon::FileText,
                             "Export CSV",
                             ButtonVariant::Outline,
                             ButtonSize::Sm,
+                            None,
                         )
                         .clicked()
                         {
                             export = Some(StopwatchExport::Csv);
                             close = true;
                         }
-                        if widgets::button(
+                        if widgets::button_with_icon(
                             ui,
                             p,
+                            Icon::FileSpreadsheet,
                             "Export XLSX",
                             ButtonVariant::Outline,
                             ButtonSize::Sm,
+                            None,
                         )
                         .clicked()
                         {
@@ -625,24 +682,28 @@ impl UntamoApp {
                                     .color(p.base_content),
                             );
                             ui.add_space(4.0);
-                            if widgets::button(
+                            if widgets::button_with_icon(
                                 ui,
                                 p,
+                                Icon::FileText,
                                 "Share CSV",
                                 ButtonVariant::Outline,
                                 ButtonSize::Sm,
+                                None,
                             )
                             .clicked()
                             {
                                 share = Some(StopwatchExport::Csv);
                                 close = true;
                             }
-                            if widgets::button(
+                            if widgets::button_with_icon(
                                 ui,
                                 p,
+                                Icon::FileSpreadsheet,
                                 "Share XLSX",
                                 ButtonVariant::Outline,
                                 ButtonSize::Sm,
+                                None,
                             )
                             .clicked()
                             {
@@ -758,11 +819,14 @@ impl UntamoApp {
                 widgets::heading(ui, p, "Timers", 22.0);
                 ui.add_space(8.0);
                 widgets::card(ui, p, width, |ui| {
-                    ui.label(
-                        RichText::new("New Countdown Timer")
-                            .font(theme::semibold_font(16.0))
-                            .color(p.base_content),
-                    );
+                    ui.horizontal(|ui| {
+                        icons::icon(ui, Icon::Timer, p.base_content, 16.0);
+                        ui.label(
+                            RichText::new("New Countdown Timer")
+                                .font(theme::semibold_font(16.0))
+                                .color(p.base_content),
+                        );
+                    });
                     ui.add_space(6.0);
                     let input_width = ui.available_width();
                     widgets::text_input(
@@ -845,12 +909,14 @@ impl UntamoApp {
                     ui.vertical_centered(|ui| {
                         if ui
                             .add_enabled_ui(can_start, |ui| {
-                                widgets::button(
+                                widgets::button_with_icon(
                                     ui,
                                     p,
+                                    Icon::Play,
                                     "Start Timer",
                                     ButtonVariant::Success,
                                     ButtonSize::Md,
+                                    None,
                                 )
                             })
                             .inner
@@ -903,7 +969,7 @@ impl UntamoApp {
                             }
                             let actions_width = labels
                                 .iter()
-                                .map(|label| button_width(ui, label, ButtonSize::Xs))
+                                .map(|label| icon_button_width(ui, label, ButtonSize::Xs))
                                 .sum::<f32>()
                                 + 6.0 * labels.len().saturating_sub(1) as f32;
                             let info_width =
@@ -992,22 +1058,61 @@ fn timer_action_buttons(
 ) {
     ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        if widgets::button(ui, p, "Delete", ButtonVariant::Error, ButtonSize::Xs).clicked() {
+        if widgets::button_with_icon(
+            ui,
+            p,
+            Icon::Trash2,
+            "Delete",
+            ButtonVariant::Error,
+            ButtonSize::Xs,
+            None,
+        )
+        .clicked()
+        {
             *action = Some(TimerAction::Delete(timer.id.clone()));
         }
-        if widgets::button(ui, p, "Reset", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
+        if widgets::button_with_icon(
+            ui,
+            p,
+            Icon::RotateCcw,
+            "Reset",
+            ButtonVariant::Outline,
+            ButtonSize::Xs,
+            None,
+        )
+        .clicked()
+        {
             let mut next = timer.clone();
             next.reset_at(now);
             *action = Some(TimerAction::Update(next));
         }
         if timer.running {
-            if widgets::button(ui, p, "Pause", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
+            if widgets::button_with_icon(
+                ui,
+                p,
+                Icon::Pause,
+                "Pause",
+                ButtonVariant::Outline,
+                ButtonSize::Xs,
+                None,
+            )
+            .clicked()
+            {
                 let mut next = timer.clone();
                 next.pause_at(now);
                 *action = Some(TimerAction::Update(next));
             }
         } else if remaining > 0
-            && widgets::button(ui, p, "Resume", ButtonVariant::Success, ButtonSize::Xs).clicked()
+            && widgets::button_with_icon(
+                ui,
+                p,
+                Icon::Play,
+                "Resume",
+                ButtonVariant::Success,
+                ButtonSize::Xs,
+                None,
+            )
+            .clicked()
         {
             let mut next = timer.clone();
             next.resume_at(now);
@@ -1063,7 +1168,9 @@ fn spinbox(
         Layout::top_down(egui::Align::Center),
         |ui| {
             ui.set_width(TIMER_SPINBOX_WIDTH);
-            if widgets::button(ui, p, "+", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
+            if widgets::icon_button(ui, p, Icon::Plus, ButtonVariant::Outline, ButtonSize::Xs)
+                .clicked()
+            {
                 spin_step(value, max, true, circular);
             }
             ui.add_space(2.0);
@@ -1090,7 +1197,9 @@ fn spinbox(
                 open_picker = true;
             }
             ui.add_space(2.0);
-            if widgets::button(ui, p, "-", ButtonVariant::Outline, ButtonSize::Xs).clicked() {
+            if widgets::icon_button(ui, p, Icon::Minus, ButtonVariant::Outline, ButtonSize::Xs)
+                .clicked()
+            {
                 spin_step(value, max, false, circular);
             }
             ui.add_space(2.0);

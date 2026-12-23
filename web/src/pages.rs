@@ -789,14 +789,18 @@ fn TimerSpinbox(
     };
     view! {
         <div class="flex flex-col items-center gap-1">
-            <button type="button" class="btn btn-xs" on:click=move |_| step(1)>"+"</button>
+            <button type="button" class="btn btn-xs" aria-label="Increase" on:click=move |_| step(1)>
+                <LucideIcon icon=Icon::Plus size=14 />
+            </button>
             <button type="button"
                 class="text-2xl font-bold cursor-pointer bg-transparent border-0 p-0 text-inherit"
                 style="font-variant-numeric: tabular-nums;"
                 on:click=move |_| on_open.run(())>
                 {move || format!("{:02}", value())}
             </button>
-            <button type="button" class="btn btn-xs" on:click=move |_| step(-1)>"-"</button>
+            <button type="button" class="btn btn-xs" aria-label="Decrease" on:click=move |_| step(-1)>
+                <LucideIcon icon=Icon::Minus size=14 />
+            </button>
             <span class="text-xs opacity-60">{label}</span>
         </div>
     }
@@ -835,16 +839,26 @@ pub fn StopwatchPage() -> impl IntoView {
                             });
                             if running {
                                 view! {
-                                    <button class="btn btn-sm" on:click=move |_| store.stopwatch_lap()>"Lap"</button>
-                                    <button class="btn btn-error btn-sm" on:click=move |_| store.stopwatch_stop()>"Stop"</button>
+                                    <button class="btn btn-sm" on:click=move |_| store.stopwatch_lap()>
+                                        <LucideIcon icon=Icon::Flag size=14 />
+                                        "Lap"
+                                    </button>
+                                    <button class="btn btn-error btn-sm" on:click=move |_| store.stopwatch_stop()>
+                                        <LucideIcon icon=Icon::Square size=14 />
+                                        "Stop"
+                                    </button>
                                 }.into_any()
                             } else {
                                 view! {
                                     <button class="btn btn-success btn-sm" on:click=move |_| store.stopwatch_start()>
+                                        <LucideIcon icon=Icon::Play size=14 />
                                         {if has_progress { "Resume" } else { "Start" }}
                                     </button>
                                     {has_progress.then(|| view! {
-                                        <button class="btn btn-sm" on:click=move |_| store.stopwatch_reset()>"Reset"</button>
+                                        <button class="btn btn-sm" on:click=move |_| store.stopwatch_reset()>
+                                            <LucideIcon icon=Icon::RotateCcw size=14 />
+                                            "Reset"
+                                        </button>
                                     })}
                                 }.into_any()
                             }
@@ -883,6 +897,7 @@ pub fn StopwatchPage() -> impl IntoView {
                                     store.stopwatch_reset();
                                 }
                             }>
+                            <LucideIcon icon=Icon::Save size=14 />
                             "Save"
                         </button>
                     </div>
@@ -891,7 +906,10 @@ pub fn StopwatchPage() -> impl IntoView {
 
             <div class="card bg-base-200 shadow-sm mb-4">
                 <div class="card-body">
-                    <h2 class="font-semibold text-base">"Current Laps"</h2>
+                    <h2 class="font-semibold text-base flex items-center gap-1">
+                        <LucideIcon icon=Icon::Flag size=16 />
+                        "Current Laps"
+                    </h2>
                     {move || {
                         let laps = store.data.with(|data| data.stopwatch.laps.clone());
                         if laps.is_empty() {
@@ -920,16 +938,21 @@ pub fn StopwatchPage() -> impl IntoView {
             <div class="card bg-base-200 shadow-sm mb-8">
                 <div class="card-body">
                     <div class="flex items-center justify-between gap-2 mb-2" style="flex-wrap: wrap;">
-                        <h2 class="font-semibold text-base">"Saved Stopwatch Sessions"</h2>
+                        <h2 class="font-semibold text-base flex items-center gap-1">
+                            <LucideIcon icon=Icon::FolderOpen size=16 />
+                            "Saved Stopwatch Sessions"
+                        </h2>
                         <div class="flex gap-1">
                             <button class="btn btn-xs"
                                 disabled=move || !has_saved()
                                 on:click=move |_| store.export_stopwatch_csv()>
+                                <LucideIcon icon=Icon::FileText size=12 />
                                 "Export CSV"
                             </button>
                             <button class="btn btn-xs"
                                 disabled=move || !has_saved()
                                 on:click=move |_| store.export_stopwatch_xlsx()>
+                                <LucideIcon icon=Icon::FileSpreadsheet size=12 />
                                 "Export XLSX"
                             </button>
                         </div>
@@ -965,8 +988,14 @@ pub fn StopwatchPage() -> impl IntoView {
                                                     </div>
                                                 </div>
                                                 <div class="flex gap-1">
-                                                    <button class="btn btn-xs" on:click=move |_| store.stopwatch_load(&timer)>"Load"</button>
-                                                    <button class="btn btn-xs btn-error" on:click=move |_| store.delete_timer(id_delete.clone())>"Delete"</button>
+                                                    <button class="btn btn-xs" on:click=move |_| store.stopwatch_load(&timer)>
+                                                        <LucideIcon icon=Icon::FolderOpen size=12 />
+                                                        "Load"
+                                                    </button>
+                                                    <button class="btn btn-xs btn-error" on:click=move |_| store.delete_timer(id_delete.clone())>
+                                                        <LucideIcon icon=Icon::Trash size=12 />
+                                                        "Delete"
+                                                    </button>
                                                 </div>
                                             </div>
                                         }
@@ -992,7 +1021,10 @@ pub fn TimersPage() -> impl IntoView {
             <h1 class="text-2xl font-bold mb-4">"Timers"</h1>
             <div class="card bg-base-200 shadow-sm mb-4">
                 <div class="card-body">
-                    <h2 class="font-semibold text-base">"New Countdown Timer"</h2>
+                    <h2 class="font-semibold text-base flex items-center gap-1">
+                        <LucideIcon icon=Icon::Timer size=16 />
+                        "New Countdown Timer"
+                    </h2>
                     <input class="input input-bordered w-full" type="text" placeholder="Timer title (optional)"
                         prop:value=move || store.data.with(|data| data.timer_editor.title.clone())
                         on:input=move |ev| store.data.update(|data| data.timer_editor.title = input_value(&ev)) />
@@ -1087,6 +1119,7 @@ pub fn TimersPage() -> impl IntoView {
                                 store.data.update(|data| data.timer_editor.title.clear());
                             }
                         }>
+                        <LucideIcon icon=Icon::Play size=14 />
                         "Start Timer"
                     </button>
                 </div>
@@ -1155,7 +1188,10 @@ pub fn TimersPage() -> impl IntoView {
                                                                 let mut next = pause_timer.clone();
                                                                 next.pause_at(js_sys::Date::now() as i64);
                                                                 store.update_timer(next);
-                                                            }>"Pause"</button>
+                                                            }>
+                                                                <LucideIcon icon=Icon::Pause size=12 />
+                                                                "Pause"
+                                                            </button>
                                                         }.into_any()
                                                     } else if remaining > 0 {
                                                         view! {
@@ -1163,15 +1199,24 @@ pub fn TimersPage() -> impl IntoView {
                                                                 let mut next = resume_timer.clone();
                                                                 next.resume_at(js_sys::Date::now() as i64);
                                                                 store.update_timer(next);
-                                                            }>"Resume"</button>
+                                                            }>
+                                                                <LucideIcon icon=Icon::Play size=12 />
+                                                                "Resume"
+                                                            </button>
                                                         }.into_any()
                                                     } else { ().into_any() }}
                                                     <button class="btn btn-xs" on:click=move |_| {
                                                         let mut next = reset_timer.clone();
                                                         next.reset_at(js_sys::Date::now() as i64);
                                                         store.update_timer(next);
-                                                    }>"Reset"</button>
-                                                    <button class="btn btn-xs btn-error" on:click=move |_| store.delete_timer(id_delete.clone())>"Delete"</button>
+                                                    }>
+                                                        <LucideIcon icon=Icon::RotateCcw size=12 />
+                                                        "Reset"
+                                                    </button>
+                                                    <button class="btn btn-xs btn-error" on:click=move |_| store.delete_timer(id_delete.clone())>
+                                                        <LucideIcon icon=Icon::Trash size=12 />
+                                                        "Delete"
+                                                    </button>
                                                 </div>
                                             </div>
                                             <div class="timer-progress">
