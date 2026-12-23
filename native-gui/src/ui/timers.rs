@@ -479,57 +479,69 @@ impl UntamoApp {
                             .color(p.base_content),
                     );
                     ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.add_enabled_ui(!saved.is_empty(), |ui| {
-                            if widgets::button(
-                                ui,
-                                p,
-                                "Export CSV",
-                                ButtonVariant::Outline,
-                                ButtonSize::Xs,
-                            )
-                            .clicked()
-                            {
-                                export = Some(StopwatchExport::Csv);
-                            }
-                            if widgets::button(
-                                ui,
-                                p,
-                                "Export XLSX",
-                                ButtonVariant::Outline,
-                                ButtonSize::Xs,
-                            )
-                            .clicked()
-                            {
-                                export = Some(StopwatchExport::Xlsx);
-                            }
-                            if crate::platform::sharing_supported() {
+                    let sharing = crate::platform::sharing_supported();
+                    let can_export = !saved.is_empty();
+                    egui::Grid::new("stopwatch_export_share_grid")
+                        .num_columns(2)
+                        .spacing([6.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.add_enabled_ui(can_export, |ui| {
                                 if widgets::button(
                                     ui,
                                     p,
-                                    "Share CSV",
+                                    "Export CSV",
                                     ButtonVariant::Outline,
                                     ButtonSize::Xs,
                                 )
                                 .clicked()
                                 {
-                                    share = Some(StopwatchExport::Csv);
+                                    export = Some(StopwatchExport::Csv);
                                 }
+                            });
+                            ui.add_enabled_ui(can_export, |ui| {
                                 if widgets::button(
                                     ui,
                                     p,
-                                    "Share XLSX",
+                                    "Export XLSX",
                                     ButtonVariant::Outline,
                                     ButtonSize::Xs,
                                 )
                                 .clicked()
                                 {
-                                    share = Some(StopwatchExport::Xlsx);
+                                    export = Some(StopwatchExport::Xlsx);
                                 }
+                            });
+                            ui.end_row();
+                            if sharing {
+                                ui.add_enabled_ui(can_export, |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        p,
+                                        "Share CSV",
+                                        ButtonVariant::Outline,
+                                        ButtonSize::Xs,
+                                    )
+                                    .clicked()
+                                    {
+                                        share = Some(StopwatchExport::Csv);
+                                    }
+                                });
+                                ui.add_enabled_ui(can_export, |ui| {
+                                    if widgets::button(
+                                        ui,
+                                        p,
+                                        "Share XLSX",
+                                        ButtonVariant::Outline,
+                                        ButtonSize::Xs,
+                                    )
+                                    .clicked()
+                                    {
+                                        share = Some(StopwatchExport::Xlsx);
+                                    }
+                                });
+                                ui.end_row();
                             }
                         });
-                    });
                     ui.add_space(4.0);
                     if saved.is_empty() {
                         widgets::hint(ui, p, "No saved stopwatch sessions yet.");
