@@ -4,6 +4,8 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use chrono::Local;
+#[cfg(not(test))]
+use chrono::Timelike;
 use eframe::egui::{
     self, Align2, Color32, Context, Id, Layout, Margin, Order, RichText, ScrollArea, Ui,
 };
@@ -2206,7 +2208,7 @@ impl UntamoApp {
                             crate::ui::alarm_clock::ClockMode::Idle
                         },
                         elapsed,
-                        None,
+                        Some(toolbar_clock_time()),
                     );
                 }
                 if show_brand {
@@ -2606,12 +2608,20 @@ impl UntamoApp {
         } else if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
         } else if self.session == SessionStatus::Valid || self.session == SessionStatus::Activate {
-            let mut repaint_ms = 1000;
+            let now_ms = Local::now().timestamp_millis();
+            let until_minute = (60_000 - now_ms.rem_euclid(60_000)).max(25) as u64;
+            let mut repaint_ms = 1000.min(until_minute);
             if let Some((_, due)) = self.scheduled_alarm {
-                let remaining = (due - Local::now().timestamp_millis()).max(0) as u64;
+                let remaining = (due - now_ms).max(0) as u64;
                 repaint_ms = repaint_ms.min(remaining.max(25));
             }
             ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+        } else {
+            // Keep the toolbar clock hands in sync with local time even on
+            // signed-out screens (login/register/activation).
+            let now_ms = Local::now().timestamp_millis();
+            let until_minute = (60_000 - now_ms.rem_euclid(60_000)).max(25) as u64;
+            ctx.request_repaint_after(Duration::from_millis(until_minute));
         }
     }
 
@@ -3206,6 +3216,20 @@ fn notification_route_from_name(name: &str) -> Option<Route> {
 
 fn ring_alarm_from_args() -> Option<String> {
     parse_ring_alarm(std::env::args().skip(1))
+}
+
+/// Local wall-clock hour/minute shown by the toolbar logo's hands.
+/// Unit tests pin 12:00 so snapshot goldens stay time-independent.
+fn toolbar_clock_time() -> (u8, u8) {
+    #[cfg(test)]
+    {
+        (12, 0)
+    }
+    #[cfg(not(test))]
+    {
+        let now = Local::now();
+        (now.hour() as u8, now.minute() as u8)
+    }
 }
 
 pub fn run_desktop() -> eframe::Result {

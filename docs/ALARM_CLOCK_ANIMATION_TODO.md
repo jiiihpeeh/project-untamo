@@ -56,16 +56,25 @@ leaving idle CPU and retained memory essentially unchanged.
 - [x] Texture accounting: `ClockRig` tracks `pixel_bytes`, logs it with
       `tracing::debug!`, debug-asserts a 4 MB worst-case budget at the 1024 px
       clamp, and a unit test checks tight cropping / bounded size.
-- [x] Verification so far: native `cargo test --lib` (109 passed, snapshots
+- [x] Toolbar logo hands now show the local wall-clock time on egui and web:
+      egui passes `Local::now()` hour/minute to the rig and schedules a
+      repaint at the next minute boundary (snapshots pin 12:00 under test);
+      web `AnimatedClock` with `live_time` updates `--clock-hour-base` /
+      `--clock-minute-base` from `Date` (~1 s timer, DOM base variables only
+      change on a minute tick), including during reduced motion.
+- [x] Verification so far: native `cargo test --lib` (111 passed, snapshots
       updated for new logo/PlayAlarm rendering); web release build
       (`PROFILE=release ./web/build.sh`, `backend/public` synced); existing
       `web/e2e-smoke.mjs` passed against a temp server; CDP check confirmed
-      inline clock idle/active modes, animation names, and reduced-motion;
-      standalone Chromium checks covered ring/hello poses and alarm-time hands.
-- [ ] Deferred optional: real-time idle hands were left at 12:00 for the
-      header logo to keep golden snapshots deterministic (PlayAlarm hands use
-      the alarm time instead); revisit only with an injected clock/time
-      override in the snapshot harness.
+      inline clock idle/active modes, animation names, reduced-motion, and
+      that the toolbar clock's base hand variables match the browser's local
+      wall-clock time; standalone Chromium checks covered ring/hello poses and
+      alarm-time hands.
+- [x] Toolbar/snapshot determinism: unit/snapshot tests pin the toolbar clock
+      to 12:00 (`toolbar_clock_time` under `cfg(test)`), while production
+      schedules a repaint at the next minute boundary and updates the hands.
+      Real-time edits inside an active `Hello` one-shot still return to the
+      current local time because both modes derive from the same base angle.
 
 Related files:
 - `native-gui/assets/icons/alarm-clock.svg` (canonical detailed clock; web

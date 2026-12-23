@@ -186,7 +186,7 @@ fn NavBar() -> impl IntoView {
                             nav_height() as f64 * 0.9,
                             nav_height() as f64 * 0.9 * (222.62 / 303.61)
                         )>
-                        <AnimatedClock variant=ClockSlot::Nav mode=logo_clock_mode />
+                        <AnimatedClock variant=ClockSlot::Nav mode=logo_clock_mode live_time=true />
                     </span>
                     <span class="font-bold text-base hidden sm:inline">"Untamo"</span>
                 </button>
