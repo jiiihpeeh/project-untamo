@@ -53,6 +53,7 @@ pub enum SessionStatus {
     #[serde(rename = "not-valid")]
     NotValid,
     Activate,
+    Guest,
 }
 
 impl SessionStatus {
@@ -63,6 +64,7 @@ impl SessionStatus {
             SessionStatus::Valid => "valid",
             SessionStatus::NotValid => "not-valid",
             SessionStatus::Activate => "activate",
+            SessionStatus::Guest => "guest",
         }
     }
 }

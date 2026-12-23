@@ -247,7 +247,9 @@ impl UntamoApp {
             return;
         }
 
-        if self.state.token.is_empty() || self.state.current_device.is_none() {
+        if (self.state.token.is_empty() && !self.state.guest)
+            || self.state.current_device.is_none()
+        {
             self.scheduled_alarm = None;
             return;
         }

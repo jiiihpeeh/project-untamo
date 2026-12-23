@@ -166,7 +166,7 @@ impl AlarmEditor {
             time: self.time,
             weekdays: self.weekdays,
             date: self.date,
-            label: self.label.clone(),
+            label: self.label.trim().to_owned(),
             devices: self.devices.clone(),
             snooze: self.snooze.clone(),
             tune: self.tune.clone(),
@@ -1338,7 +1338,7 @@ impl Store {
                     BACKGROUND_REFRESHING.with(|flag| flag.set(false));
                 });
             }
-            SessionStatus::Validating | SessionStatus::Activate => {}
+            SessionStatus::Validating | SessionStatus::Activate | SessionStatus::Guest => {}
         }
     }
 
@@ -1601,6 +1601,7 @@ impl Store {
     }
 
     pub fn login(&self, email: String, password: String) {
+        let email = email.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             store
@@ -1663,6 +1664,7 @@ impl Store {
     }
 
     pub fn login_with_qr(&self, server: String, token: String) {
+        let token = token.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             if !server.is_empty() {
@@ -1762,7 +1764,8 @@ impl Store {
         });
     }
 
-    pub fn register(&self, request: RegisterRequest) {
+    pub fn register(&self, mut request: RegisterRequest) {
+        request.email = request.email.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             let client = store.client();
@@ -1780,12 +1783,16 @@ impl Store {
 
     pub async fn check_password(&self, request: &RegisterRequest) -> Result<bool, ApiError> {
         let base = self.data.with_untracked(|data| data.state.address.clone());
-        check_password_strength(&base, request)
+        let mut request = request.clone();
+        request.email = request.email.trim().to_owned();
+        check_password_strength(&base, &request)
             .await
             .map(|response| response.form_pass)
     }
 
     pub fn activate(&self, verification: String, captcha: String, accepted: bool) {
+        let verification = verification.trim().to_owned();
+        let captcha = captcha.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             let client = store.client();
@@ -1811,6 +1818,7 @@ impl Store {
     }
 
     pub fn forgot_password(&self, email: String) {
+        let email = email.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             match store.client().forgot_password(&email).await {
@@ -1825,6 +1833,7 @@ impl Store {
     }
 
     pub fn resend_activation(&self, email: String) {
+        let email = email.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             match store.client().resend_activation(&email).await {
@@ -1842,7 +1851,9 @@ impl Store {
         });
     }
 
-    pub fn reset_password(&self, request: ResetPasswordRequest) {
+    pub fn reset_password(&self, mut request: ResetPasswordRequest) {
+        request.email = request.email.trim().to_owned();
+        request.password_reset_token = request.password_reset_token.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             match store.client().reset_password(&request).await {
@@ -1863,7 +1874,11 @@ impl Store {
         });
     }
 
-    pub fn edit_profile(&self, request: EditUserRequest, change_password: bool) {
+    pub fn edit_profile(&self, mut request: EditUserRequest, change_password: bool) {
+        request.email = request.email.trim().to_owned();
+        request.first_name = request.first_name.trim().to_owned();
+        request.last_name = request.last_name.trim().to_owned();
+        request.screen_name = request.screen_name.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             let current_email = store
@@ -2070,6 +2085,7 @@ impl Store {
     }
 
     pub fn add_device(&self, name: String, device_type: DeviceType) {
+        let name = name.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             let duplicate = store.data.with_untracked(|data| {
@@ -2110,7 +2126,8 @@ impl Store {
         });
     }
 
-    pub fn edit_device(&self, device: Device) {
+    pub fn edit_device(&self, mut device: Device) {
+        device.device_name = device.device_name.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             if device.device_name.is_empty() {
@@ -2621,7 +2638,13 @@ impl Store {
         });
     }
 
-    pub fn owner_save(&self, config: OwnerConfig) {
+    pub fn owner_save(&self, mut config: OwnerConfig) {
+        config.owner_id = config.owner_id.trim().to_owned();
+        config.email = config.email.trim().to_owned();
+        config.email_identity = config.email_identity.trim().to_owned();
+        config.email_server = config.email_server.trim().to_owned();
+        config.database_path = config.database_path.trim().to_owned();
+        config.database_type = config.database_type.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             match store.client().set_owner_settings(&config).await {
@@ -2956,7 +2979,8 @@ impl Store {
         persist(*self);
     }
 
-    pub fn create_timer(&self, timer: Timer) {
+    pub fn create_timer(&self, mut timer: Timer) {
+        timer.title = timer.title.trim().to_owned();
         let store = *self;
         spawn_local(async move {
             match store.client().create_timer(&timer).await {

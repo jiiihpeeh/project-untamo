@@ -26,6 +26,28 @@ pub(crate) const AUDIO_EXTENSION: &str = "opus";
 #[cfg(not(target_os = "android"))]
 pub(crate) const AUDIO_EXTENSION: &str = "wav";
 
+#[cfg(target_os = "android")]
+fn bundled_audio(name: &str) -> Option<&'static [u8]> {
+    match name {
+        "rooster" => Some(include_bytes!("../../backend/audio-resources/rooster.opus")),
+        "analog-watch" => Some(include_bytes!(
+            "../../backend/audio-resources/analog-watch.opus"
+        )),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn bundled_audio(name: &str) -> Option<&'static [u8]> {
+    match name {
+        "rooster" => Some(include_bytes!("../../backend/audio-resources/rooster.wav")),
+        "analog-watch" => Some(include_bytes!(
+            "../../backend/audio-resources/analog-watch.wav"
+        )),
+        _ => None,
+    }
+}
+
 async fn fetch_audio_bytes(api: &ApiClient, name: &str) -> Result<Vec<u8>, untamo_core::ApiError> {
     #[cfg(target_os = "android")]
     {
@@ -369,17 +391,27 @@ impl UntamoApp {
             launch_ring_alarm: None,
             pending_notification_route: None,
         };
-        if !app.state.token.is_empty() {
+        app.restore_initial_session();
+        app
+    }
+
+    pub(crate) fn restore_initial_session(&mut self) {
+        self.ensure_bundled_audio_cached();
+        if !self.state.token.is_empty() {
             // A persisted session is usable immediately from the cached
             // snapshot. Validate in the background and only log out on an
             // explicit 401; an unreachable server must not block the app.
-            app.session = SessionStatus::Valid;
-            app.session_offline = false;
-            app.route = cached_session_route(&app.state);
-            app.last_session_retry_ms = Local::now().timestamp_millis();
-            app.spawn_validate_session();
+            self.session = SessionStatus::Valid;
+            self.session_offline = false;
+            self.route = cached_session_route(&self.state);
+            self.last_session_retry_ms = Local::now().timestamp_millis();
+            self.spawn_validate_session();
+        } else if self.state.guest {
+            self.ensure_guest_workspace();
+            self.session = SessionStatus::Guest;
+            self.route = Route::Alarms;
+            self.save();
         }
-        app
     }
 
     pub(crate) fn light(&self, ctx: &Context) -> bool {
@@ -404,7 +436,9 @@ impl UntamoApp {
     /// Read a cached tune from disk only when it is actually needed instead of
     /// keeping every cached track resident in memory for the whole session.
     pub(crate) fn cached_audio(&self, name: &str) -> Option<Vec<u8>> {
-        fs::read(self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}"))).ok()
+        fs::read(self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}")))
+            .ok()
+            .or_else(|| bundled_audio(name).map(<[u8]>::to_vec))
     }
 
     pub(crate) fn cache_audio(&self, name: &str, bytes: &[u8]) {
@@ -413,6 +447,21 @@ impl UntamoApp {
             self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}")),
             bytes,
         );
+    }
+
+    /// Install the bundled alarm tunes into the shared audio cache so
+    /// headless Android alarm firing also works for a local guest workspace
+    /// or while the server is unreachable.
+    pub(crate) fn ensure_bundled_audio_cached(&self) {
+        let _ = fs::create_dir_all(&self.audio_dir);
+        for name in ["rooster", "analog-watch"] {
+            let path = self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}"));
+            if !path.exists()
+                && let Some(bytes) = bundled_audio(name)
+            {
+                let _ = fs::write(path, bytes);
+            }
+        }
     }
 
     pub(crate) fn notify(
@@ -810,6 +859,9 @@ impl UntamoApp {
     }
 
     pub(crate) fn spawn_silent_alarm_update(&mut self, alarm: Alarm) {
+        if self.session == SessionStatus::Guest {
+            return;
+        }
         let api = self.api.clone();
         let events = self.events.clone();
         let attempted = alarm.clone();
@@ -855,10 +907,73 @@ impl UntamoApp {
         }
     }
 
-    /// Saves an alarm to the cached snapshot immediately while offline; the
-    /// baseline sync / next update will flush it when the server is reachable.
+    fn ensure_guest_workspace(&mut self) {
+        if self.state.fingerprint.is_empty() {
+            self.state.fingerprint = untamo_core::state::generate_fingerprint();
+        }
+        let device_id = if self.state.guest_device_id.is_empty() {
+            format!("guest-device-{}", self.state.fingerprint)
+        } else {
+            self.state.guest_device_id.clone()
+        };
+        let device_type = if cfg!(target_os = "android") {
+            DeviceType::Phone
+        } else {
+            DeviceType::Desktop
+        };
+        self.state.guest = true;
+        self.state.guest_device_id = device_id.clone();
+        if !self.state.devices.iter().any(|device| device.id == device_id) {
+            self.state.devices.insert(
+                0,
+                Device {
+                    id: device_id.clone(),
+                    device_name: "This device".to_owned(),
+                    device_type,
+                },
+            );
+        }
+        if !self.state.viewable_devices.contains(&device_id) {
+            self.state.viewable_devices.push(device_id.clone());
+        }
+        self.state.current_device = Some(device_id);
+    }
+
+    pub(crate) fn enter_guest_mode(&mut self) {
+        self.stop_ws();
+        self.ensure_bundled_audio_cached();
+        self.session_offline = false;
+        self.ensure_guest_workspace();
+        self.session = SessionStatus::Guest;
+        self.route = Route::Alarms;
+        self.history.clear();
+        self.save();
+    }
+
+    /// Erase the local guest workspace when a login succeeds. Guest alarms,
+    /// timers and saved stopwatch sessions are intentionally not imported.
+    pub(crate) fn discard_guest_workspace_for_login(&mut self) {
+        if !self.state.guest {
+            return;
+        }
+        self.state.guest = false;
+        self.state.guest_device_id.clear();
+        self.state.alarms.clear();
+        self.state.timers.clear();
+        self.state.devices.clear();
+        self.state.viewable_devices.clear();
+        self.state.current_device = None;
+        self.stopwatch.reset();
+        self.finished_timers.clear();
+        self.stop_audio();
+    }
+
+    /// Saves an alarm to the local snapshot without network access. Logged-in
+    /// offline edits remain queued for server sync; guest edits stay local
+    /// until imported after login.
     pub(crate) fn save_alarm_offline(&mut self, mut alarm: Alarm, editing_id: Option<String>) {
-        alarm.offline = true;
+        let offline = self.session != SessionStatus::Guest;
+        alarm.offline = offline;
         if let Some(id) = editing_id {
             alarm.id = id;
             if let Some(existing) = self.state.alarms.iter_mut().find(|item| item.id == alarm.id)
@@ -867,16 +982,27 @@ impl UntamoApp {
             } else {
                 self.state.alarms.push(alarm);
             }
-        } else {
+        } else if offline {
             alarm.id = format!("{}OFFLINE", untamo_core::state::generate_fingerprint());
+            self.state.alarms.push(alarm);
+        } else {
+            alarm.id = format!("{}GUEST", untamo_core::state::generate_fingerprint());
             self.state.alarms.push(alarm);
         }
         self.save();
-        self.notify(
-            ToastKind::Warning,
-            "Offline",
-            "Alarm saved offline. It will sync when the server is reachable.",
-        );
+        if offline {
+            self.notify(
+                ToastKind::Warning,
+                "Offline",
+                "Alarm saved offline. It will sync when the server is reachable.",
+            );
+        } else {
+            self.notify(
+                ToastKind::Success,
+                "Alarm",
+                "Alarm saved on this device. Sign in to sync it.",
+            );
+        }
     }
 
     pub(crate) fn spawn_captcha(&mut self) {
@@ -970,8 +1096,8 @@ impl UntamoApp {
         let request = RegisterRequest {
             email: self.register.email.trim().to_owned(),
             password: self.register.password.clone(),
-            first_name: self.register.first_name.clone(),
-            last_name: self.register.last_name.clone(),
+            first_name: self.register.first_name.trim().to_owned(),
+            last_name: self.register.last_name.trim().to_owned(),
             question: self.register.question.clone(),
         };
         self.runtime.spawn(async move {
@@ -983,9 +1109,9 @@ impl UntamoApp {
     fn spawn_activate(&mut self) {
         let api = self.api.clone();
         let events = self.events.clone();
-        let verification = self.activate.verification.clone();
+        let verification = self.activate.verification.trim().to_owned();
         let captcha = self.activate.captcha.trim().to_owned();
-        if verification.trim().is_empty() {
+        if verification.is_empty() {
             self.notify(ToastKind::Error, "Activate", "Enter the activation code");
             return;
         }
@@ -1000,6 +1126,7 @@ impl UntamoApp {
     }
 
     fn spawn_forgot(&mut self, email: String) {
+        let email = email.trim().to_owned();
         let api = self.api.clone();
         let events = self.events.clone();
         self.runtime.spawn(async move {
@@ -1024,6 +1151,7 @@ impl UntamoApp {
     }
 
     fn spawn_resend(&mut self, email: String) {
+        let email = email.trim().to_owned();
         let api = self.api.clone();
         let events = self.events.clone();
         self.runtime.spawn(async move {
@@ -1064,9 +1192,9 @@ impl UntamoApp {
         let events = self.events.clone();
         let request = EditUserRequest {
             email: self.profile.email.trim().to_owned(),
-            first_name: self.profile.first_name.clone(),
-            last_name: self.profile.last_name.clone(),
-            screen_name: self.profile.screen_name.clone(),
+            first_name: self.profile.first_name.trim().to_owned(),
+            last_name: self.profile.last_name.trim().to_owned(),
+            screen_name: self.profile.screen_name.trim().to_owned(),
             password: self.profile.password.clone(),
             change_password: if self.profile.change_password_enabled {
                 Some(self.profile.change_password.clone())
@@ -2106,9 +2234,15 @@ impl UntamoApp {
         });
     }
 
-    pub(crate) fn spawn_owner_save(&mut self, config: OwnerConfig) {
+    pub(crate) fn spawn_owner_save(&mut self, mut config: OwnerConfig) {
         let api = self.api.clone();
         let events = self.events.clone();
+        config.owner_id = config.owner_id.trim().to_owned();
+        config.email = config.email.trim().to_owned();
+        config.email_identity = config.email_identity.trim().to_owned();
+        config.email_server = config.email_server.trim().to_owned();
+        config.database_path = config.database_path.trim().to_owned();
+        config.database_type = config.database_type.trim().to_owned();
         let config_for_save = config.clone();
         self.runtime.spawn(async move {
             let result = api.set_owner_settings(&config_for_save).await;
@@ -2374,6 +2508,54 @@ impl UntamoApp {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         ui.add_space(4.0);
+                    } else if self.session == SessionStatus::Guest {
+                        let avatar_size = if height < 30.0 {
+                            18.0
+                        } else if height < 35.0 {
+                            24.0
+                        } else if height < 51.0 {
+                            32.0
+                        } else if height < 68.0 {
+                            40.0
+                        } else {
+                            48.0
+                        };
+                        let (avatar_rect, avatar_resp) = ui.allocate_exact_size(
+                            egui::vec2(avatar_size, avatar_size),
+                            egui::Sense::click(),
+                        );
+                        avatar_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                ui.is_enabled(),
+                                "Guest menu",
+                            )
+                        });
+                        let painter = ui.painter();
+                        painter.circle_filled(avatar_rect.center(), avatar_size / 2.0, p.base_300);
+                        painter.circle_stroke(
+                            avatar_rect.center(),
+                            avatar_size / 2.0 - 0.5,
+                            egui::Stroke::new(1.5, p.muted_text()),
+                        );
+                        let icon_rect = egui::Rect::from_center_size(
+                            avatar_rect.center(),
+                            egui::Vec2::splat(avatar_size * 0.58),
+                        );
+                        crate::ui::icons::paint(
+                            ui.painter(),
+                            ui.ctx(),
+                            icon_rect,
+                            crate::ui::icons::Icon::Smile,
+                            p.base_content,
+                        );
+                        if avatar_resp.clicked() {
+                            self.user_menu.show = !self.user_menu.show;
+                        }
+                        if avatar_resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        ui.add_space(4.0);
                     }
 
                     if self.session == SessionStatus::Valid
@@ -2398,6 +2580,32 @@ impl UntamoApp {
                             if widgets::nav_link(ui, p, "Devices", p.base_content, &[]).clicked() {
                                 self.show_device_menu = !self.show_device_menu;
                             }
+                            if widgets::nav_link(ui, p, "Timers", p.base_content, &[]).clicked() {
+                                self.navigate(Route::Timers);
+                            }
+                            if widgets::nav_link(ui, p, "Stopwatch", p.base_content, &[]).clicked()
+                            {
+                                self.navigate(Route::Stopwatch);
+                            }
+                            let mut trailing = Vec::new();
+                            if self.audio_playing {
+                                trailing.push((crate::ui::icons::Icon::Play, 4.0));
+                            }
+                            if self.route == Route::Alarms {
+                                trailing.push((pointing_icon, 2.0));
+                            }
+                            let alarm_link =
+                                widgets::nav_link(ui, p, "Alarms", p.base_content, &trailing);
+                            self.alarm_link_rect = Some(alarm_link.rect);
+                            if alarm_link.clicked() {
+                                if self.route == Route::Alarms {
+                                    self.alarm_pop = !self.alarm_pop;
+                                } else {
+                                    self.navigate(Route::Alarms);
+                                }
+                            }
+                        }
+                        SessionStatus::Guest => {
                             if widgets::nav_link(ui, p, "Timers", p.base_content, &[]).clicked() {
                                 self.navigate(Route::Timers);
                             }
@@ -2486,6 +2694,7 @@ impl UntamoApp {
         self.show_settings_modal(ctx, p);
         self.show_color_modal(ctx, p);
         self.show_user_menu_modal(ctx, p);
+        self.show_guest_login_confirm_modal(ctx, p);
         self.show_profile_modal(ctx, p);
         self.show_server_modal(ctx, p);
         self.show_about_modal(ctx, p);
@@ -2672,9 +2881,10 @@ impl UntamoApp {
             });
 
         // Navigation redirects
-        if self.session != SessionStatus::Valid
-            && self.session != SessionStatus::Activate
-            && self.route == Route::Alarms
+        if !matches!(
+            self.session,
+            SessionStatus::Valid | SessionStatus::Activate | SessionStatus::Guest
+        ) && self.route == Route::Alarms
         {
             self.redirect(Route::Login);
         }
@@ -2697,7 +2907,10 @@ impl UntamoApp {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
-        } else if self.session == SessionStatus::Valid || self.session == SessionStatus::Activate {
+        } else if matches!(
+            self.session,
+            SessionStatus::Valid | SessionStatus::Activate | SessionStatus::Guest
+        ) {
             let now_ms = Local::now().timestamp_millis();
             let until_minute = (60_000 - now_ms.rem_euclid(60_000)).max(25) as u64;
             let mut repaint_ms = 1000.min(until_minute);
@@ -2837,11 +3050,11 @@ impl UntamoApp {
         let Some(route) = self.pending_notification_route else {
             return;
         };
-        if self.state.token.is_empty() {
+        if self.state.token.is_empty() && !self.state.guest {
             self.pending_notification_route = None;
             return;
         }
-        if self.session == SessionStatus::Valid {
+        if matches!(self.session, SessionStatus::Valid | SessionStatus::Guest) {
             self.pending_notification_route = None;
             self.navigate(route);
         }
@@ -2946,7 +3159,7 @@ impl UntamoApp {
             self.handle_save_export_result(outcome);
         }
         if let Some(alarm_id) = crate::platform::take_launch_alarm()
-            && !self.state.token.is_empty()
+            && (!self.state.token.is_empty() || self.state.guest)
             && self.session != SessionStatus::NotValid
             && self.ringing_alarm.as_deref() != Some(alarm_id.as_str())
             && let Some(alarm) = self
@@ -3161,7 +3374,10 @@ impl UntamoApp {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else if !self.toasts.is_empty() {
             ctx.request_repaint_after(Duration::from_millis(100));
-        } else if self.session == SessionStatus::Valid || self.session == SessionStatus::Activate {
+        } else if matches!(
+            self.session,
+            SessionStatus::Valid | SessionStatus::Activate | SessionStatus::Guest
+        ) {
             let mut repaint_ms = 1000;
             if let Some((_, due)) = self.scheduled_alarm {
                 let remaining = (due - Local::now().timestamp_millis()).max(0) as u64;
@@ -3185,6 +3401,7 @@ impl UntamoApp {
             || self.user_menu.show_about
             || self.user_menu.show_logout
             || self.user_menu.show_clear_settings
+            || self.user_menu.show_guest_login_confirm
             || self.user_menu.show_change_colors
             || self.user_menu.show_admin_login
             || self.show_server
@@ -3704,6 +3921,82 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(cached_session_route(&state), Route::Alarms);
+    }
+
+    #[test]
+    fn guest_mode_creates_local_workspace_and_restores() {
+        let ctx = Context::default();
+        let mut app = UntamoApp::new_for_test(&ctx, PersistedState::default());
+        app.enter_guest_mode();
+        assert_eq!(app.session, SessionStatus::Guest);
+        assert!(app.state.guest);
+        assert_eq!(app.route, Route::Alarms);
+        let device_id = app.state.current_device.clone().expect("guest device");
+        assert_eq!(app.state.guest_device_id, device_id);
+        assert_eq!(app.state.devices.len(), 1);
+        assert_eq!(app.state.devices[0].device_name, "This device");
+        assert!(app.state.viewable_devices.contains(&device_id));
+
+        let mut restored = UntamoApp::new_for_test(&ctx, app.state.clone());
+        assert_eq!(restored.session, SessionStatus::NotValid);
+        restored.restore_initial_session();
+        assert_eq!(restored.session, SessionStatus::Guest);
+        assert_eq!(restored.route, Route::Alarms);
+        assert_eq!(restored.state.guest_device_id, device_id);
+    }
+
+    #[test]
+    fn guest_alarm_and_timer_operations_stay_local() {
+        let ctx = Context::default();
+        let mut app = UntamoApp::new_for_test(&ctx, PersistedState::default());
+        app.enter_guest_mode();
+        let device_id = app.state.current_device.clone().unwrap();
+        let mut alarm = test_alarm("draft", 1, false);
+        alarm.id.clear();
+        alarm.devices = vec![device_id.clone()];
+        app.save_alarm_offline(alarm, None);
+        assert_eq!(app.state.alarms.len(), 1);
+        let saved = &app.state.alarms[0];
+        assert!(saved.id.ends_with("GUEST"));
+        assert!(!saved.offline);
+        let alarm_id = saved.id.clone();
+        let mut edited = saved.clone();
+        edited.label = "Guest edited".to_owned();
+        app.save_alarm_offline(edited, Some(alarm_id.clone()));
+        assert_eq!(app.state.alarms.len(), 1);
+        assert_eq!(app.state.alarms[0].label, "Guest edited");
+
+        let timer = Timer::new_countdown("Guest timer", 60_000, true, 1_000);
+        app.spawn_create_timer(timer);
+        assert_eq!(app.state.timers.len(), 1);
+        assert!(app.state.timers[0].id.ends_with("GUEST"));
+        assert_eq!(app.state.timers[0].devices, vec![device_id]);
+        let timer_id = app.state.timers[0].id.clone();
+        app.spawn_delete_timer(timer_id);
+        assert!(app.state.timers.is_empty());
+    }
+
+    #[test]
+    fn guest_login_discards_local_workspace() {
+        let ctx = Context::default();
+        let mut app = UntamoApp::new_for_test(&ctx, PersistedState::default());
+        app.enter_guest_mode();
+        let device_id = app.state.current_device.clone().unwrap();
+        let mut alarm = test_alarm("draft", 1, false);
+        alarm.id = "guest-alarm".to_owned();
+        alarm.devices = vec![device_id];
+        app.state.alarms.push(alarm);
+        app.state
+            .timers
+            .push(Timer::new_countdown("Guest timer", 60_000, false, 1_000));
+        app.discard_guest_workspace_for_login();
+        assert!(!app.state.guest);
+        assert!(app.state.guest_device_id.is_empty());
+        assert!(app.state.devices.is_empty());
+        assert!(app.state.viewable_devices.is_empty());
+        assert!(app.state.current_device.is_none());
+        assert!(app.state.alarms.is_empty());
+        assert!(app.state.timers.is_empty());
     }
 
     #[test]

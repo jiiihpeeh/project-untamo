@@ -149,8 +149,10 @@ impl UntamoApp {
         if self.desktop_hidden || self.emoji.picker_open {
             return;
         }
-        if self.session != untamo_core::models::SessionStatus::Valid
-            || self.route != crate::ui::state::Route::Alarms
+        if !matches!(
+            self.session,
+            untamo_core::models::SessionStatus::Valid | untamo_core::models::SessionStatus::Guest
+        ) || self.route != crate::ui::state::Route::Alarms
         {
             return;
         }

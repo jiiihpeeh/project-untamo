@@ -55,6 +55,9 @@ pub struct PersistedState {
     pub token_time: i64,
     pub ws_pair: String,
     pub fingerprint: String,
+    // Local guest workspace (usable without signing in)
+    pub guest: bool,
+    pub guest_device_id: String,
     // Settings
     pub nav_bar_top: bool,
     pub mt: i64,
@@ -95,6 +98,8 @@ impl Default for PersistedState {
             token_time: -1,
             ws_pair: String::new(),
             fingerprint: generate_fingerprint(),
+            guest: false,
+            guest_device_id: String::new(),
             nav_bar_top: true,
             mt: 56,
             mb: 0,

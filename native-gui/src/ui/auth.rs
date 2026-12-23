@@ -136,10 +136,96 @@ impl UntamoApp {
                     },
                 );
 
+                ui.add_space(14.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(form_width, 0.0),
+                    Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(form_width);
+                        let (divider_rect, _) = ui.allocate_exact_size(
+                            egui::vec2(form_width, 18.0),
+                            egui::Sense::hover(),
+                        );
+                        let center = divider_rect.center();
+                        let label_galley = ui.painter().layout_no_wrap(
+                            "or".to_owned(),
+                            theme::regular_font(11.0),
+                            p.muted_text(),
+                        );
+                        let gap = 8.0;
+                        let line_y = center.y;
+                        let left_end = center.x - label_galley.size().x / 2.0 - gap;
+                        let right_start = center.x + label_galley.size().x / 2.0 + gap;
+                        let line_color = p.base_300;
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(divider_rect.left(), line_y),
+                                egui::pos2(left_end, line_y),
+                            ],
+                            egui::Stroke::new(1.0, line_color),
+                        );
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(right_start, line_y),
+                                egui::pos2(divider_rect.right(), line_y),
+                            ],
+                            egui::Stroke::new(1.0, line_color),
+                        );
+                        ui.painter().galley(
+                            egui::pos2(
+                                center.x - label_galley.size().x / 2.0,
+                                center.y - label_galley.size().y / 2.0,
+                            ),
+                            label_galley,
+                            p.muted_text(),
+                        );
+                        ui.add_space(2.0);
+                        let guest_label = if self.state.guest {
+                            "Back to local guest mode"
+                        } else {
+                            "Continue without an account"
+                        };
+                        let guest_variant = if self.state.guest {
+                            ButtonVariant::Outline
+                        } else {
+                            ButtonVariant::Default
+                        };
+                        if widgets::button_full(
+                            ui,
+                            p,
+                            guest_label,
+                            guest_variant,
+                            ButtonSize::Md,
+                            form_width,
+                        )
+                        .clicked()
+                        {
+                            self.enter_guest_mode();
+                        }
+                        ui.add_space(4.0);
+                        let (guest_hint, hint_color) = if self.state.guest {
+                            (
+                                "Signing in erases local guest data and does not import it.",
+                                p.warning,
+                            )
+                        } else {
+                            (
+                                "Optional local mode for alarms, timers and stopwatch.\nLogging in later erases local guest data; it is not imported.",
+                                p.muted_text(),
+                            )
+                        };
+                        ui.label(
+                            RichText::new(guest_hint)
+                                .font(theme::regular_font(12.0))
+                                .color(hint_color),
+                        );
+                    },
+                );
+
                 // Centred action group below the form, mirroring the
                 // reference flex column: Forgot/Reset on one spread row,
                 // then the stretched resend-activation button.
-                ui.add_space(50.0);
+                ui.add_space(24.0);
                 let forgot_label = "Forgot Password?";
                 let reset_label = "Reset Password";
                 let resend_label = "Didn't receive an activation email?";

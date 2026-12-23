@@ -437,6 +437,7 @@ pub struct UserMenuUi {
     pub show_about: bool,
     pub show_logout: bool,
     pub show_clear_settings: bool,
+    pub show_guest_login_confirm: bool,
     pub show_change_colors: bool,
     pub change_colors_scheme: String,
     pub admin_password: String,

@@ -135,11 +135,12 @@ pub async fn login(settings: Inject<Settings>, request: Request) -> Response {
     let Ok(login) = parse_body::<LogInRequest>(&request) else {
         return message(400, "Bad request");
     };
-    if login.email.is_empty() || login.password.is_empty() {
+    let email = login.email.trim();
+    if email.is_empty() || login.password.is_empty() {
         return message(400, "Bad request");
     }
 
-    let user = match User::query().filter(User::email.eq(&login.email)).first().await {
+    let user = match User::query().filter(User::email.eq(email)).first().await {
         Ok(Some(user)) => user,
         Ok(None) => {
             // Match the cost of a real password verification for unknown
@@ -213,9 +214,12 @@ pub async fn logout(ws_hub: Inject<WsHub>, request: Request) -> Response {
 }
 
 pub async fn register(settings: Inject<Settings>, request: Request) -> Response {
-    let Ok(form) = parse_body::<RegisterRequest>(&request) else {
+    let Ok(mut form) = parse_body::<RegisterRequest>(&request) else {
         return message(400, "Bad request");
     };
+    form.email = form.email.trim().to_owned();
+    form.first_name = form.first_name.trim().to_owned();
+    form.last_name = form.last_name.trim().to_owned();
     if !form.question.is_empty() || form.email.is_empty() || form.password.is_empty() {
         return message(400, "Bad request");
     }
@@ -556,7 +560,8 @@ pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> 
 }
 
 pub async fn forgot_password(settings: Inject<Settings>, Params(param): Params<EmailParam>) -> Response {
-    let user = match User::query().filter(User::email.eq(&param.email)).first().await {
+    let email = param.email.trim();
+    let user = match User::query().filter(User::email.eq(email)).first().await {
         Ok(Some(user)) => user,
         Ok(None) => return ok_message("Reset token sent"),
         Err(error) => {
@@ -591,9 +596,11 @@ pub async fn forgot_password(settings: Inject<Settings>, Params(param): Params<E
 }
 
 pub async fn reset_password(ws_hub: Inject<WsHub>, request: Request) -> Response {
-    let Ok(reset) = parse_body::<ResetPasswordRequest>(&request) else {
+    let Ok(mut reset) = parse_body::<ResetPasswordRequest>(&request) else {
         return message(400, "Bad request");
     };
+    reset.email = reset.email.trim().to_owned();
+    reset.password_reset_token = reset.password_reset_token.trim().to_owned();
 
     let user = match User::query().filter(User::email.eq(&reset.email)).first().await {
         Ok(Some(user)) => user,
@@ -658,7 +665,8 @@ pub async fn reset_password(ws_hub: Inject<WsHub>, request: Request) -> Response
 }
 
 pub async fn resend_activation(settings: Inject<Settings>, Params(param): Params<EmailParam>) -> Response {
-    let user = match User::query().filter(User::email.eq(&param.email)).first().await {
+    let email = param.email.trim();
+    let user = match User::query().filter(User::email.eq(email)).first().await {
         Ok(Some(user)) => user,
         Ok(None) => return ok_message("Activation code sent"),
         Err(error) => {

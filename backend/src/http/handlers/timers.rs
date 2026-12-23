@@ -21,6 +21,7 @@ pub struct IdParam {
 const MAX_TIMER_DURATION_MS: u64 = 100 * 365 * 24 * 60 * 60 * 1000;
 
 fn normalize_timer(mut timer: TimerOut, now: i64) -> TimerOut {
+    timer.title = timer.title.trim().to_owned();
     if timer.kind == "countdown" {
         timer.kind = "countdown".to_owned();
         timer.laps.clear();
