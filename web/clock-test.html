@@ -287,8 +287,8 @@
 
         const RING_START_MIN_MINUTES = 25;
         const RING_START_MAX_MINUTES = 30;
-        const RING_START_MIN_HOURS = 3;
-        const RING_START_MAX_HOURS = 6;
+        const RING_START_MIN_HOURS = 1.8;
+        const RING_START_MAX_HOURS = 4;
 
         function randomRingStart(wall, hourRand, minuteRand, directionRand) {
           const unit = (value) =>
@@ -299,7 +299,7 @@
             RING_START_MIN_MINUTES +
             unit(minuteRand) * (RING_START_MAX_MINUTES - RING_START_MIN_MINUTES);
           const direction = unit(directionRand) < 0.5 ? -1 : 1;
-          const hourOffset = hours * 30 + minutes * 0.5;
+          const hourOffset = hours * 30;
           const minuteOffset = minutes * 6;
           return [
             (((wall[0] + direction * hourOffset) % 360) + 360) % 360,

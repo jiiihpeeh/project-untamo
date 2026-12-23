@@ -1,8 +1,8 @@
 //! Analytic hand choreography for the ringing alarm clock.
 //!
-//! `Ring` starts from a random wrong time at least 25 minutes (minute hand)
-//! and 3 hours (hour hand) away from the live time, then seeks the live
-//! wall-clock time over [`HAND_SEEK_SECS`]. The seek is deliberately
+//! `Ring` starts from random hand angles at least 25 minutes away on the
+//! minute hand and between 1.8 and 4 hours away on the hour hand, then seeks
+//! the live wall-clock time over [`HAND_SEEK_SECS`]. The seek is deliberately
 //! cartoonish: each hand false-starts, hesitates/backtracks, sweeps past the
 //! target, and settles through a decaying oscillation before tracking the
 //! live time exactly.
@@ -19,9 +19,9 @@ pub const RING_START_MIN_MINUTES_AWAY: f32 = 25.0;
 /// Maximum minute-hand distance on the dial (30 minutes = 180 degrees).
 pub const RING_START_MAX_MINUTES_AWAY: f32 = 30.0;
 /// Minimum hour-hand distance from the live time when Ring starts.
-pub const RING_START_MIN_HOURS_AWAY: f32 = 3.0;
-/// Maximum hour-hand distance on the dial (6 hours = 180 degrees).
-pub const RING_START_MAX_HOURS_AWAY: f32 = 6.0;
+pub const RING_START_MIN_HOURS_AWAY: f32 = 1.8;
+/// Maximum hour-hand distance from the live time when Ring starts.
+pub const RING_START_MAX_HOURS_AWAY: f32 = 4.0;
 
 /// Minute hand: eager dash, abrupt hesitation/backtrack, then commit.
 /// Values are normalized progress along the shortest path to the target.
@@ -126,9 +126,9 @@ fn unit(value: f32) -> f32 {
     }
 }
 
-/// Random starting hand angles for a new Ring animation, constrained to be a
-/// coherent wrong time at least 25 minutes (minute hand) and 3 hours (hour
-/// hand) away from the live `wall` angles.
+/// Random starting hand angles for a new Ring animation, constrained to be
+/// at least 25 minutes away on the minute hand and between 1.8 and 4 hours
+/// away on the hour hand from the live `wall` angles.
 ///
 /// `hour_rand`, `minute_rand`, and `direction_rand` are uniform values in
 /// `[0, 1)` supplied by the platform RNG.
@@ -147,7 +147,7 @@ pub fn random_ring_start(
     } else {
         1.0
     };
-    let hour_offset = hours * 30.0 + minutes * 0.5;
+    let hour_offset = hours * 30.0;
     let minute_offset = minutes * 6.0;
     (
         (wall.0 + direction * hour_offset).rem_euclid(360.0),
@@ -351,13 +351,17 @@ mod tests {
             hour_delta >= RING_START_MIN_HOURS_AWAY * 30.0 - 1e-2,
             "hour hand only {hour_delta} degrees from current time"
         );
+        assert!(
+            hour_delta <= RING_START_MAX_HOURS_AWAY * 30.0 + 1e-2,
+            "hour hand too far: {hour_delta} degrees"
+        );
     }
 
     #[test]
     fn random_ring_start_respects_minimum_distance_and_direction() {
         let wall = (123.4, 234.5);
-        for hour_rand in [0.0, 0.25, 0.5, 0.75, 0.999] {
-            for minute_rand in [0.0, 0.5, 0.999] {
+        for hour_rand in [0.0, 0.25, 0.5, 0.75, 0.999, 1.0] {
+            for minute_rand in [0.0, 0.5, 0.999, 1.0] {
                 for direction_rand in [0.0, 0.25, 0.5, 0.99] {
                     let start = random_ring_start(wall, hour_rand, minute_rand, direction_rand);
                     assert_random_start_is_far_from(wall, start);
