@@ -705,7 +705,21 @@ fn guest_login_enters_local_workspace() {
     let _ = harness.get_by_label("Timers");
     let _ = harness.get_by_label("Stopwatch");
     let _ = harness.get_by_label("Alarms");
-    let _ = harness.get_by_label("Sign in");
+    harness.get_by_label("Guest menu").click();
+    harness.run();
+    let _ = harness.get_by_label("Log In");
+    harness.get_by_label("Log In").click();
+    harness.run();
+    let _ = harness.get_by_label("Continue to Log In");
+    {
+        let slot = app_slot.borrow();
+        let app = slot.as_ref().expect("app");
+        assert_eq!(app.session, SessionStatus::Guest);
+        assert_eq!(app.route, Route::Alarms);
+        assert!(app.state.guest);
+    }
+    harness.get_by_label("Cancel").click();
+    harness.run();
 }
 
 #[test]

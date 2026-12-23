@@ -137,20 +137,35 @@ impl UntamoApp {
                 );
 
                 ui.add_space(12.0);
-                let guest_label = if self.state.guest {
-                    "Continue with local data"
+                let (guest_label, guest_note) = if self.state.guest {
+                    (
+                        "Back to local guest mode",
+                        "Signing in will erase all local guest data. Local alarms, timers and saved stopwatch sessions will not be imported.",
+                    )
                 } else {
-                    "Continue without account"
+                    (
+                        "Continue without account",
+                        "Optional: use Alarms, Timers and Stopwatch locally without signing in. If you log in later, local guest data is not imported and will be erased.",
+                    )
                 };
+                ui.allocate_ui_with_layout(
+                    egui::vec2(form_width, 0.0),
+                    Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        ui.set_width(form_width);
+                        ui.label(
+                            RichText::new(guest_note)
+                                .font(theme::regular_font(12.0))
+                                .color(if self.state.guest { p.warning } else { p.muted_text() }),
+                        );
+                    },
+                );
+                ui.add_space(4.0);
                 if widgets::button_full(
                     ui,
                     p,
                     guest_label,
-                    if p.light {
-                        ButtonVariant::Neutral
-                    } else {
-                        ButtonVariant::Default
-                    },
+                    ButtonVariant::Outline,
                     ButtonSize::Md,
                     form_width,
                 )

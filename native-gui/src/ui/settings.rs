@@ -200,9 +200,8 @@ impl UntamoApp {
                         )
                         .clicked()
                         {
-                            self.session = untamo_core::models::SessionStatus::NotValid;
                             self.settings.show = false;
-                            self.redirect(crate::ui::state::Route::Login);
+                            self.user_menu.show_guest_login_confirm = true;
                         }
                     });
                 }
@@ -1148,9 +1147,12 @@ impl UntamoApp {
         if !self.user_menu.show {
             return;
         }
+        let guest = self.session == untamo_core::models::SessionStatus::Guest;
         let logged_in = self.session == untamo_core::models::SessionStatus::Valid;
         let is_admin = self.state.user.admin;
-        let outcome = widgets::modal(ctx, p, "user-menu", "User Actions", 320.0, 430.0, |ui| {
+        let title = if guest { "Guest Menu" } else { "User Actions" };
+        let height = if guest { 280.0 } else { 430.0 };
+        let outcome = widgets::modal(ctx, p, "user-menu", title, 320.0, height, |ui| {
             let mut close = false;
             ui.vertical(|ui| {
                 let width = ui.available_width();
@@ -1164,6 +1166,30 @@ impl UntamoApp {
                     })
                     .inner
                 };
+                if guest {
+                    ui.label(
+                        RichText::new("Local only - not signed in")
+                            .font(theme::semibold_font(14.0))
+                            .color(p.base_content),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(
+                            "Alarms, timers and stopwatch are stored on this device only.",
+                        )
+                        .font(theme::regular_font(12.0))
+                        .color(p.muted_text()),
+                    );
+                    ui.add_space(12.0);
+                    if btn(ui, p, "Log In", ButtonVariant::Primary, true).clicked() {
+                        self.user_menu.show = false;
+                        self.user_menu.show_guest_login_confirm = true;
+                    }
+                    if btn(ui, p, "About Untamo", ButtonVariant::Default, true).clicked() {
+                        self.user_menu.show = false;
+                        self.user_menu.show_about = true;
+                    }
+                } else {
                 if btn(ui, p, "Edit Profile", ButtonVariant::Default, logged_in).clicked() {
                     self.profile.open = true;
                     self.profile.screen_name = self.state.user.screen_name.clone();
@@ -1203,11 +1229,72 @@ impl UntamoApp {
                     self.user_menu.show = false;
                     self.user_menu.show_about = true;
                 }
+                }
             });
             close
         });
         if outcome.close || outcome.inner {
             self.user_menu.show = false;
+        }
+    }
+
+    pub(crate) fn show_guest_login_confirm_modal(
+        &mut self,
+        ctx: &egui::Context,
+        p: &Palette,
+    ) {
+        if !self.user_menu.show_guest_login_confirm {
+            return;
+        }
+        let outcome = widgets::modal(
+            ctx,
+            p,
+            "guest-login-confirm",
+            "Log In?",
+            384.0,
+            250.0,
+            |ui| {
+                let mut close = false;
+                ui.label(
+                    RichText::new("Logging in will erase all local guest data on this device.")
+                        .font(theme::regular_font(15.0))
+                        .color(p.base_content),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Your local alarms, timers and saved stopwatch sessions will not be imported into your account.",
+                    )
+                    .font(theme::regular_font(13.0))
+                    .color(p.muted_text()),
+                );
+                ui.add_space(20.0);
+                widgets::modal_actions(ui, |ui| {
+                    if widgets::button(
+                        ui,
+                        p,
+                        "Continue to Log In",
+                        ButtonVariant::Error,
+                        ButtonSize::Md,
+                    )
+                    .clicked()
+                    {
+                        self.user_menu.show_guest_login_confirm = false;
+                        self.session = untamo_core::models::SessionStatus::NotValid;
+                        self.redirect(crate::ui::state::Route::Login);
+                        close = true;
+                    }
+                    if widgets::button(ui, p, "Cancel", ButtonVariant::Outline, ButtonSize::Md)
+                        .clicked()
+                    {
+                        close = true;
+                    }
+                });
+                close
+            },
+        );
+        if outcome.close || outcome.inner {
+            self.user_menu.show_guest_login_confirm = false;
         }
     }
 
@@ -1516,7 +1603,6 @@ impl UntamoApp {
                         self.api = untamo_core::ApiClient::new(self.state.address.clone());
                         self.session = SessionStatus::NotValid;
                         self.session_offline = false;
-                        self.guest_import_in_flight = false;
                         self.settings.show = false;
                         self.route = Route::Login;
                         self.history.clear();

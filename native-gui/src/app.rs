@@ -123,14 +123,6 @@ pub enum AppEvent {
         alarm: Alarm,
         result: Result<Alarm, untamo_core::ApiError>,
     },
-    GuestImportFinished {
-        created_device: Option<Device>,
-        imported_alarms: Vec<Alarm>,
-        imported_timers: Vec<Timer>,
-        removed_alarm_ids: Vec<String>,
-        removed_timer_ids: Vec<String>,
-        error: Option<String>,
-    },
     Refresh(Result<RefreshTokenResponse, untamo_core::ApiError>),
     Action(ActionEvent),
     Forgot(Result<ApiMessage, untamo_core::ApiError>),
@@ -214,7 +206,6 @@ pub struct UntamoApp {
     pub(crate) session: SessionStatus,
     /// The cached session remains usable while the server is unreachable.
     pub(crate) session_offline: bool,
-    pub(crate) guest_import_in_flight: bool,
     pub(crate) route: Route,
     pub(crate) history: Vec<Route>,
     pub(crate) events: EventSender,
@@ -331,7 +322,6 @@ impl UntamoApp {
             state_path,
             session: SessionStatus::NotValid,
             session_offline: false,
-            guest_import_in_flight: false,
             route: Route::Login,
             history: Vec::new(),
             events,
@@ -960,34 +950,22 @@ impl UntamoApp {
         self.save();
     }
 
-    /// Move local guest alarms/timers into persisted backup fields before an
-    /// account login replaces the working snapshot.
-    pub(crate) fn stage_guest_backup_for_login(&mut self) {
+    /// Erase the local guest workspace when a login succeeds. Guest alarms,
+    /// timers and saved stopwatch sessions are intentionally not imported.
+    pub(crate) fn discard_guest_workspace_for_login(&mut self) {
         if !self.state.guest {
             return;
         }
-        let device_name = self
-            .state
-            .devices
-            .iter()
-            .find(|device| device.id == self.state.guest_device_id)
-            .map(|device| device.device_name.clone())
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "This device".to_owned());
-        let alarms = std::mem::take(&mut self.state.alarms);
-        let timers = std::mem::take(&mut self.state.timers);
-        if !alarms.is_empty() || !timers.is_empty() {
-            self.state.pending_guest_alarms.extend(alarms);
-            self.state.pending_guest_timers.extend(timers);
-            if self.state.pending_guest_device_name.trim().is_empty() {
-                self.state.pending_guest_device_name = device_name;
-            }
-        }
         self.state.guest = false;
         self.state.guest_device_id.clear();
+        self.state.alarms.clear();
+        self.state.timers.clear();
         self.state.devices.clear();
         self.state.viewable_devices.clear();
         self.state.current_device = None;
+        self.stopwatch.reset();
+        self.finished_timers.clear();
+        self.stop_audio();
     }
 
     /// Saves an alarm to the local snapshot without network access. Logged-in
@@ -1026,120 +1004,6 @@ impl UntamoApp {
             );
         }
     }
-
-    fn spawn_guest_import(&mut self) {
-        if self.guest_import_in_flight
-            || (self.state.pending_guest_alarms.is_empty()
-                && self.state.pending_guest_timers.is_empty())
-        {
-            return;
-        }
-        self.guest_import_in_flight = true;
-        let api = self.api.clone();
-        let events = self.events.clone();
-        let target_device = self
-            .state
-            .current_device
-            .clone()
-            .filter(|id| self.state.devices.iter().any(|device| &device.id == id))
-            .or_else(|| self.state.devices.first().map(|device| device.id.clone()));
-        if self.state.current_device.is_none()
-            && let Some(device_id) = target_device.clone()
-        {
-            self.state.current_device = Some(device_id);
-        }
-        let device_name = if self.state.pending_guest_device_name.trim().is_empty() {
-            "This device".to_owned()
-        } else {
-            self.state.pending_guest_device_name.clone()
-        };
-        let device_type = if cfg!(target_os = "android") {
-            DeviceType::Phone
-        } else {
-            DeviceType::Desktop
-        };
-        let guest_alarms = self.state.pending_guest_alarms.clone();
-        let guest_timers = self.state.pending_guest_timers.clone();
-        let fingerprint = self.state.fingerprint.clone();
-        let now = Local::now().timestamp_millis();
-        self.runtime.spawn(async move {
-            let mut created_device = None;
-            let mut target_id = target_device;
-            if target_id.is_none() {
-                match api.create_device(&device_name, device_type).await {
-                    Ok(device) => {
-                        target_id = Some(device.id.clone());
-                        created_device = Some(device);
-                    }
-                    Err(error) => {
-                        events.send(AppEvent::GuestImportFinished {
-                            created_device: None,
-                            imported_alarms: Vec::new(),
-                            imported_timers: Vec::new(),
-                            removed_alarm_ids: Vec::new(),
-                            removed_timer_ids: Vec::new(),
-                            error: Some(format!(
-                                "Could not create a device for local alarms: {}",
-                                error.message
-                            )),
-                        });
-                        return;
-                    }
-                }
-            }
-            let target_id = target_id.unwrap_or_default();
-            let mut imported_alarms = Vec::new();
-            let mut removed_alarm_ids = Vec::new();
-            let mut imported_timers = Vec::new();
-            let mut removed_timer_ids = Vec::new();
-            let mut error = None;
-            for mut alarm in guest_alarms {
-                let local_id = alarm.id.clone();
-                alarm.id.clear();
-                alarm.offline = false;
-                alarm.fingerprint = fingerprint.clone();
-                alarm.modified = now;
-                alarm.devices = vec![target_id.clone()];
-                match api.create_alarm(&alarm).await {
-                    Ok(saved) => {
-                        imported_alarms.push(saved);
-                        removed_alarm_ids.push(local_id);
-                    }
-                    Err(err) => {
-                        error = Some(format!("Could not import alarm: {}", err.message));
-                        break;
-                    }
-                }
-            }
-            if error.is_none() {
-                for mut timer in guest_timers {
-                    let local_id = timer.id.clone();
-                    timer.id.clear();
-                    timer.updated = now;
-                    timer.devices = vec![target_id.clone()];
-                    match api.create_timer(&timer).await {
-                        Ok(saved) => {
-                            imported_timers.push(saved);
-                            removed_timer_ids.push(local_id);
-                        }
-                        Err(err) => {
-                            error = Some(format!("Could not import timer: {}", err.message));
-                            break;
-                        }
-                    }
-                }
-            }
-            events.send(AppEvent::GuestImportFinished {
-                created_device,
-                imported_alarms,
-                imported_timers,
-                removed_alarm_ids,
-                removed_timer_ids,
-                error,
-            });
-        });
-    }
-
 
     pub(crate) fn spawn_captcha(&mut self) {
         if self.activate.fetching_captcha || self.activate.captcha_loaded {
@@ -1597,11 +1461,6 @@ impl UntamoApp {
                     for offline in offline_edits {
                         self.spawn_offline_alarm_edit(offline);
                     }
-                    if !self.state.pending_guest_alarms.is_empty()
-                        || !self.state.pending_guest_timers.is_empty()
-                    {
-                        self.spawn_guest_import();
-                    }
                 }
                 Err(err) if err.is_unauthorized() => {
                     self.session = SessionStatus::NotValid;
@@ -1946,84 +1805,6 @@ impl UntamoApp {
                 }
                 Err(_) => self.notify(ToastKind::Error, "Timer", "Could not delete timer"),
             },
-            AppEvent::GuestImportFinished {
-                created_device,
-                imported_alarms,
-                imported_timers,
-                removed_alarm_ids,
-                removed_timer_ids,
-                error,
-            } => {
-                self.guest_import_in_flight = false;
-                if let Some(device) = created_device {
-                    let id = device.id.clone();
-                    self.state.devices = PersistedState::unique_devices(
-                        self.state
-                            .devices
-                            .iter()
-                            .cloned()
-                            .chain(std::iter::once(device))
-                            .collect(),
-                    );
-                    if !self.state.viewable_devices.contains(&id) {
-                        self.state.viewable_devices.push(id.clone());
-                    }
-                    if self.state.current_device.is_none() {
-                        self.state.current_device = Some(id);
-                    }
-                }
-                if self.route == Route::Welcome && self.state.current_device.is_some() {
-                    self.redirect(Route::Alarms);
-                }
-                for alarm in imported_alarms {
-                    if let Some(existing) =
-                        self.state.alarms.iter_mut().find(|item| item.id == alarm.id)
-                    {
-                        *existing = alarm;
-                    } else {
-                        self.state.alarms.push(alarm);
-                    }
-                }
-                for timer in imported_timers {
-                    if let Some(existing) =
-                        self.state.timers.iter_mut().find(|item| item.id == timer.id)
-                    {
-                        *existing = timer;
-                    } else {
-                        self.state.timers.push(timer);
-                    }
-                }
-                self.state
-                    .pending_guest_alarms
-                    .retain(|alarm| !removed_alarm_ids.contains(&alarm.id));
-                self.state
-                    .pending_guest_timers
-                    .retain(|timer| !removed_timer_ids.contains(&timer.id));
-                let imported = removed_alarm_ids.len() + removed_timer_ids.len();
-                if self.state.pending_guest_alarms.is_empty()
-                    && self.state.pending_guest_timers.is_empty()
-                {
-                    self.state.pending_guest_device_name.clear();
-                }
-                self.save();
-                if let Some(message) = error {
-                    self.notify(
-                        ToastKind::Warning,
-                        "Local import",
-                        format!("{message} Some local items remain queued."),
-                    );
-                } else if imported > 0 {
-                    self.notify(
-                        ToastKind::Success,
-                        "Local import",
-                        format!(
-                            "Imported {} alarm(s) and {} timer(s) from this device.",
-                            removed_alarm_ids.len(),
-                            removed_timer_ids.len()
-                        ),
-                    );
-                }
-            }
             AppEvent::Refresh(result) => match result {
                 Ok(response) => {
                     self.state.token = response.token;
@@ -2719,6 +2500,54 @@ impl UntamoApp {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         ui.add_space(4.0);
+                    } else if self.session == SessionStatus::Guest {
+                        let avatar_size = if height < 30.0 {
+                            18.0
+                        } else if height < 35.0 {
+                            24.0
+                        } else if height < 51.0 {
+                            32.0
+                        } else if height < 68.0 {
+                            40.0
+                        } else {
+                            48.0
+                        };
+                        let (avatar_rect, avatar_resp) = ui.allocate_exact_size(
+                            egui::vec2(avatar_size, avatar_size),
+                            egui::Sense::click(),
+                        );
+                        avatar_resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                ui.is_enabled(),
+                                "Guest menu",
+                            )
+                        });
+                        let painter = ui.painter();
+                        painter.circle_filled(avatar_rect.center(), avatar_size / 2.0, p.base_300);
+                        painter.circle_stroke(
+                            avatar_rect.center(),
+                            avatar_size / 2.0 - 0.5,
+                            egui::Stroke::new(1.5, p.muted_text()),
+                        );
+                        let icon_rect = egui::Rect::from_center_size(
+                            avatar_rect.center(),
+                            egui::Vec2::splat(avatar_size * 0.58),
+                        );
+                        crate::ui::icons::paint(
+                            ui.painter(),
+                            ui.ctx(),
+                            icon_rect,
+                            crate::ui::icons::Icon::Smile,
+                            p.base_content,
+                        );
+                        if avatar_resp.clicked() {
+                            self.user_menu.show = !self.user_menu.show;
+                        }
+                        if avatar_resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        ui.add_space(4.0);
                     }
 
                     if self.session == SessionStatus::Valid
@@ -2769,10 +2598,6 @@ impl UntamoApp {
                             }
                         }
                         SessionStatus::Guest => {
-                            if widgets::nav_link(ui, p, "Sign in", p.base_content, &[]).clicked() {
-                                self.session = SessionStatus::NotValid;
-                                self.redirect(Route::Login);
-                            }
                             if widgets::nav_link(ui, p, "Timers", p.base_content, &[]).clicked() {
                                 self.navigate(Route::Timers);
                             }
@@ -2861,6 +2686,7 @@ impl UntamoApp {
         self.show_settings_modal(ctx, p);
         self.show_color_modal(ctx, p);
         self.show_user_menu_modal(ctx, p);
+        self.show_guest_login_confirm_modal(ctx, p);
         self.show_profile_modal(ctx, p);
         self.show_server_modal(ctx, p);
         self.show_about_modal(ctx, p);
@@ -3134,7 +2960,6 @@ impl UntamoApp {
             state_path,
             session: SessionStatus::NotValid,
             session_offline: false,
-            guest_import_in_flight: false,
             route: Route::Login,
             history: Vec::new(),
             events,
@@ -3568,6 +3393,7 @@ impl UntamoApp {
             || self.user_menu.show_about
             || self.user_menu.show_logout
             || self.user_menu.show_clear_settings
+            || self.user_menu.show_guest_login_confirm
             || self.user_menu.show_change_colors
             || self.user_menu.show_admin_login
             || self.show_server
@@ -4143,7 +3969,7 @@ mod tests {
     }
 
     #[test]
-    fn guest_login_stages_backup_and_import_finishes_cleanly() {
+    fn guest_login_discards_local_workspace() {
         let ctx = Context::default();
         let mut app = UntamoApp::new_for_test(&ctx, PersistedState::default());
         app.enter_guest_mode();
@@ -4155,45 +3981,14 @@ mod tests {
         app.state
             .timers
             .push(Timer::new_countdown("Guest timer", 60_000, false, 1_000));
-        app.stage_guest_backup_for_login();
+        app.discard_guest_workspace_for_login();
         assert!(!app.state.guest);
         assert!(app.state.guest_device_id.is_empty());
         assert!(app.state.devices.is_empty());
+        assert!(app.state.viewable_devices.is_empty());
+        assert!(app.state.current_device.is_none());
         assert!(app.state.alarms.is_empty());
         assert!(app.state.timers.is_empty());
-        assert_eq!(app.state.pending_guest_alarms.len(), 1);
-        assert_eq!(app.state.pending_guest_timers.len(), 1);
-
-        let imported_alarm = test_alarm("server-alarm", 2, false);
-        let imported_timer = Timer::new_countdown("Server timer", 60_000, false, 2_000);
-        app.session = SessionStatus::Valid;
-        app.route = Route::Welcome;
-        app.handle_event(
-            &ctx,
-            AppEvent::GuestImportFinished {
-                created_device: Some(Device {
-                    id: "server-device".to_owned(),
-                    device_name: "This device".to_owned(),
-                    device_type: DeviceType::Phone,
-                }),
-                imported_alarms: vec![imported_alarm.clone()],
-                imported_timers: vec![imported_timer.clone()],
-                removed_alarm_ids: vec!["guest-alarm".to_owned()],
-                removed_timer_ids: app
-                    .state
-                    .pending_guest_timers
-                    .iter()
-                    .map(|timer| timer.id.clone())
-                    .collect(),
-                error: None,
-            },
-        );
-        assert!(app.state.pending_guest_alarms.is_empty());
-        assert!(app.state.pending_guest_timers.is_empty());
-        assert_eq!(app.state.alarms[0].id, imported_alarm.id);
-        assert_eq!(app.state.timers[0].id, imported_timer.id);
-        assert_eq!(app.state.current_device.as_deref(), Some("server-device"));
-        assert_eq!(app.route, Route::Alarms);
     }
 
     #[test]

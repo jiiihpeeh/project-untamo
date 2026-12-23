@@ -58,9 +58,6 @@ pub struct PersistedState {
     // Local guest workspace (usable without signing in)
     pub guest: bool,
     pub guest_device_id: String,
-    pub pending_guest_device_name: String,
-    pub pending_guest_alarms: Vec<Alarm>,
-    pub pending_guest_timers: Vec<Timer>,
     // Settings
     pub nav_bar_top: bool,
     pub mt: i64,
@@ -103,9 +100,6 @@ impl Default for PersistedState {
             fingerprint: generate_fingerprint(),
             guest: false,
             guest_device_id: String::new(),
-            pending_guest_device_name: String::new(),
-            pending_guest_alarms: Vec::new(),
-            pending_guest_timers: Vec::new(),
             nav_bar_top: true,
             mt: 56,
             mb: 0,
