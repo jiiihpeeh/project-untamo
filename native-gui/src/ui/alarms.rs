@@ -1150,6 +1150,7 @@ impl UntamoApp {
                         if let Some(date) = parsed_date {
                             alarm.date = date;
                         }
+                        alarm.label = alarm.label.trim().to_owned();
                         alarm.normalize_for_save();
                         alarm.fingerprint = if self.state.fingerprint.is_empty() {
                             self.state.fingerprint = generate_fingerprint();

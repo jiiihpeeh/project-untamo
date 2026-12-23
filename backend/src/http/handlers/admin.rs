@@ -261,6 +261,12 @@ pub async fn set_owner_settings(settings: Inject<Settings>, request: Request) ->
     let Ok(mut next) = parse_body::<OwnerSettings>(&request) else {
         return message(400, "Bad request");
     };
+    next.owner_id = next.owner_id.trim().to_owned();
+    next.email = next.email.trim().to_owned();
+    next.email_identity = next.email_identity.trim().to_owned();
+    next.email_server = next.email_server.trim().to_owned();
+    next.database_path = next.database_path.trim().to_owned();
+    next.database_type = next.database_type.trim().to_owned();
 
     let current = current_owner_settings(&settings).await;
     if next.password.is_empty() {

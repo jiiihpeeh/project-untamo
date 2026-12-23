@@ -38,9 +38,10 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         return message(401, "Unauthorized");
     };
 
-    let Ok(alarm_in) = parse_body::<AlarmOut>(&request) else {
+    let Ok(mut alarm_in) = parse_body::<AlarmOut>(&request) else {
         return message(400, "Bad request");
     };
+    alarm_in.label = alarm_in.label.trim().to_owned();
 
     let alarm = match Alarm::create()
         .id(new_ulid())
@@ -83,9 +84,10 @@ pub async fn update(
         return message(401, "Unauthorized");
     };
 
-    let Ok(alarm_in) = parse_body::<AlarmOut>(&request) else {
+    let Ok(mut alarm_in) = parse_body::<AlarmOut>(&request) else {
         return message(400, "Bad request");
     };
+    alarm_in.label = alarm_in.label.trim().to_owned();
     if param.id != alarm_in.id {
         return message(400, "Bad request");
     }

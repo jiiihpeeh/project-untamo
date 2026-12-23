@@ -176,9 +176,13 @@ pub async fn edit_user(
         return message(400, "Bad request");
     }
 
-    let Ok(edit) = parse_body::<EditUser>(&request) else {
+    let Ok(mut edit) = parse_body::<EditUser>(&request) else {
         return message(400, "Bad request");
     };
+    edit.email = edit.email.trim().to_owned();
+    edit.first_name = edit.first_name.trim().to_owned();
+    edit.last_name = edit.last_name.trim().to_owned();
+    edit.screen_name = edit.screen_name.trim().to_owned();
     if !is_valid_email(&edit.email) {
         return message(400, "Email is not valid");
     }

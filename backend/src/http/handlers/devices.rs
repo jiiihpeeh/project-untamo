@@ -41,10 +41,14 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
     let Ok(payload) = parse_body::<DevicePayload>(&request) else {
         return message(400, "Bad request");
     };
+    let device_name = payload.device_name.trim().to_owned();
+    if device_name.is_empty() {
+        return message(400, "Bad request");
+    }
 
     let device = create!(Device {
         id: new_ulid(),
-        device_name: payload.device_name,
+        device_name,
         device_type: payload.device_type,
         user: context.session.user_id.clone(),
     })
@@ -85,7 +89,10 @@ pub async fn update(
     }
 
     let device_id = param.id;
-    let device_name = payload.device_name;
+    let device_name = payload.device_name.trim().to_owned();
+    if device_name.is_empty() {
+        return message(400, "Bad request");
+    }
     let device_type = payload.device_type;
     let user_id = context.session.user_id.clone();
 

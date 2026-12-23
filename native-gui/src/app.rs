@@ -1096,8 +1096,8 @@ impl UntamoApp {
         let request = RegisterRequest {
             email: self.register.email.trim().to_owned(),
             password: self.register.password.clone(),
-            first_name: self.register.first_name.clone(),
-            last_name: self.register.last_name.clone(),
+            first_name: self.register.first_name.trim().to_owned(),
+            last_name: self.register.last_name.trim().to_owned(),
             question: self.register.question.clone(),
         };
         self.runtime.spawn(async move {
@@ -1109,9 +1109,9 @@ impl UntamoApp {
     fn spawn_activate(&mut self) {
         let api = self.api.clone();
         let events = self.events.clone();
-        let verification = self.activate.verification.clone();
+        let verification = self.activate.verification.trim().to_owned();
         let captcha = self.activate.captcha.trim().to_owned();
-        if verification.trim().is_empty() {
+        if verification.is_empty() {
             self.notify(ToastKind::Error, "Activate", "Enter the activation code");
             return;
         }
@@ -1126,6 +1126,7 @@ impl UntamoApp {
     }
 
     fn spawn_forgot(&mut self, email: String) {
+        let email = email.trim().to_owned();
         let api = self.api.clone();
         let events = self.events.clone();
         self.runtime.spawn(async move {
@@ -1150,6 +1151,7 @@ impl UntamoApp {
     }
 
     fn spawn_resend(&mut self, email: String) {
+        let email = email.trim().to_owned();
         let api = self.api.clone();
         let events = self.events.clone();
         self.runtime.spawn(async move {
@@ -1190,9 +1192,9 @@ impl UntamoApp {
         let events = self.events.clone();
         let request = EditUserRequest {
             email: self.profile.email.trim().to_owned(),
-            first_name: self.profile.first_name.clone(),
-            last_name: self.profile.last_name.clone(),
-            screen_name: self.profile.screen_name.clone(),
+            first_name: self.profile.first_name.trim().to_owned(),
+            last_name: self.profile.last_name.trim().to_owned(),
+            screen_name: self.profile.screen_name.trim().to_owned(),
             password: self.profile.password.clone(),
             change_password: if self.profile.change_password_enabled {
                 Some(self.profile.change_password.clone())
@@ -2232,9 +2234,15 @@ impl UntamoApp {
         });
     }
 
-    pub(crate) fn spawn_owner_save(&mut self, config: OwnerConfig) {
+    pub(crate) fn spawn_owner_save(&mut self, mut config: OwnerConfig) {
         let api = self.api.clone();
         let events = self.events.clone();
+        config.owner_id = config.owner_id.trim().to_owned();
+        config.email = config.email.trim().to_owned();
+        config.email_identity = config.email_identity.trim().to_owned();
+        config.email_server = config.email_server.trim().to_owned();
+        config.database_path = config.database_path.trim().to_owned();
+        config.database_type = config.database_type.trim().to_owned();
         let config_for_save = config.clone();
         self.runtime.spawn(async move {
             let result = api.set_owner_settings(&config_for_save).await;
