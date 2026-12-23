@@ -199,9 +199,11 @@ pub fn regular_font(size: f32) -> FontId {
 /// mapping it lets the kernel page in only the glyphs actually rasterized and
 /// reclaim clean file-backed pages under memory pressure.
 #[cfg(unix)]
-fn system_color_emoji_font(paths: &[&str]) -> Option<egui::FontData> {
-    static MAPPED_FONT: std::sync::OnceLock<Option<memmap2::Mmap>> = std::sync::OnceLock::new();
-    let mmap = MAPPED_FONT.get_or_init(|| {
+fn mapped_font_data(
+    paths: &[&str],
+    cache: &'static std::sync::OnceLock<Option<memmap2::Mmap>>,
+) -> Option<egui::FontData> {
+    let mmap = cache.get_or_init(|| {
         paths.iter().find_map(|path| {
             let file = std::fs::File::open(path).ok()?;
             // SAFETY: system font files are treated as immutable for the
@@ -214,7 +216,7 @@ fn system_color_emoji_font(paths: &[&str]) -> Option<egui::FontData> {
 }
 
 #[cfg(not(unix))]
-fn system_color_emoji_font(paths: &[&str]) -> Option<egui::FontData> {
+fn read_font_data(paths: &[&str]) -> Option<egui::FontData> {
     paths
         .iter()
         .find_map(|path| std::fs::read(path).ok())
@@ -255,20 +257,46 @@ pub fn install_fonts(ctx: &egui::Context) {
     );
 
     // Android has no desktop-style system font provider here, but the
-    // platform ships a color emoji font. Load it and prefer it over
-    // DejaVuSans' monochrome emoji outlines.
+    // platform ships color emoji fonts split into the main emoji font and a
+    // separate NotoColorEmojiFlags font (which holds country flag ligatures).
+    // Load both and prefer them over DejaVuSans' monochrome emoji outlines.
     #[cfg(target_os = "android")]
-    let android_color_emoji = system_color_emoji_font(&[
-        "/system/fonts/NotoColorEmoji.ttf",
-        "/product/fonts/NotoColorEmoji.ttf",
-        "/system/fonts/NotoColorEmoji-Regular.ttf",
-    ]);
+    let android_color_emoji = {
+        static CACHE: std::sync::OnceLock<Option<memmap2::Mmap>> = std::sync::OnceLock::new();
+        mapped_font_data(
+            &[
+                "/system/fonts/NotoColorEmoji.ttf",
+                "/product/fonts/NotoColorEmoji.ttf",
+                "/system/fonts/NotoColorEmoji-Regular.ttf",
+            ],
+            &CACHE,
+        )
+    };
+    #[cfg(target_os = "android")]
+    let android_flag_emoji = {
+        static CACHE: std::sync::OnceLock<Option<memmap2::Mmap>> = std::sync::OnceLock::new();
+        mapped_font_data(
+            &[
+                "/system/fonts/NotoColorEmojiFlags.ttf",
+                "/product/fonts/NotoColorEmojiFlags.ttf",
+            ],
+            &CACHE,
+        )
+    };
     #[cfg(not(target_os = "android"))]
     let android_color_emoji: Option<egui::FontData> = None;
+    #[cfg(not(target_os = "android"))]
+    let android_flag_emoji: Option<egui::FontData> = None;
     if let Some(data) = android_color_emoji {
         fonts
             .font_data
             .insert("android-color-emoji".to_owned(), std::sync::Arc::new(data));
+    }
+    if let Some(data) = android_flag_emoji {
+        fonts.font_data.insert(
+            "android-color-emoji-flags".to_owned(),
+            std::sync::Arc::new(data),
+        );
     }
 
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
@@ -299,13 +327,19 @@ pub fn install_fonts(ctx: &egui::Context) {
     for list in fonts.families.values_mut() {
         list.retain(|name| !name.to_lowercase().contains("emoji"));
     }
-    if fonts.font_data.contains_key("android-color-emoji") {
+    let android_emoji_fonts: Vec<&str> = ["android-color-emoji-flags", "android-color-emoji"]
+        .into_iter()
+        .filter(|name| fonts.font_data.contains_key(*name))
+        .collect();
+    if !android_emoji_fonts.is_empty() {
         for list in fonts.families.values_mut() {
             let position = list
                 .iter()
                 .position(|name| name == "dejavu")
                 .unwrap_or(list.len());
-            list.insert(position, "android-color-emoji".to_owned());
+            for (offset, name) in android_emoji_fonts.iter().enumerate() {
+                list.insert(position + offset, (*name).to_owned());
+            }
         }
     }
     #[cfg(not(target_os = "android"))]
@@ -317,7 +351,14 @@ pub fn install_fonts(ctx: &egui::Context) {
             "/System/Library/Fonts/Apple Color Emoji.ttc",
             "C:/Windows/Fonts/seguiemj.ttf",
         ];
-        if let Some(data) = system_color_emoji_font(&candidates) {
+        #[cfg(unix)]
+        let desktop_color_emoji = {
+            static CACHE: std::sync::OnceLock<Option<memmap2::Mmap>> = std::sync::OnceLock::new();
+            mapped_font_data(&candidates, &CACHE)
+        };
+        #[cfg(not(unix))]
+        let desktop_color_emoji = read_font_data(&candidates);
+        if let Some(data) = desktop_color_emoji {
             fonts
                 .font_data
                 .insert("system-color-emoji".to_owned(), std::sync::Arc::new(data));
