@@ -12,6 +12,8 @@ import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
@@ -20,6 +22,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.google.androidgamesdk.GameActivity
 import com.google.androidgamesdk.gametextinput.State
+import java.io.File
 
 class MainActivity : GameActivity() {
     companion object {
@@ -328,6 +331,37 @@ class MainActivity : GameActivity() {
 
     fun saveExportFile(filename: String, mimeType: String, bytes: ByteArray) {
         exportSaver.save(filename, mimeType, bytes)
+    }
+
+    fun shareExportFile(filename: String, mimeType: String, bytes: ByteArray) {
+        runOnUiThread {
+            try {
+                val dir = File(cacheDir, "exports").apply { mkdirs() }
+                val safeName = filename.replace('/', '_').replace('\\', '_')
+                val file = File(dir, safeName)
+                file.writeBytes(bytes)
+                val uri = FileProvider.getUriForFile(
+                    this,
+                    "${packageName}.fileprovider",
+                    file,
+                )
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Untamo stopwatch export")
+                    putExtra(Intent.EXTRA_TITLE, safeName)
+                    clipData = ClipData.newUri(contentResolver, safeName, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(send, "Share stopwatch export"))
+            } catch (err: Throwable) {
+                Toast.makeText(
+                    this,
+                    err.message ?: "Could not share export",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
     }
 
     fun playAudio(track: String, bytes: ByteArray, volume: Float, repeat: Boolean) {

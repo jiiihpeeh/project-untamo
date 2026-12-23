@@ -65,6 +65,16 @@ leaving idle CPU and retained memory essentially unchanged.
       hour hand. Web `PlayAlarmPage` memoizes `ringing_alarm` so the 1 s
       `data.now` tick does not recreate the clock component and reset its
       seek timer.
+- [x] Android live launcher clock icon via the AOSP Launcher3 dynamic clock
+      standard (`com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND` +
+      `HOUR_LAYER_INDEX`/`MINUTE_LAYER_INDEX`/`SECOND_LAYER_INDEX`/
+      `DEFAULT_*` metadata). `mipmap-anydpi-v26/launcher_clock.xml` is an
+      adaptive icon whose foreground `LayerDrawable` holds the static dial,
+      hour and minute hand layers (rotating by launcher level to the current
+      time; authored at 12:00 with default 0/0/0 and calibrated pivot/angle),
+      and static nub. Per-density layer PNGs are generated from the canonical
+      alarm-clock SVG; unsupported launchers fall back to the existing static
+      `@mipmap/ic_launcher` icon.
 - [x] Toolbar logo hands now show the local wall-clock time on egui and web:
       egui passes `Local::now()` hour/minute to the rig and schedules a
       repaint at the next minute boundary (snapshots pin 12:00 under test);

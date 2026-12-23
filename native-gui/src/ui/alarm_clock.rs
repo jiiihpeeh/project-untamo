@@ -272,11 +272,8 @@ fn mount_pose(
     }
 }
 
-/// Analytic pose for the clock. Pure arithmetic: no allocation, no state.
-///
-/// `elapsed` is seconds since the mode started (for `Ring` any monotonic time
-/// works because the loop pose is periodic; the minute hand turns once per
-/// [`RING_PERIOD`]).
+/// Test helper: analytic pose with no live wall-clock hand target.
+#[cfg(test)]
 pub(crate) fn pose(
     mode: ClockMode,
     elapsed: f32,
@@ -285,8 +282,10 @@ pub(crate) fn pose(
     pose_with_wall(mode, elapsed, alarm_time, None)
 }
 
-/// Like [`pose`], with optional live wall-clock hand angles used by [`Ring`]
-/// to seek from the alarm's set time to the current time over
+/// Analytic clock pose. Pure arithmetic: no allocation, no state.
+///
+/// `wall_angles` optionally gives the live wall-clock hand angles used by
+/// `Ring` to seek from the alarm's set time to the current time over
 /// [`HAND_SEEK_SECS`] and then track it.
 pub(crate) fn pose_with_wall(
     mode: ClockMode,

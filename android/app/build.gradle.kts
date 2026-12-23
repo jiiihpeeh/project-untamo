@@ -77,6 +77,11 @@ android {
             )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
+            } else {
+                // Local/test release builds fall back to the debug key so the
+                // APK/AAB is installable. Configure UNTAMO_KEYSTORE_PATH for
+                // production releases.
+                signingConfig = signingConfigs.getByName("debug")
             }
         }
     }

@@ -288,6 +288,7 @@ impl UntamoApp {
         let mut action: Option<TimerAction> = None;
         let mut load_timer: Option<Timer> = None;
         let mut export: Option<StopwatchExport> = None;
+        let mut share: Option<StopwatchExport> = None;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 0.0),
             Layout::top_down(egui::Align::Center),
@@ -478,7 +479,7 @@ impl UntamoApp {
                             .color(p.base_content),
                     );
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.add_enabled_ui(!saved.is_empty(), |ui| {
                             if widgets::button(
@@ -502,6 +503,30 @@ impl UntamoApp {
                             .clicked()
                             {
                                 export = Some(StopwatchExport::Xlsx);
+                            }
+                            if crate::platform::sharing_supported() {
+                                if widgets::button(
+                                    ui,
+                                    p,
+                                    "Share CSV",
+                                    ButtonVariant::Outline,
+                                    ButtonSize::Xs,
+                                )
+                                .clicked()
+                                {
+                                    share = Some(StopwatchExport::Csv);
+                                }
+                                if widgets::button(
+                                    ui,
+                                    p,
+                                    "Share XLSX",
+                                    ButtonVariant::Outline,
+                                    ButtonSize::Xs,
+                                )
+                                .clicked()
+                                {
+                                    share = Some(StopwatchExport::Xlsx);
+                                }
                             }
                         });
                     });
@@ -599,6 +624,40 @@ impl UntamoApp {
                         &bytes,
                     );
                 }
+            }
+        }
+        if let Some(share) = share {
+            let timers: Vec<Timer> = self
+                .state
+                .timers
+                .iter()
+                .filter(|timer| timer.kind == TimerKind::Stopwatch)
+                .cloned()
+                .collect();
+            let result = match share {
+                StopwatchExport::Csv => {
+                    let csv = untamo_core::domain::stopwatch_csv(&timers);
+                    crate::platform::share_export_file(
+                        "untamo-stopwatch.csv",
+                        "text/csv",
+                        csv.as_bytes(),
+                    )
+                }
+                StopwatchExport::Xlsx => {
+                    let bytes = untamo_core::domain::stopwatch_xlsx(&timers);
+                    crate::platform::share_export_file(
+                        "untamo-stopwatch.xlsx",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        &bytes,
+                    )
+                }
+            };
+            if let Err(error) = result {
+                self.notify(
+                    ToastKind::Error,
+                    "Stopwatch",
+                    format!("Share failed: {error}"),
+                );
             }
         }
         if let Some(action) = action {

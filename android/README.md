@@ -3,6 +3,29 @@
 Gradle/Kotlin GameActivity host for the shared `untamo-egui` / `untamo-core`
 Rust crates (eframe 0.38 + wgpu Vulkan).
 
+## Live launcher clock icon
+
+Launcher3-derived launchers (Pixel Launcher, Lineage/CrDroid, and other
+Launcher3 forks) support the AOSP dynamic clock icon metadata:
+
+- `res/mipmap-anydpi-v26/launcher_clock.xml` is an adaptive icon whose
+  foreground `LayerDrawable` holds the static dial, separate hour/minute hand
+  layers (wrapped in `RotateDrawable`s), and the center nub.
+- `AndroidManifest.xml` declares `com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND`,
+  `HOUR_LAYER_INDEX` / `MINUTE_LAYER_INDEX` / `SECOND_LAYER_INDEX` and
+  `DEFAULT_HOUR` / `DEFAULT_MINUTE` / `DEFAULT_SECOND`.
+- Launchers without dynamic clock support keep using the static
+  `@mipmap/ic_launcher` icon.
+
+## Stopwatch sharing/export
+
+The stopwatch screen exports saved sessions as CSV or XLSX through the Storage
+Access Framework save dialog. On Android it also offers **Share CSV** /
+**Share XLSX**: `MainActivity.shareExportFile` writes the payload to
+`cacheDir/exports/`, exposes it through `androidx.core.content.FileProvider`
+(authority `${applicationId}.fileprovider`, paths in `res/xml/file_paths.xml`),
+and opens the system `ACTION_SEND` chooser with read-URI permission.
+
 ## Build and install (emulator)
 
 Requires JDK 17 and an Android SDK with platform 36 and build-tools installed.
@@ -53,8 +76,7 @@ Outputs:
 - `android/app/build/outputs/apk/debug/app-<abi>-debug.apk`
   (or `app-debug.apk` with `ABI_SPLITS=0`)
 - `android/app/build/outputs/apk/release/app-<abi>-release.apk`
-  (or `app-<abi>-release-unsigned.apk` when no release keystore is configured;
-  `app-release-unsigned.apk` with `ABI_SPLITS=0`)
+  (or `app-release.apk` with `ABI_SPLITS=0`)
 - `android/app/build/outputs/bundle/release/app-release.aab`
 
 Release builds use R8 (`isMinifyEnabled = true`, `isShrinkResources = true`)
@@ -74,10 +96,11 @@ export UNTAMO_KEY_PASSWORD='...'
 PROFILE=release ./android/build.sh arm64-v8a
 ```
 
-If `UNTAMO_KEYSTORE_PATH` is unset or the file is missing, Gradle emits an
-unsigned release APK/AAB. For local release testing you can point it at the
-debug keystore (`~/.android/debug.keystore`, alias `androiddebugkey`, password
-`android`), but production releases need a dedicated key.
+If `UNTAMO_KEYSTORE_PATH` is unset or the file is missing, release builds fall
+back to the Android debug signing config (`~/.android/debug.keystore`, alias
+`androiddebugkey`, password `android`) so local release APKs are installable.
+Production/Play releases must configure a dedicated release key as above;
+never ship debug-signed artifacts.
 
 **Versioning:** `android/version.properties` holds `VERSION_CODE` and
 `VERSION_NAME` (currently `1` / `0.1.0`). Override per build with

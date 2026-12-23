@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Live clock launcher icon (Launcher3 dynamic clock standard).
+
+  Layers are indexed by the com.android.launcher3.*_LAYER_INDEX meta-data:
+    0  static clock dial/artwork (no hands)
+    1  hour hand (RotateDrawable; launcher sets level = hour12*60 + minute)
+    2  minute hand (RotateDrawable; launcher sets level = hour12*60 + minute)
+    3  static center nub (covers the hand pivot)
+
+  Hands are authored at 12:00, so DEFAULT_HOUR/MINUTE/SECOND are 0. Rotation
+  ranges map level 0..10000 onto the launcher levels (0..719):
+    hour:   5000 deg  -> 0.5 deg per level, 360 deg over 12 h
+    minute: 60000 deg -> 6 deg per level, 12 turns over 12 h
+  The pivot is the clock face center (x 50%, y ~56.64%) in the 108dp canvas.
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground>
+        <layer-list>
+            <item>
+                <bitmap
+                    android:gravity="fill"
+                    android:src="@mipmap/ic_launcher_clock_dial" />
+            </item>
+            <item>
+                <rotate
+                    android:fromDegrees="-0.7803"
+                    android:toDegrees="4999.2197"
+                    android:pivotX="50%"
+                    android:pivotY="56.6417%">
+                    <bitmap
+                        android:gravity="fill"
+                        android:src="@mipmap/ic_launcher_clock_hour" />
+                </rotate>
+            </item>
+            <item>
+                <rotate
+                    android:fromDegrees="0.2476"
+                    android:toDegrees="60000.2476"
+                    android:pivotX="50%"
+                    android:pivotY="56.6417%">
+                    <bitmap
+                        android:gravity="fill"
+                        android:src="@mipmap/ic_launcher_clock_minute" />
+                </rotate>
+            </item>
+            <item>
+                <bitmap
+                    android:gravity="fill"
+                    android:src="@mipmap/ic_launcher_clock_nub" />
+            </item>
+        </layer-list>
+    </foreground>
+</adaptive-icon>

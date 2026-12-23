@@ -614,6 +614,53 @@ mod android {
         }
     }
 
+    pub(super) fn share_export_file(
+        filename: &str,
+        mime_type: &str,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let app = ANDROID_APP
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().cloned())
+            .ok_or_else(|| "Android app is not ready".to_owned())?;
+        let filename = filename.to_owned();
+        let mime_type = mime_type.to_owned();
+        let bytes = bytes.to_vec();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let callback_app = app.clone();
+        app.run_on_java_main_thread(Box::new(move || {
+            let result = (|| -> jni::errors::Result<()> {
+                let vm = unsafe {
+                    jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
+                }?;
+                let mut env = vm.attach_current_thread()?;
+                let activity_ptr = callback_app.activity_as_ptr() as jobject;
+                let activity = unsafe { JObject::from_raw(activity_ptr) };
+                let jfilename = env.new_string(&filename)?;
+                let jmime = env.new_string(&mime_type)?;
+                let jbytes = env.byte_array_from_slice(&bytes)?;
+                env.call_method(
+                    &activity,
+                    "shareExportFile",
+                    "(Ljava/lang/String;Ljava/lang/String;[B)V",
+                    &[
+                        JValue::Object(&jfilename),
+                        JValue::Object(&jmime),
+                        JValue::Object(&jbytes),
+                    ],
+                )?;
+                Ok(())
+            })();
+            let _ = tx.send(result.map_err(|err| err.to_string()));
+        }));
+        match rx.recv_timeout(std::time::Duration::from_secs(2)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(format!("Could not open share sheet: {error}")),
+            Err(_) => Err("Could not open share sheet".to_owned()),
+        }
+    }
+
     pub(super) fn take_export_save_result() -> Option<super::SaveExportOutcome> {
         EXPORT_SAVE_RESULTS.lock().ok().and_then(|mut queue| {
             if queue.is_empty() {
@@ -1640,6 +1687,29 @@ pub fn save_export_file(
     bytes: &[u8],
 ) -> Result<SaveExportOutcome, String> {
     android::save_export_file(filename, mime_type, bytes)
+}
+
+pub fn sharing_supported() -> bool {
+    cfg!(target_os = "android")
+}
+
+#[cfg(target_os = "android")]
+pub fn share_export_file(
+    filename: &str,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    android::share_export_file(filename, mime_type, bytes)
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn share_export_file(
+    filename: &str,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let _ = (filename, mime_type, bytes);
+    Err("Sharing is only available on Android".to_owned())
 }
 
 pub fn take_save_export_result() -> Option<SaveExportOutcome> {

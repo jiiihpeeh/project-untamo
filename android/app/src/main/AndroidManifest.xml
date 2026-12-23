@@ -26,6 +26,46 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
         android:theme="@style/ActivityTheme">
+
+        <!--
+          Live clock launcher icon metadata for Launcher3-derived launchers
+          (Pixel Launcher, Lineage/CrDroid, etc.). The launcher reads the
+          adaptive icon at LEVEL_PER_TICK_ICON_ROUND and rotates the layers
+          named below to the current time; unsupported launchers simply keep
+          the static icon.
+        -->
+        <meta-data
+            android:name="com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND"
+            android:resource="@mipmap/launcher_clock" />
+        <meta-data
+            android:name="com.android.launcher3.HOUR_LAYER_INDEX"
+            android:value="1" />
+        <meta-data
+            android:name="com.android.launcher3.MINUTE_LAYER_INDEX"
+            android:value="2" />
+        <meta-data
+            android:name="com.android.launcher3.SECOND_LAYER_INDEX"
+            android:value="-1" />
+        <meta-data
+            android:name="com.android.launcher3.DEFAULT_HOUR"
+            android:value="0" />
+        <meta-data
+            android:name="com.android.launcher3.DEFAULT_MINUTE"
+            android:value="0" />
+        <meta-data
+            android:name="com.android.launcher3.DEFAULT_SECOND"
+            android:value="0" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density"
