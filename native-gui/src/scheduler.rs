@@ -168,7 +168,7 @@ fn spawn_foreground(state_path: &Path, ring_alarm: Option<&str>) -> Result<(), S
 /// foreground app when an alarm or countdown timer is due.
 pub(crate) fn spawn_after_quit(state_path: &Path) {
     let state = load_state(state_path);
-    if state.token.is_empty() {
+    if state.token.is_empty() && !state.guest {
         return;
     }
     let exe = match std::env::current_exe() {
@@ -220,7 +220,7 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
         let state = load_state(&state_path);
         let now_dt = Local::now();
         let now = now_dt.timestamp_millis();
-        if state.token.is_empty() {
+        if state.token.is_empty() && !state.guest {
             tracing::info!("no persisted session; background scheduler exiting");
             return Ok(());
         }
@@ -270,7 +270,7 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
             return Ok(());
         }
 
-        if sync_task.is_none() && now >= next_sync_ms {
+        if !state.token.is_empty() && sync_task.is_none() && now >= next_sync_ms {
             let path = state_path.clone();
             sync_task = Some(tokio::spawn(async move {
                 untamo_core::sync_baseline(&path).await
@@ -286,7 +286,7 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
         {
             wait_ms = wait_ms.min((reminder.due_at - now).max(0) as u64);
         }
-        if sync_task.is_none() {
+        if !state.token.is_empty() && sync_task.is_none() {
             wait_ms = wait_ms.min((next_sync_ms - now).max(0) as u64);
         }
         let wait_ms = wait_ms.clamp(25, MAX_TICK_MS);

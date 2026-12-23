@@ -671,6 +671,44 @@ fn owner_page_renders_on_narrow_screen() {
 }
 
 #[test]
+fn guest_login_enters_local_workspace() {
+    let _guard = test_guard();
+    let state = PersistedState {
+        theme: ColorMode::Light,
+        is_light: true,
+        nav_bar_top: true,
+        height: 56,
+        mt: 56,
+        ..PersistedState::default()
+    };
+    let (mut harness, app_slot) = build_harness_with_app(
+        state,
+        |app| {
+            app.session = SessionStatus::NotValid;
+            app.route = Route::Login;
+        },
+        egui::vec2(900.0, 700.0),
+    );
+    harness.run();
+    harness.get_by_label("Continue without account").click();
+    harness.run();
+    {
+        let slot = app_slot.borrow();
+        let app = slot.as_ref().expect("app");
+        assert_eq!(app.session, SessionStatus::Guest);
+        assert_eq!(app.route, Route::Alarms);
+        assert!(app.state.guest);
+        assert_eq!(app.state.devices.len(), 1);
+        assert_eq!(app.state.devices[0].device_name, "This device");
+        assert_eq!(app.state.current_device.as_deref(), Some(app.state.guest_device_id.as_str()));
+    }
+    let _ = harness.get_by_label("Timers");
+    let _ = harness.get_by_label("Stopwatch");
+    let _ = harness.get_by_label("Alarms");
+    let _ = harness.get_by_label("Sign in");
+}
+
+#[test]
 fn login_tab_order_follows_form_fields() {
     let _guard = test_guard();
     let state = PersistedState {
@@ -695,6 +733,7 @@ fn login_tab_order_follows_form_fields() {
         (egui::Role::Button, "Register"),
         (egui::Role::TextInput, "Email"),
         (egui::Role::PasswordInput, "Password"),
+        (egui::Role::Button, "Continue without account"),
         (egui::Role::Button, "Forgot Password?"),
         (egui::Role::Button, "Reset Password"),
         (egui::Role::Button, "Didn't receive an activation email?"),

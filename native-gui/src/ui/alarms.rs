@@ -4,13 +4,13 @@ use untamo_core::domain::{
     capitalize, format_remaining_clock, stringify_date_arr, stringify_time, time_for_next_alarm,
     time_to_next_alarm, weekday_display,
 };
-use untamo_core::models::{Alarm, AlarmCases, Device};
+use untamo_core::models::{Alarm, AlarmCases, Device, SessionStatus};
 use untamo_core::state::generate_fingerprint;
 
 use crate::app::{AppEvent, UntamoApp};
 use crate::ui::icons::Icon;
 use crate::ui::state::{
-    AlarmEditorUi, DeleteAlarmUi, EmojiTarget, Route, ToastKind, apply_time_wheel_step,
+    AlarmEditorUi, DeleteAlarmUi, EmojiTarget, Route, TaskUi, ToastKind, apply_time_wheel_step,
 };
 use crate::ui::theme::{self, Palette, hex_color};
 use crate::ui::time_picker::{parse_iso_date, today_iso_date};
@@ -53,7 +53,10 @@ fn alarm_occurrence_info(alarm: &Alarm) -> (&'static str, String) {
 
 impl UntamoApp {
     pub(crate) fn page_alarms(&mut self, ui: &mut Ui, p: &Palette) {
-        if self.session != untamo_core::models::SessionStatus::Valid {
+        if !matches!(
+            self.session,
+            untamo_core::models::SessionStatus::Valid | untamo_core::models::SessionStatus::Guest
+        ) {
             return;
         }
         if self.state.current_device.is_none() {
@@ -723,24 +726,9 @@ impl UntamoApp {
                             alarm.active = active;
                             alarm.fingerprint = self.state.fingerprint.clone();
                             alarm.modified = Local::now().timestamp_millis();
-                            if self.session_offline {
-                                alarm.offline = true;
-                                if let Some(existing) = self
-                                    .state
-                                    .alarms
-                                    .iter_mut()
-                                    .find(|item| item.id == alarm.id)
-                                {
-                                    *existing = alarm;
-                                } else {
-                                    self.state.alarms.push(alarm);
-                                }
-                                self.save();
-                                self.notify(
-                                    ToastKind::Warning,
-                                    "Offline",
-                                    "Alarm saved offline. It will sync when the server is reachable.",
-                                );
+                            if self.session_offline || self.session == SessionStatus::Guest {
+                                let id = alarm.id.clone();
+                                self.save_alarm_offline(alarm, Some(id));
                             } else {
                                 let api = self.api.clone();
                                 let events = self.events.clone();
@@ -1172,7 +1160,7 @@ impl UntamoApp {
                         alarm.modified = Local::now().timestamp_millis();
                         let mut alarm = alarm.clone();
                         let editing_id = self.alarm_editor.editing_id.clone();
-                        if self.session_offline {
+                        if self.session_offline || self.session == SessionStatus::Guest {
                             self.save_alarm_offline(alarm, editing_id);
                             close = true;
                         } else {
@@ -1251,7 +1239,18 @@ impl UntamoApp {
                 if widgets::button(ui, p, "OK", ButtonVariant::Error, ButtonSize::Md).clicked() {
                     let id = alarm.id.clone();
                     self.delete_alarm.open = false;
-                    if self.session_offline {
+                    if self.session == SessionStatus::Guest {
+                        self.state.alarms.retain(|item| item.id != id);
+                        if self.ringing_alarm.as_deref() == Some(id.as_str()) {
+                            self.stop_audio();
+                            self.ringing_alarm = None;
+                            self.ring_started_at = None;
+                            self.ring_start_angles = None;
+                            self.task = TaskUi::default();
+                        }
+                        self.save();
+                        self.notify(ToastKind::Success, "Alarm", "Alarm removed");
+                    } else if self.session_offline {
                         self.notify(
                             ToastKind::Warning,
                             "Offline",

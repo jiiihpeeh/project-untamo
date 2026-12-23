@@ -1338,7 +1338,7 @@ impl Store {
                     BACKGROUND_REFRESHING.with(|flag| flag.set(false));
                 });
             }
-            SessionStatus::Validating | SessionStatus::Activate => {}
+            SessionStatus::Validating | SessionStatus::Activate | SessionStatus::Guest => {}
         }
     }
 

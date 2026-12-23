@@ -13,7 +13,7 @@ pub(crate) fn next_alarm_json(state_json: &str, now: DateTime<Local>) -> String 
     let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
         return String::new();
     };
-    if state.token.is_empty() {
+    if state.token.is_empty() && !state.guest {
         return String::new();
     }
     let Some(current_device) = state.current_device.as_ref() else {
@@ -60,7 +60,7 @@ pub(crate) fn next_reminder_json(state_json: &str, now_ms: i64) -> String {
     let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
         return String::new();
     };
-    if state.token.is_empty() {
+    if state.token.is_empty() && !state.guest {
         return String::new();
     }
     let Some(reminder) =
@@ -83,7 +83,7 @@ pub(crate) fn reminder_due(state_json: &str, timer_id: &str, now_ms: i64) -> boo
     let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
         return false;
     };
-    if state.token.is_empty() {
+    if state.token.is_empty() && !state.guest {
         return false;
     }
     state.timers.iter().any(|timer| {
@@ -153,6 +153,8 @@ mod tests {
         let mut logged_out = state_with_alarm(true, vec!["dev-phone"]);
         logged_out.token.clear();
         assert!(next_alarm_json(&serde_json::to_string(&logged_out).unwrap(), now).is_empty());
+        logged_out.guest = true;
+        assert!(!next_alarm_json(&serde_json::to_string(&logged_out).unwrap(), now).is_empty());
     }
 
     #[test]

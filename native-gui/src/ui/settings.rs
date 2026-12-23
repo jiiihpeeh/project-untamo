@@ -184,6 +184,28 @@ impl UntamoApp {
                 }
             },
             |ui| {
+                if self.session == untamo_core::models::SessionStatus::Guest {
+                    setting_row(ui, p, dialog_size, "Account", |ui| {
+                        ui.label(
+                            RichText::new("Local only - sign in to sync")
+                                .font(theme::regular_font(12.0))
+                                .color(p.muted_text()),
+                        );
+                        if widgets::button(
+                            ui,
+                            p,
+                            "Sign in",
+                            ButtonVariant::Primary,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            self.session = untamo_core::models::SessionStatus::NotValid;
+                            self.settings.show = false;
+                            self.redirect(crate::ui::state::Route::Login);
+                        }
+                    });
+                }
                 setting_row(ui, p, dialog_size, "Color Mode", |ui| {
                     let current = self.state.theme;
                     if let Some(mode) = widgets::radio_group(
@@ -371,7 +393,9 @@ impl UntamoApp {
                 {
                     self.show_android_permission_section(ui, p, dialog_size);
                 }
-                if crate::platform::push_supported() {
+                if crate::platform::push_supported()
+                    && self.session == untamo_core::models::SessionStatus::Valid
+                {
                     self.show_push_settings_section(ui, p);
                 }
 
@@ -1483,13 +1507,16 @@ impl UntamoApp {
                     if widgets::button(ui, p, "OK", ButtonVariant::Error, ButtonSize::Md).clicked()
                     {
                         self.user_menu.show_clear_settings = false;
-                        self.spawn_logout_ui();
+                        if self.session != untamo_core::models::SessionStatus::Guest {
+                            self.spawn_logout_ui();
+                        }
                         self.stop_ws();
                         self.reset_push_on_session_end();
                         self.state = untamo_core::PersistedState::default();
                         self.api = untamo_core::ApiClient::new(self.state.address.clone());
                         self.session = SessionStatus::NotValid;
                         self.session_offline = false;
+                        self.guest_import_in_flight = false;
                         self.settings.show = false;
                         self.route = Route::Login;
                         self.history.clear();

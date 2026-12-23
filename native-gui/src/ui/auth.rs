@@ -136,10 +136,33 @@ impl UntamoApp {
                     },
                 );
 
+                ui.add_space(12.0);
+                let guest_label = if self.state.guest {
+                    "Continue with local data"
+                } else {
+                    "Continue without account"
+                };
+                if widgets::button_full(
+                    ui,
+                    p,
+                    guest_label,
+                    if p.light {
+                        ButtonVariant::Neutral
+                    } else {
+                        ButtonVariant::Default
+                    },
+                    ButtonSize::Md,
+                    form_width,
+                )
+                .clicked()
+                {
+                    self.enter_guest_mode();
+                }
+
                 // Centred action group below the form, mirroring the
                 // reference flex column: Forgot/Reset on one spread row,
                 // then the stretched resend-activation button.
-                ui.add_space(50.0);
+                ui.add_space(28.0);
                 let forgot_label = "Forgot Password?";
                 let reset_label = "Reset Password";
                 let resend_label = "Didn't receive an activation email?";

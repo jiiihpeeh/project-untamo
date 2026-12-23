@@ -26,7 +26,7 @@ impl UntamoApp {
             return;
         }
         if self.route != Route::Alarms
-            || self.session != SessionStatus::Valid
+            || !matches!(self.session, SessionStatus::Valid | SessionStatus::Guest)
             || self.state.current_device.is_none()
         {
             self.alarm_pop = false;

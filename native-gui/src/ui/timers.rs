@@ -63,7 +63,22 @@ fn centered_row(ui: &mut Ui, total_width: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 impl UntamoApp {
-    pub(crate) fn spawn_create_timer(&mut self, timer: Timer) {
+    pub(crate) fn spawn_create_timer(&mut self, mut timer: Timer) {
+        if self.session == SessionStatus::Guest {
+            if timer.id.is_empty() {
+                timer.id = format!("{}GUEST", untamo_core::state::generate_fingerprint());
+            }
+            if timer.devices.is_empty()
+                && let Some(device_id) = self.state.current_device.clone()
+            {
+                timer.devices.push(device_id);
+            }
+            timer.updated = Local::now().timestamp_millis();
+            self.state.timers.push(timer);
+            self.save();
+            self.notify(ToastKind::Success, "Timer", "Timer saved on this device");
+            return;
+        }
         let api = self.api.clone();
         let events = self.events.clone();
         self.runtime.spawn(async move {
@@ -72,7 +87,22 @@ impl UntamoApp {
         });
     }
 
-    pub(crate) fn spawn_update_timer(&mut self, timer: Timer) {
+    pub(crate) fn spawn_update_timer(&mut self, mut timer: Timer) {
+        if self.session == SessionStatus::Guest {
+            timer.updated = Local::now().timestamp_millis();
+            if let Some(existing) = self
+                .state
+                .timers
+                .iter_mut()
+                .find(|item| item.id == timer.id)
+            {
+                *existing = timer;
+            } else {
+                self.state.timers.push(timer);
+            }
+            self.save();
+            return;
+        }
         let api = self.api.clone();
         let events = self.events.clone();
         self.runtime.spawn(async move {
@@ -82,6 +112,16 @@ impl UntamoApp {
     }
 
     pub(crate) fn spawn_delete_timer(&mut self, id: String) {
+        if self.session == SessionStatus::Guest {
+            self.state.timers.retain(|timer| timer.id != id);
+            self.finished_timers.retain(|timer| timer.id != id);
+            if self.finished_timers.is_empty() {
+                self.stop_audio();
+            }
+            self.save();
+            self.notify(ToastKind::Success, "Timer", "Timer deleted");
+            return;
+        }
         let api = self.api.clone();
         let events = self.events.clone();
         self.runtime.spawn(async move {
@@ -298,7 +338,7 @@ impl UntamoApp {
     }
 
     pub(crate) fn page_stopwatch(&mut self, ui: &mut Ui, p: &Palette) {
-        if self.session != SessionStatus::Valid {
+        if !matches!(self.session, SessionStatus::Valid | SessionStatus::Guest) {
             return;
         }
         let width = ui.available_width().min(720.0);
@@ -802,7 +842,7 @@ impl UntamoApp {
     }
 
     pub(crate) fn page_timers(&mut self, ui: &mut Ui, p: &Palette) {
-        if self.session != SessionStatus::Valid {
+        if !matches!(self.session, SessionStatus::Valid | SessionStatus::Guest) {
             return;
         }
         let width = ui.available_width().min(720.0);
