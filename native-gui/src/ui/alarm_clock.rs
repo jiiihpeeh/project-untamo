@@ -25,6 +25,14 @@ const SVG_H: f32 = 303.61;
 pub(crate) const RING_PERIOD: f32 = 0.9;
 pub(crate) const HELLO_PERIOD: f32 = 2.0;
 
+/// Ring clang waveform asymmetry: adds a small even harmonic so the forward
+/// strike is punchier than the return stroke.
+const RING_CLANG_ASYMMETRY: f32 = 0.18;
+/// Phase lag (radians on the two-beat wave) for the grounded legs and the
+/// recoiling bell-holder arc, giving the body a spring-mounted feel.
+const RING_LEG_PHASE_LAG: f32 = 0.18;
+const RING_HOLDER_PHASE_LAG: f32 = 0.12;
+
 /// Pivot points in SVG user units (see `docs/ALARM_CLOCK_ANIMATION_TODO.md`).
 const ROOT_PIVOT: (f32, f32) = (111.31, 294.0);
 const HAND_PIVOT: (f32, f32) = (111.31, 187.67);
@@ -232,7 +240,11 @@ fn mount_pose(
     attach: (f32, f32),
     base: (f32, f32),
 ) -> PartPose {
-    if bell_rotate_deg == 0.0 {
+    if !bell_rotate_deg.is_finite() || bell_rotate_deg == 0.0 {
+        return PartPose::IDENTITY;
+    }
+    let vy = attach.1 - base.1; // negative: top is above the base
+    if vy.abs() < 1e-4 {
         return PartPose::IDENTITY;
     }
     let (sin, cos) = bell_rotate_deg.to_radians().sin_cos();
@@ -242,14 +254,19 @@ fn mount_pose(
         bell_pivot.0 + rx * cos - ry * sin,
         bell_pivot.1 + rx * sin + ry * cos,
     );
-    let delta_x = (moved.0 - attach.0) * MOUNT_FLEX;
-    let delta_y = (moved.1 - attach.1) * MOUNT_FLEX;
-    let vx = attach.0 - base.0;
-    let vy = attach.1 - base.1; // negative: top is above the base
-    let scale_y = (vy + delta_y) / vy;
+    let flex = MOUNT_FLEX.clamp(0.0, 1.0);
+    let delta_x = (moved.0 - attach.0) * flex;
+    let delta_y = (moved.1 - attach.1) * flex;
+    let scale_y = ((vy + delta_y) / vy).clamp(0.25, 4.0);
     let scaled_dy = vy * scale_y;
-    let _ = vx;
-    let skew_x_deg = (delta_x / scaled_dy).atan().to_degrees();
+    let skew_x_deg = if scaled_dy.abs() > 1e-4 {
+        (delta_x / scaled_dy).atan().to_degrees()
+    } else {
+        0.0
+    };
+    if !scale_y.is_finite() || !skew_x_deg.is_finite() {
+        return PartPose::IDENTITY;
+    }
     PartPose {
         rotate_deg: 0.0,
         translate: (0.0, 0.0),
@@ -305,7 +322,8 @@ pub(crate) fn pose_with_ring_start(
         ClockMode::Ring => {
             let tau = elapsed / RING_PERIOD;
             let one = (tau * std::f32::consts::TAU).sin();
-            let two_sin = (tau * 2.0 * std::f32::consts::TAU).sin();
+            let two_phase = tau * 2.0 * std::f32::consts::TAU;
+            let two_sin = two_phase.sin();
             out.root = PartPose {
                 rotate_deg: 1.5 * one,
                 translate: (0.0, -2.5 * one.abs()),
@@ -314,7 +332,9 @@ pub(crate) fn pose_with_ring_start(
             };
             // 18 deg stays well short of the bell collision boundary (~25.5 deg);
             // the holder arc only recoils upward so it stays above the bells.
-            out.parts[LAYER_CLANG].rotate_deg = -18.0 * two_sin;
+            let clang_wave =
+                two_sin + RING_CLANG_ASYMMETRY * (two_phase * 2.0).sin();
+            out.parts[LAYER_CLANG].rotate_deg = -18.0 * clang_wave;
             // Both bells tilt with the striker direction: the struck bell
             // opens outward while the opposite one tilts inward, so the clang
             // never sweeps into the right bell.
@@ -333,9 +353,11 @@ pub(crate) fn pose_with_ring_start(
                 BELL_RIGHT_MOUNT_ATTACH,
                 BELL_RIGHT_MOUNT_BASE,
             );
-            out.parts[LAYER_BELL_HOLDER].translate = (0.0, -1.2 * two_sin.abs());
-            out.parts[LAYER_LEG_LEFT].rotate_deg = -5.0 * two_sin;
-            out.parts[LAYER_LEG_RIGHT].rotate_deg = 5.0 * two_sin;
+            let holder_wave = (two_phase - RING_HOLDER_PHASE_LAG).sin();
+            out.parts[LAYER_BELL_HOLDER].translate = (0.0, -1.2 * holder_wave.abs());
+            let leg_wave = (two_phase - RING_LEG_PHASE_LAG).sin();
+            out.parts[LAYER_LEG_LEFT].rotate_deg = -5.0 * leg_wave;
+            out.parts[LAYER_LEG_RIGHT].rotate_deg = 5.0 * leg_wave;
             // Hands start on a random wrong time (or the set alarm time when no
             // explicit start was supplied), perform the hesitant overshoot/settle
             // choreography to the current time over HAND_SEEK_SECS, then track it
@@ -366,12 +388,13 @@ pub(crate) fn pose_with_ring_start(
             let six = u * 6.0 * std::f32::consts::PI;
             let w4 = four.sin();
             let w6 = six.sin();
-            let hop = -4.0 * env * (u * 2.0 * std::f32::consts::PI).sin().abs();
-            let squash = env * w4;
+            let wobble = env * w4;
+            // One soft env-shaped bounce instead of a two-cycle root jitter.
+            let hop = -4.0 * env;
             out.root = PartPose {
-                rotate_deg: 2.0 * squash,
+                rotate_deg: 2.0 * env,
                 translate: (0.0, hop),
-                scale: (1.0 + 0.02 * squash, 1.0 - 0.02 * squash),
+                scale: (1.0 + 0.02 * env, 1.0 - 0.02 * env),
                 skew_x_deg: 0.0,
             };
             out.parts[LAYER_CLANG].rotate_deg = -14.0 * env * w6;
@@ -396,7 +419,7 @@ pub(crate) fn pose_with_ring_start(
             out.parts[LAYER_LEG_RIGHT].rotate_deg = 5.5 * env * w4;
             let ease = 1.0 - (1.0 - u).powi(3);
             let (hour_base, minute_base) = base_hand_angles(alarm_time);
-            out.parts[LAYER_HOUR_HAND].rotate_deg = hour_base + 9.0 * squash;
+            out.parts[LAYER_HOUR_HAND].rotate_deg = hour_base + 9.0 * wobble;
             out.parts[LAYER_MINUTE_HAND].rotate_deg = minute_base + 360.0 * ease;
         }
     }
@@ -424,10 +447,7 @@ struct ClockRig {
 }
 
 fn cache_id(slot: ClockSlot) -> Id {
-    match slot {
-        ClockSlot::Header => Id::unique("untamo-alarm-clock-rig-header"),
-        ClockSlot::Ringing => Id::unique("untamo-alarm-clock-rig-ringing"),
-    }
+    Id::new(("untamo-alarm-clock-rig", slot))
 }
 
 fn rig_for(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockRig> {
@@ -624,13 +644,17 @@ fn apply_part_transform(point: (f32, f32), pivot: (f32, f32), part: PartPose) ->
     )
 }
 
-/// Returns the byte range of a self-closing element (`<... id="id" .../>`).
-fn find_self_closing(svg: &str, id: &str) -> Option<(usize, usize)> {
+/// Returns the next tag range in `svg`, skipping comments.
+fn next_tag(svg: &str, from: usize) -> Option<(usize, usize)> {
     let bytes = svg.as_bytes();
-    let mut i = 0;
+    let mut i = from;
     while i < bytes.len() {
         if bytes[i] != b'<' {
             i += 1;
+            continue;
+        }
+        if svg[i..].starts_with("<!--") {
+            i += 4 + svg[i + 4..].find("-->")? + 3;
             continue;
         }
         let mut j = i;
@@ -651,12 +675,43 @@ fn find_self_closing(svg: &str, id: &str) -> Option<(usize, usize)> {
         if j >= bytes.len() {
             return None;
         }
-        let tag_end = j + 1;
-        let tag = &svg[i..tag_end];
-        if tag.ends_with("/>") && tag_id(tag) == Some(id) {
-            return Some((i, tag_end));
+        return Some((i, j + 1));
+    }
+    None
+}
+
+/// Returns the byte range of the first element with `id`, including its
+/// children for non-self-closing elements.
+fn find_element_range(svg: &str, id: &str) -> Option<(usize, usize)> {
+    let mut cursor = 0;
+    while let Some((start, end)) = next_tag(svg, cursor) {
+        let tag = &svg[start..end];
+        let closing = tag.starts_with("</");
+        let special = tag.starts_with("<?") || tag.starts_with("<!");
+        if !closing && !special && tag_id(tag) == Some(id) {
+            if tag.ends_with("/>") {
+                return Some((start, end));
+            }
+            let mut depth = 1usize;
+            let mut scan = end;
+            while let Some((inner_start, inner_end)) = next_tag(svg, scan) {
+                let inner = &svg[inner_start..inner_end];
+                if inner.starts_with("</") {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((start, inner_end));
+                    }
+                } else if !inner.starts_with("<?")
+                    && !inner.starts_with("<!")
+                    && !inner.ends_with("/>")
+                {
+                    depth += 1;
+                }
+                scan = inner_end;
+            }
+            return None;
         }
-        i = tag_end;
+        cursor = end;
     }
     None
 }
@@ -665,34 +720,51 @@ fn find_self_closing(svg: &str, id: &str) -> Option<(usize, usize)> {
 /// Hoist them to top-level synthetic groups so they can be transformed
 /// independently while keeping their original base placement and z-order.
 fn hoist_bell_mounts(svg: &str) -> Option<String> {
-    let (right_start, right_end) = find_self_closing(svg, "rect11611")?;
-    let (left_start, left_end) = find_self_closing(svg, "rect3855")?;
+    let (right_start, right_end) = find_element_range(svg, "rect11611")?;
+    let (left_start, left_end) = find_element_range(svg, "rect3855")?;
     let right_rect = &svg[right_start..right_end];
     let left_rect = &svg[left_start..left_end];
 
-    let mut without = String::with_capacity(svg.len());
-    let (first, first_rect, second, second_rect) = if right_start < left_start {
-        ((right_start, right_end), right_rect, (left_start, left_end), left_rect)
+    let (first, second) = if right_start < left_start {
+        ((right_start, right_end), (left_start, left_end))
     } else {
-        ((left_start, left_end), left_rect, (right_start, right_end), right_rect)
+        ((left_start, left_end), (right_start, right_end))
     };
+    let mut without = String::with_capacity(svg.len());
     without.push_str(&svg[..first.0]);
     without.push_str(&svg[first.1..second.0]);
     without.push_str(&svg[second.1..]);
-    let _ = (first_rect, second_rect, right_rect, left_rect);
+    if find_element_range(&without, "rect11611").is_some()
+        || find_element_range(&without, "rect3855").is_some()
+    {
+        return None;
+    }
 
-    let right_anchor = without.find("id=\"bell_right\"")?;
-    let right_insert = without[..right_anchor].rfind("<g")?;
+    let (right_insert, _) = find_element_range(&without, "bell_right")?;
+    let (left_insert, _) = find_element_range(&without, "leg_right")?;
     let right_mount = format!(
         "<g id=\"bell_right_mount\"><g transform=\"translate(23.429 -147.99)\">{right_rect}</g></g>\n  "
     );
-    without.insert_str(right_insert, &right_mount);
-
-    let left_anchor = without.find("id=\"leg_right\"")?;
-    let left_insert = without[..left_anchor].rfind("<path")?;
     let left_mount = format!("<g id=\"bell_left_mount\">{left_rect}</g>\n  ");
-    without.insert_str(left_insert, &left_mount);
-    Some(without)
+    let mut insertions = [
+        (right_insert, right_mount.as_str()),
+        (left_insert, left_mount.as_str()),
+    ];
+    insertions.sort_by_key(|(position, _)| *position);
+    let mut out = String::with_capacity(without.len() + right_mount.len() + left_mount.len());
+    let mut cursor = 0;
+    for (position, markup) in insertions {
+        out.push_str(&without[cursor..position]);
+        out.push_str(markup);
+        cursor = position;
+    }
+    out.push_str(&without[cursor..]);
+    if find_element_range(&out, "bell_right_mount").is_none()
+        || find_element_range(&out, "bell_left_mount").is_none()
+    {
+        return None;
+    }
+    Some(out)
 }
 
 /// Splits the clock SVG into its `<defs>` block and top-level element markup
@@ -809,9 +881,9 @@ mod tests {
         );
         // Tight cropping keeps the rig close to one full-canvas raster instead
         // of one full canvas per part.
-        let full_canvas_bytes = (SVG_W * (1024.0 / SVG_H)).ceil() as usize
-            * (SVG_H * (1024.0 / SVG_H)).ceil() as usize
-            * 4;
+        let full_canvas_w = (SVG_W * (1024.0 / SVG_H)).ceil() as usize;
+        let full_canvas_h = (SVG_H * (1024.0 / SVG_H)).ceil() as usize;
+        let full_canvas_bytes = full_canvas_w * full_canvas_h * 4;
         assert!(
             large.pixel_bytes < full_canvas_bytes * 2,
             "rig textures are not tight-cropped: {} vs full canvas {}",
@@ -820,6 +892,23 @@ mod tests {
         );
         let small = build_rig(&ctx, ClockSlot::Header, 128).expect("small rig");
         assert!(small.pixel_bytes < large.pixel_bytes / 16);
+    }
+
+    #[test]
+    fn ring_strike_is_asymmetric_and_limbs_lag() {
+        // At 1/16 and 3/16 of the loop the clang should have different
+        // magnitudes because of the even-harmonic asymmetry.
+        let early = pose(ClockMode::Ring, RING_PERIOD * 0.0625, None);
+        let late = pose(ClockMode::Ring, RING_PERIOD * 0.1875, None);
+        let early_clang = early.part(LAYER_CLANG).rotate_deg.abs();
+        let late_clang = late.part(LAYER_CLANG).rotate_deg.abs();
+        assert!(early_clang > late_clang + 4.0);
+        // Leg/holder phase lag keeps them slightly off the bell peak while
+        // remaining finite and periodic.
+        let peak = pose(ClockMode::Ring, RING_PERIOD * 0.125, None);
+        assert!(peak.part(LAYER_LEG_LEFT).rotate_deg.abs() > 4.0);
+        assert!(peak.part(LAYER_LEG_LEFT).rotate_deg.abs() < 5.0);
+        assert!(peak.part(LAYER_BELL_HOLDER).translate.1 < -1.0);
     }
 
     #[test]
@@ -915,6 +1004,32 @@ mod tests {
                 assert!(elements.contains_key(id), "missing layer part {id}");
             }
         }
+        assert_eq!(prepared.matches("id=\"rect11611\"").count(), 1);
+        assert_eq!(prepared.matches("id=\"rect3855\"").count(), 1);
+        assert_eq!(prepared.matches("id=\"bell_right_mount\"").count(), 1);
+        assert_eq!(prepared.matches("id=\"bell_left_mount\"").count(), 1);
+    }
+
+    #[test]
+    fn cache_ids_are_stable_per_slot() {
+        assert_eq!(cache_id(ClockSlot::Header), cache_id(ClockSlot::Header));
+        assert_eq!(cache_id(ClockSlot::Ringing), cache_id(ClockSlot::Ringing));
+        assert_ne!(cache_id(ClockSlot::Header), cache_id(ClockSlot::Ringing));
+    }
+
+    #[test]
+    fn mount_pose_guards_degenerate_geometry() {
+        let zero_height = mount_pose(30.0, (0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
+        assert_eq!(zero_height, PartPose::IDENTITY);
+        let nan = mount_pose(f32::NAN, BELL_LEFT_PIVOT, BELL_LEFT_MOUNT_ATTACH, BELL_LEFT_MOUNT_BASE);
+        assert_eq!(nan, PartPose::IDENTITY);
+        let extreme = mount_pose(
+            170.0,
+            BELL_LEFT_PIVOT,
+            BELL_LEFT_MOUNT_ATTACH,
+            BELL_LEFT_MOUNT_BASE,
+        );
+        assert!(extreme.scale.1.is_finite() && extreme.skew_x_deg.is_finite());
     }
 
     #[test]
@@ -1026,6 +1141,78 @@ mod tests {
         );
         assert!(close(settled.part(LAYER_HOUR_HAND).rotate_deg, wall.0));
         assert!(close(settled.part(LAYER_MINUTE_HAND).rotate_deg, wall.1));
+    }
+
+    #[test]
+    fn ring_hands_handoff_and_loop_boundaries_are_continuous() {
+        let alarm = Some((7, 30));
+        let wall = (231.0, 188.0);
+        let start = (40.0, 310.0);
+        let eps = 1e-3;
+        let before = pose_with_ring_start(
+            ClockMode::Ring,
+            HAND_SEEK_SECS - eps,
+            alarm,
+            Some(wall),
+            Some(start),
+        );
+        let at = pose_with_ring_start(
+            ClockMode::Ring,
+            HAND_SEEK_SECS,
+            alarm,
+            Some(wall),
+            Some(start),
+        );
+        let after = pose_with_ring_start(
+            ClockMode::Ring,
+            HAND_SEEK_SECS + eps,
+            alarm,
+            Some(wall),
+            Some(start),
+        );
+        for layer in [LAYER_HOUR_HAND, LAYER_MINUTE_HAND] {
+            assert!(close_angle(
+                before.part(layer).rotate_deg,
+                at.part(layer).rotate_deg
+            ));
+            assert!(close_angle(
+                at.part(layer).rotate_deg,
+                after.part(layer).rotate_deg
+            ));
+        }
+
+        let loop_eps = 1e-6;
+        let loop_before = pose_with_ring_start(
+            ClockMode::Ring,
+            RING_PERIOD - loop_eps,
+            alarm,
+            Some(wall),
+            Some(start),
+        );
+        let loop_after = pose_with_ring_start(
+            ClockMode::Ring,
+            RING_PERIOD + loop_eps,
+            alarm,
+            Some(wall),
+            Some(start),
+        );
+        for layer in [
+            LAYER_CLANG,
+            LAYER_BELL_LEFT,
+            LAYER_BELL_RIGHT,
+            LAYER_BELL_HOLDER,
+            LAYER_LEG_LEFT,
+            LAYER_LEG_RIGHT,
+            LAYER_HOUR_HAND,
+            LAYER_MINUTE_HAND,
+        ] {
+            let a = loop_before.part(layer).rotate_deg;
+            let b = loop_after.part(layer).rotate_deg;
+            assert!(
+                (a - b).abs() < 0.01,
+                "loop discontinuity on layer {layer}: {a} -> {b}"
+            );
+        }
     }
 
     #[test]

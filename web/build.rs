@@ -143,12 +143,17 @@ fn collapse_tag_whitespace(markup: &str) -> String {
     out
 }
 
-fn find_self_closing(svg: &str, id: &str) -> Option<(usize, usize)> {
+/// Returns the next tag range in `svg`, skipping comments.
+fn next_tag(svg: &str, from: usize) -> Option<(usize, usize)> {
     let bytes = svg.as_bytes();
-    let mut i = 0;
+    let mut i = from;
     while i < bytes.len() {
         if bytes[i] != b'<' {
             i += 1;
+            continue;
+        }
+        if svg[i..].starts_with("<!--") {
+            i += 4 + svg[i + 4..].find("-->")? + 3;
             continue;
         }
         let mut j = i;
@@ -169,19 +174,53 @@ fn find_self_closing(svg: &str, id: &str) -> Option<(usize, usize)> {
         if j >= bytes.len() {
             return None;
         }
-        let tag_end = j + 1;
-        let tag = &svg[i..tag_end];
-        if tag.ends_with("/>") && tag_id(tag) == Some(id) {
-            return Some((i, tag_end));
-        }
-        i = tag_end;
+        return Some((i, j + 1));
     }
     None
 }
 
+/// Returns the byte range of the first element with `id`, including its
+/// children for non-self-closing elements.
+fn find_element_range(svg: &str, id: &str) -> Option<(usize, usize)> {
+    let mut cursor = 0;
+    while let Some((start, end)) = next_tag(svg, cursor) {
+        let tag = &svg[start..end];
+        let closing = tag.starts_with("</");
+        let special = tag.starts_with("<?") || tag.starts_with("<!");
+        if !closing && !special && tag_id(tag) == Some(id) {
+            if tag.ends_with("/>") {
+                return Some((start, end));
+            }
+            let mut depth = 1usize;
+            let mut scan = end;
+            while let Some((inner_start, inner_end)) = next_tag(svg, scan) {
+                let inner = &svg[inner_start..inner_end];
+                if inner.starts_with("</") {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((start, inner_end));
+                    }
+                } else if !inner.starts_with("<?")
+                    && !inner.starts_with("<!")
+                    && !inner.ends_with("/>")
+                {
+                    depth += 1;
+                }
+                scan = inner_end;
+            }
+            return None;
+        }
+        cursor = end;
+    }
+    None
+}
+
+/// The mounting stubs are rects inside the bell groups in the source SVG.
+/// Hoist them to top-level synthetic groups so they can be transformed
+/// independently while keeping their original base placement and z-order.
 fn hoist_bell_mounts(svg: &str) -> Option<String> {
-    let (right_start, right_end) = find_self_closing(svg, "rect11611")?;
-    let (left_start, left_end) = find_self_closing(svg, "rect3855")?;
+    let (right_start, right_end) = find_element_range(svg, "rect11611")?;
+    let (left_start, left_end) = find_element_range(svg, "rect3855")?;
     let right_rect = &svg[right_start..right_end];
     let left_rect = &svg[left_start..left_end];
 
@@ -194,19 +233,37 @@ fn hoist_bell_mounts(svg: &str) -> Option<String> {
     without.push_str(&svg[..first.0]);
     without.push_str(&svg[first.1..second.0]);
     without.push_str(&svg[second.1..]);
+    if find_element_range(&without, "rect11611").is_some()
+        || find_element_range(&without, "rect3855").is_some()
+    {
+        return None;
+    }
 
-    let right_anchor = without.find("id=\"bell_right\"")?;
-    let right_insert = without[..right_anchor].rfind("<g")?;
+    let (right_insert, _) = find_element_range(&without, "bell_right")?;
+    let (left_insert, _) = find_element_range(&without, "leg_right")?;
     let right_mount = format!(
         "<g id=\"bell_right_mount\"><g transform=\"translate(23.429 -147.99)\">{right_rect}</g></g>\n  "
     );
-    without.insert_str(right_insert, &right_mount);
-
-    let left_anchor = without.find("id=\"leg_right\"")?;
-    let left_insert = without[..left_anchor].rfind("<path")?;
     let left_mount = format!("<g id=\"bell_left_mount\">{left_rect}</g>\n  ");
-    without.insert_str(left_insert, &left_mount);
-    Some(without)
+    let mut insertions = [
+        (right_insert, right_mount.as_str()),
+        (left_insert, left_mount.as_str()),
+    ];
+    insertions.sort_by_key(|(position, _)| *position);
+    let mut out = String::with_capacity(without.len() + right_mount.len() + left_mount.len());
+    let mut cursor = 0;
+    for (position, markup) in insertions {
+        out.push_str(&without[cursor..position]);
+        out.push_str(markup);
+        cursor = position;
+    }
+    out.push_str(&without[cursor..]);
+    if find_element_range(&out, "bell_right_mount").is_none()
+        || find_element_range(&out, "bell_left_mount").is_none()
+    {
+        return None;
+    }
+    Some(out)
 }
 
 fn tag_id(tag: &str) -> Option<&str> {

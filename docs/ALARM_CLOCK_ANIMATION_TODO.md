@@ -152,14 +152,14 @@ then kept as constants.
 | `face_background` | Clock face | Static |
 | `numbers` | Numerals 1–12 | Static |
 | `minute_grid` | Minute ticks | Static |
-| `bell_holder` | Connecting arc | Recoil upward `0 → 1.2` units (Ring) / `0 → 1.0` (Hello) on the bell beat; no downward tilt, so it stays above the bells like the original |
+| `bell_holder` | Connecting arc | Recoil upward `0 → 1.2` units (Ring, slightly phase-lagged behind the beat) / `0 → 1.0` (Hello); no downward tilt, so it stays above the bells like the original |
 | `frame` | Round body rim | Static; root body gets squash/stretch + hop |
 | `hourHand` | Hour hand | Rotate about center pivot ≈ `(111.3, 187.7)`; Ring starts at a random offset 1.8-4 hours from live time, runs the hesitant overshoot/settle choreography over 15 s, then tracks live wall-clock time (Hello keeps its wobble/spin) |
 | `minuteHand` | Minute hand | Rotate about center pivot ≈ `(111.3, 187.7)`; Ring starts at a random offset 25-30 minutes from live time, runs the hesitant overshoot/settle choreography over 15 s, then tracks live time continuously |
 | `nub` | Center cap | Top layer; static relative to pivot or tiny scale pulse |
 | `bell_left`, `bell_right` | Bells | Tilt together ±4° (Ring) / ±3° (Hello) about their mounting points: the struck bell opens outward while the opposite bell tilts inward, which also keeps the right bell clear of the forward clang swing |
 | `bell_left_mount`, `bell_right_mount` | Mounting stubs | Base edge fixed on the body rim (`60.82, 98.019` / `161.755, 98.023`); top edge follows half (`MOUNT_FLEX = 0.5`) of the bell's attachment displacement via vertical scale + horizontal shear, so it bends/twists softly from the bell end while the bottom stays rigid |
-| `clang` | Striker between bells | Swing ±18° (Ring) / ±14° (Hello) at 2× bell frequency; Ring amplitude stays below the ~25.5° bell-collision boundary so it never passes through a bell |
+| `clang` | Striker between bells | Swing up to ±18° (Ring, asymmetric even-harmonic waveform) / ±14° (Hello) at 2× bell frequency; Ring amplitude stays below the ~25.5° bell-collision boundary so it never passes through a bell |
 
 Static artwork can be rendered/drawn as one background layer; only the moving
 parts above need per-part sprites/transforms.
@@ -186,12 +186,15 @@ look the same. Pure arithmetic (`sin`/`cos` + fixed matrices), no allocations.
     using `scaleY` + `skewX` around the base (≈ `0.94` scale / `±7°` shear at
     the Ring peak), so the stub bends/twists gently from the bell end instead
     of moving rigidly.
-  - connecting arc (`bell_holder`): `translateY(-1.2 · |sin(4πτ)|)` — upward
-    recoil synced to the bell beat; it never tilts downward into the bells.
-  - clang: `-18° · sin(4πτ)`; at the peak this stays clear of the bell
+  - connecting arc (`bell_holder`): `translateY(-1.2 · |sin(4πτ - 0.12)|)` —
+    upward recoil slightly phase-lagged behind the bell beat; it never tilts
+    downward into the bells.
+  - clang: `-18° · (sin(4πτ) + 0.18 · sin(8πτ))`; the small even harmonic makes
+    the strike/recoil asymmetric. At its peak this stays clear of the bell
     silhouettes (collision starts around 25.5°), so the striker stops short
     of/contact with the bell instead of passing through it.
-  - legs: left `-5° · sin(4πτ)`, right `+5° · sin(4πτ)`.
+  - legs: left `-5° · sin(4πτ - 0.18)`, right `+5° · sin(4πτ - 0.18)` — a
+    short phase lag makes the legs feel grounded while the body bounces.
   - hands: when Ring begins, `random_ring_start` chooses random starting hand
     angles offset from the live angles in either direction: the minute hand
     is 25-30 minutes (150-180°) away and the hour hand is 1.8-4 hours
@@ -209,11 +212,13 @@ look the same. Pure arithmetic (`sin`/`cos` + fixed matrices), no allocations.
     `nub` on top at the pivot. (PlayAlarm passes ring elapsed time and live
     local angles; clock-test does the same from mode start, so pressing Ring
     demonstrates the random-start + 15 s seek-to-current animation.)
-- **Hello pose** (`τ = elapsed / T_hello`, envelope `e = sin(πτ)`): bells
-  `±3° · e · sin(6πτ)` (tilt together), mounting stubs follow via the same
-  base-fixed affine map, connecting arc upward lift `1.0 · |e · sin(6πτ)|`,
-  clang `∓14° · e · sin(6πτ)`, one small hop + squash, legs `±5.5°`, hour
-  hand wobble `±9°`, hands one eased full turn; rest at start/end.
+- **Hello pose** (`τ = elapsed / T_hello`, envelope `e = sin(πτ)`): root does
+  one soft env-shaped bounce (`translateY(-4·e)`, tilt `2°·e`, scale
+  `1 ± 0.02·e`); bells `±3° · e · sin(6πτ)` (tilt together), mounting stubs
+  follow via the same base-fixed affine map, connecting arc upward lift
+  `1.0 · |e · sin(6πτ)|`, clang `∓14° · e · sin(6πτ)`, legs `±5.5° · e · sin(4πτ)`,
+  hour hand wobble `±9° · e · sin(4πτ)`, hands one eased full turn; rest at
+  start/end.
 - **Reduced motion**: return the rest pose when disabled.
 
 ## Shared asset prep
