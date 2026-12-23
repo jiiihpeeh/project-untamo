@@ -142,28 +142,155 @@ omit them.
 ## Background sync / FCM setup
 
 Android **Settings → Background sync** is an opt-in, per-device switch that
-registers this app session with a self-hosted `autopush-rs` deployment through
-the backend's `/api/push/config` and `/api/push/subscription` endpoints. It is
-hidden on desktop, off by default, and never required for alarms: local exact
-alarms still ring from the on-device snapshot if push is unavailable.
+registers this app session with the backend's push bridge through
+`/api/push/config` and `/api/push/subscription`. It is hidden on desktop, off by
+default, and never required for alarms: local exact alarms still ring from the
+on-device snapshot if push is unavailable.
 
-1. Configure and run `backend` with `AUTOPUSH_ENABLED=true`, a public HTTPS
-   `AUTOPUSH_ENDPOINT_URL` pointing at the `backend` origin, `AUTOPUSH_APP_ID`,
-   VAPID key pair/subject, and `AUTOPUSH_FCM_CREDENTIALS` (a Google service
-   account JSON file path/raw JSON or autopush-rs-style credential map). In
-   this integrated mode `backend` itself serves the `/v1/fcm/{appId}/...`
-   registration API and sends FCM HTTP v1 data-only wake cues; it no longer
-   needs a separate autopush-rs stack. Leaving `AUTOPUSH_FCM_CREDENTIALS`
-   empty keeps the external autopush-rs client mode.
-2. Provide `android/app/google-services.json` for package `com.untamo.app`
-   (enable Cloud Messaging). The file is gitignored; do not commit real Firebase
-   credentials. For local builds without Firebase, copy the placeholder example:
-   ```bash
-   cp android/app/google-services.json.example android/app/google-services.json
-   ```
-   The placeholder has fake values, lets Gradle configure, and makes Settings
-   show an FCM-token error/unavailable state until replaced with real config.
-3. Build/install, log in, open Settings, and enable **Background sync**.
+The Android and backend push plumbing is already implemented. The local
+gitignored `android/app/google-services.json` currently contains the fake
+placeholder (`untamo-placeholder`), and push stays disabled until the steps
+below are completed with real Firebase credentials and backend settings.
+
+### 1. Firebase project and Android app
+
+1. Create or select a project in the Firebase Console.
+2. Add an Android app whose package name is exactly `com.untamo.app`. A SHA-1
+   fingerprint is not required for basic FCM.
+3. Ensure the **Firebase Cloud Messaging API (V1)** is enabled for the project.
+   The backend uses FCM HTTP v1 with a service account, not a legacy server key.
+4. Download the Android `google-services.json` and replace
+   `android/app/google-services.json`. This file is gitignored; never commit
+   real Firebase credentials. The checked-in
+   `android/app/google-services.json.example` is only a fake placeholder for
+   builds and tests without Firebase.
+5. In the same Firebase project, open **Project settings → Service accounts →
+   Generate new private key** and save the service-account JSON outside the
+   repository (for example `/etc/untamo/firebase-service-account.json`, mode
+   `0600`).
+
+`google-services.json` configures the Android client; the service-account JSON
+authenticates the backend. Both must belong to the same Firebase project.
+
+For local builds without Firebase, the placeholder can still be used:
+
+```bash
+cp android/app/google-services.json.example android/app/google-services.json
+```
+
+Gradle configures with the placeholder, but Settings reports FCM
+unavailable/error until it is replaced with real config.
+
+### 2. Generate VAPID keys
+
+The backend requires a stable VAPID P-256 key pair even when only Android FCM
+push is used. One option:
+
+```bash
+npx web-push generate-vapid-keys --json
+```
+
+Keep the generated public/private keys stable across restarts and store them
+with the backend secrets. Rotating VAPID keys invalidates existing browser
+subscriptions; Android devices must disable/re-enable Background sync to
+re-register through the bridge.
+
+### 3. Backend configuration
+
+Set these in `backend/.env` or the deployment environment (`deploy/.env` for the
+reference Compose/systemd deployments):
+
+```env
+APP_URL=https://alarm.example.com
+
+AUTOPUSH_ENABLED=true
+AUTOPUSH_ENDPOINT_URL=https://alarm.example.com
+AUTOPUSH_APP_ID=untamo
+AUTOPUSH_VAPID_PUBLIC_KEY=<publicKey>
+AUTOPUSH_VAPID_PRIVATE_KEY=<privateKey>
+AUTOPUSH_VAPID_SUBJECT=mailto:admin@example.com
+AUTOPUSH_PUSH_TTL_SECONDS=300
+
+AUTOPUSH_FCM_CREDENTIALS=/etc/untamo/firebase-service-account.json
+AUTOPUSH_FCM_BASE_URL=https://fcm.googleapis.com
+AUTOPUSH_FCM_REGISTRATION_TTL_DAYS=60
+```
+
+- `AUTOPUSH_ENDPOINT_URL` must be the backend's public HTTPS origin with no path,
+  query, or fragment. In this integrated mode the backend itself serves
+  `/v1/fcm/{appId}/...` and `/wpush/v2/...`, so the reverse proxy/TLS endpoint
+  must route those paths to the backend. Leaving `AUTOPUSH_FCM_CREDENTIALS`
+  empty instead keeps the external autopush-rs client mode.
+- For local/emulator testing, expose the backend through an HTTPS tunnel
+  (`cloudflared`, `ngrok`, etc.) and use that origin. `http://10.0.2.2:3001` can
+  be used for local API login but is not a valid `AUTOPUSH_ENDPOINT_URL`.
+- `AUTOPUSH_FCM_CREDENTIALS` accepts a JSON file path, raw service-account JSON,
+  or an autopush-style app-id map:
+
+  ```env
+  AUTOPUSH_FCM_CREDENTIALS={"untamo":{"project_id":"your-project-id","credential":"/path/to/service-account.json"}}
+  ```
+
+  The `AUTOEND__FCM__SERVER_CREDENTIALS` alias is also accepted.
+- In Docker, mount the service-account JSON read-only into the container and
+  point `AUTOPUSH_FCM_CREDENTIALS` at the in-container path.
+- The backend needs outbound HTTPS access to `oauth2.googleapis.com` and
+  `fcm.googleapis.com`.
+- Do not commit `.env`, `google-services.json`, the service-account JSON, or
+  VAPID private keys. Keep the service-account file mode `0600`.
+
+Restart the backend and check its logs for configuration errors (the backend
+logs `autopush push disabled: invalid configuration` and serves
+`enabled: false` if validation fails). A logged-in `GET /api/push/config`
+should return `enabled: true` plus `endpointBase`, `appId`, and
+`vapidPublicKey`; server credentials are never exposed.
+
+### 4. Build, install, and enable
+
+Because `google-services.json` is packaged into the APK, rebuild and reinstall
+after replacing it:
+
+```bash
+./android/build.sh          # debug
+# or
+PROFILE=release ./android/build.sh
+```
+
+Use a physical device or emulator image with Google Play services (for example
+a **Google APIs** or **Google Play** AVD, not a plain AOSP image).
+
+1. Sign in against the public HTTPS backend.
+2. Open **Settings → Background sync**; it should show **Off**.
+3. Tap **Turn On**. The app obtains an FCM token, registers with
+   `/v1/fcm/untamo/registration`, saves the backend subscription, and shows
+   **On**.
+
+If the status is **Unavailable**, the server reports push disabled/invalid or
+Google Play services/Firebase is not configured for the build. If it shows
+**Error**, read the message in Settings and inspect `UntamoPush` logcat output:
+
+```bash
+adb logcat -s UntamoPush
+```
+
+### 5. Verify delivery
+
+- Owner `GET /admin/push-status` (using the `token` and `adminToken` headers)
+  should report `enabled: true`, `integratedFcm: true`, and `configErrors: 0`.
+  After one device enables Background sync, `bridgeUsers`/`bridgeChannels` and
+  `subscriptions` should increment; after a wake-up delivery,
+  `deliverySuccesses` advances.
+- Trigger a test by changing an alarm, timer, or other synced state from a
+  **different session/device**. The backend excludes the originating session,
+  so edits made on the same Android session do not push back to it.
+- Keep the Android app backgrounded but not force-stopped. Android delivers the
+  data-only wake cue to `PushFirebaseMessagingService`, which schedules
+  `untamo-push-sync`; the snapshot updates and Settings shows the last synced
+  time.
+- Local alarms still ring from the on-device snapshot without push.
+  Force-stopping the app prevents FCM delivery until it is reopened, and
+  Doze/battery optimization can delay normal-priority wake cues; allow
+  unrestricted battery for the app if timely pushes are needed.
 
 How it works:
 

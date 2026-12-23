@@ -128,7 +128,10 @@ restore a backup taken with the matching or newer schema before downgrading.
 
 ## Push and VAPID rotation
 
-Enable push only when you have a public HTTPS origin and credentials:
+Enable push only when you have a public HTTPS origin and credentials. See
+[`../android/README.md#background-sync--fcm-setup`](../android/README.md#background-sync--fcm-setup)
+for the full Firebase, service-account, Android build, verification, and
+troubleshooting checklist.
 
 - Android FCM bridge: set `AUTOPUSH_ENABLED=true`, `AUTOPUSH_ENDPOINT_URL` to
   the public backend origin, `AUTOPUSH_APP_ID`, VAPID key pair/subject, and

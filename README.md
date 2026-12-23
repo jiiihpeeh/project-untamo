@@ -164,7 +164,9 @@ in one run with `./android/build.sh` (debug) or `PROFILE=release ./android/build
 (release), or pass specific ABIs such as `x86_64`. See
 [`android/README.md`](android/README.md) for signing, versioning, ABI splits, and
 output paths. Real FCM needs a real `google-services.json` and Firebase/autopush
-credentials; device smoke tests plus remaining polish items are tracked in
+credentials; see [`android/README.md#background-sync--fcm-setup`](android/README.md#background-sync--fcm-setup)
+for the operational setup checklist. Device smoke tests plus remaining polish
+items are tracked in
 [`docs/EGUI_AND_ANDROID_TODO.md`](docs/EGUI_AND_ANDROID_TODO.md).
 
 ## One-command logged-in test environment
