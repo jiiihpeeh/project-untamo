@@ -33,6 +33,9 @@ const BELL_LEFT_MOUNT_BASE: (f32, f32) = (60.82, 98.019);
 const BELL_LEFT_MOUNT_ATTACH: (f32, f32) = (55.38, 88.506);
 const BELL_RIGHT_MOUNT_BASE: (f32, f32) = (161.755, 98.023);
 const BELL_RIGHT_MOUNT_ATTACH: (f32, f32) = (167.195, 88.509);
+/// Fraction of the bell's attachment displacement the mounting stub follows:
+/// keeps the base rigid but softens the twist/bend at the bell end.
+const MOUNT_FLEX: f32 = 0.5;
 const LEG_LEFT_PIVOT: (f32, f32) = (63.5, 279.0);
 const LEG_RIGHT_PIVOT: (f32, f32) = (159.1, 279.0);
 
@@ -230,8 +233,8 @@ fn mount_pose(
         bell_pivot.0 + rx * cos - ry * sin,
         bell_pivot.1 + rx * sin + ry * cos,
     );
-    let delta_x = moved.0 - attach.0;
-    let delta_y = moved.1 - attach.1;
+    let delta_x = (moved.0 - attach.0) * MOUNT_FLEX;
+    let delta_y = (moved.1 - attach.1) * MOUNT_FLEX;
     let vx = attach.0 - base.0;
     let vy = attach.1 - base.1; // negative: top is above the base
     let scale_y = (vy + delta_y) / vy;
@@ -276,9 +279,12 @@ pub(crate) fn pose(
             // 18 deg stays well short of the bell collision boundary (~25.5 deg);
             // the holder arc only recoils upward so it stays above the bells.
             out.parts[LAYER_CLANG].rotate_deg = -18.0 * two_sin;
+            // Both bells tilt with the striker direction: the struck bell
+            // opens outward while the opposite one tilts inward, so the clang
+            // never sweeps into the right bell.
             let bell_ring = 4.0 * two_sin;
             out.parts[LAYER_BELL_LEFT].rotate_deg = bell_ring;
-            out.parts[LAYER_BELL_RIGHT].rotate_deg = -bell_ring;
+            out.parts[LAYER_BELL_RIGHT].rotate_deg = bell_ring;
             out.parts[LAYER_BELL_LEFT_MOUNT] = mount_pose(
                 bell_ring,
                 BELL_LEFT_PIVOT,
@@ -286,7 +292,7 @@ pub(crate) fn pose(
                 BELL_LEFT_MOUNT_BASE,
             );
             out.parts[LAYER_BELL_RIGHT_MOUNT] = mount_pose(
-                -bell_ring,
+                bell_ring,
                 BELL_RIGHT_PIVOT,
                 BELL_RIGHT_MOUNT_ATTACH,
                 BELL_RIGHT_MOUNT_BASE,
@@ -316,7 +322,7 @@ pub(crate) fn pose(
             out.parts[LAYER_CLANG].rotate_deg = -14.0 * env * w6;
             let hello_bells = 3.0 * env * w6;
             out.parts[LAYER_BELL_LEFT].rotate_deg = hello_bells;
-            out.parts[LAYER_BELL_RIGHT].rotate_deg = -hello_bells;
+            out.parts[LAYER_BELL_RIGHT].rotate_deg = hello_bells;
             out.parts[LAYER_BELL_LEFT_MOUNT] = mount_pose(
                 hello_bells,
                 BELL_LEFT_PIVOT,
@@ -324,7 +330,7 @@ pub(crate) fn pose(
                 BELL_LEFT_MOUNT_BASE,
             );
             out.parts[LAYER_BELL_RIGHT_MOUNT] = mount_pose(
-                -hello_bells,
+                hello_bells,
                 BELL_RIGHT_PIVOT,
                 BELL_RIGHT_MOUNT_ATTACH,
                 BELL_RIGHT_MOUNT_BASE,
@@ -759,6 +765,10 @@ mod tests {
         let peak = pose(ClockMode::Ring, RING_PERIOD * 0.125, None);
         let clang = peak.part(LAYER_CLANG).rotate_deg.abs();
         let bell = peak.part(LAYER_BELL_LEFT).rotate_deg.abs();
+        assert!(close(
+            peak.part(LAYER_BELL_LEFT).rotate_deg,
+            peak.part(LAYER_BELL_RIGHT).rotate_deg
+        ));
         assert!(clang > bell * 2.0, "clang {clang} should swing more than bell {bell}");
         assert!(bell <= 7.0, "bell amplitude {bell} should stay subtle");
         assert!(clang <= 24.0, "clang amplitude {clang} must clear the bells");
@@ -796,12 +806,21 @@ mod tests {
             let (sin, cos) = peak.part(bell_layer).rotate_deg.to_radians().sin_cos();
             let dx = attach.0 - bell_pivot.0;
             let dy = attach.1 - bell_pivot.1;
-            let expected = (
+            let bell_point = (
                 bell_pivot.0 + dx * cos - dy * sin,
                 bell_pivot.1 + dx * sin + dy * cos,
             );
+            let expected = (
+                attach.0 + (bell_point.0 - attach.0) * MOUNT_FLEX,
+                attach.1 + (bell_point.1 - attach.1) * MOUNT_FLEX,
+            );
             assert!(close(top_after.0, expected.0), "{top_after:?} vs {expected:?}");
             assert!(close(top_after.1, expected.1), "{top_after:?} vs {expected:?}");
+            assert!(
+                mount.skew_x_deg.abs() < 10.0,
+                "mount twist should stay subtle: {:?}",
+                mount.skew_x_deg
+            );
         }
     }
 

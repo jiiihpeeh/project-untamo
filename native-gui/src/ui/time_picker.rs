@@ -862,170 +862,188 @@ impl UntamoApp {
         if !self.alarm_editor.open || !self.alarm_editor.timepicker_open {
             return;
         }
-        let clock24 = self.state.clock24;
         let mut hours = self.alarm_editor.picker_hours;
         let mut minutes = self.alarm_editor.picker_minutes;
-        let mut accepted = false;
-        let outcome = widgets::modal(ctx, p, "clock-window", "Set Time", 400.0, 380.0, |ui| {
-            let mut close = false;
-            // Two equal slider columns with a narrow colon column between;
-            // each number/spinbox group is centered under its own circle.
-            let hour_text = hour_label_text(hours, clock24);
-            let minute_text = minute_label_text(minutes);
-            let hour_group_w = number_group_width(ui, &hour_text);
-            let minute_group_w = number_group_width(ui, &minute_text);
-            let suffix_text = if clock24 {
-                None
-            } else if hours.floor() >= 12.0 {
-                Some("  PM")
-            } else {
-                Some("  AM")
-            };
-            let suffix_width = suffix_text.map_or(0.0, |suffix| {
-                2.0 + ui
-                    .painter()
-                    .layout_no_wrap(suffix.to_owned(), theme::bold_font(15.0), Color32::WHITE)
-                    .size()
-                    .x
-            });
-            let hour_col_w = SLIDER_SIZE.max(hour_group_w);
-            let minute_total_w = minute_group_w + suffix_width;
-            let minute_col_w = SLIDER_SIZE.max(minute_total_w);
-            let colon_col_w = 32.0;
-            let table_width = hour_col_w + colon_col_w + minute_col_w;
-
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 0.0),
-                egui::Layout::top_down(egui::Align::Center).with_main_align(egui::Align::Min),
-                |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-
-                    // Row 1: hour / minute circular sliders.
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(table_width, SLIDER_SIZE),
-                        egui::Layout::left_to_right(egui::Align::Min),
-                        |ui| {
-                            ui.set_width(table_width);
-                            ui.set_height(SLIDER_SIZE);
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(hour_col_w, SLIDER_SIZE),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(hour_col_w);
-                                    ui.set_height(SLIDER_SIZE);
-                                    ui.add_space(((hour_col_w - SLIDER_SIZE) / 2.0).max(0.0));
-                                    circular_slider(
-                                        ui,
-                                        &mut hours,
-                                        24.0,
-                                        HOURS_ARC_COLOR,
-                                        HOURS_BG_COLOR,
-                                        "Hours",
-                                    );
-                                },
-                            );
-                            ui.add_space(colon_col_w);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(minute_col_w, SLIDER_SIZE),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(minute_col_w);
-                                    ui.set_height(SLIDER_SIZE);
-                                    ui.add_space(((minute_col_w - SLIDER_SIZE) / 2.0).max(0.0));
-                                    circular_slider(
-                                        ui,
-                                        &mut minutes,
-                                        60.0,
-                                        MINUTES_ARC_COLOR,
-                                        MINUTES_BG_COLOR,
-                                        "Minutes",
-                                    );
-                                },
-                            );
-                        },
-                    );
-                    ui.add_space(6.0);
-
-                    // Row 2: number/spinbox groups centered under their circles.
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(table_width, 0.0),
-                        egui::Layout::left_to_right(egui::Align::Min),
-                        |ui| {
-                            ui.set_width(table_width);
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(hour_col_w, 0.0),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(hour_col_w);
-                                    ui.add_space(((hour_col_w - hour_group_w) / 2.0).max(0.0));
-                                    number_control(ui, p, &mut hours, clock24);
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(colon_col_w, 0.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.set_width(colon_col_w);
-                                    let colon_w = ui
-                                        .painter()
-                                        .layout_no_wrap(
-                                            ":".to_owned(),
-                                            theme::bold_font(30.0),
-                                            Color32::WHITE,
-                                        )
-                                        .size()
-                                        .x;
-                                    ui.add_space(((colon_col_w - colon_w) / 2.0).max(0.0));
-                                    ui.label(
-                                        RichText::new(":")
-                                            .font(theme::bold_font(30.0))
-                                            .color(p.base_content),
-                                    );
-                                },
-                            );
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(minute_col_w, 0.0),
-                                egui::Layout::left_to_right(egui::Align::Min),
-                                |ui| {
-                                    ui.set_width(minute_col_w);
-                                    ui.add_space(((minute_col_w - minute_total_w) / 2.0).max(0.0));
-                                    minute_control(ui, p, &mut minutes, suffix_text);
-                                },
-                            );
-                        },
-                    );
-                },
-            );
-            ui.add_space(14.0);
-            widgets::modal_actions(ui, |ui| {
-                if widgets::button(ui, p, "OK", ButtonVariant::Primary, ButtonSize::Md).clicked() {
-                    accepted = true;
-                    close = true;
+        match set_time_modal(ctx, p, self.state.clock24, &mut hours, &mut minutes) {
+            Some(accepted) => {
+                if accepted {
+                    let hour = (hours.floor() as i64).clamp(0, 23) as u8;
+                    let minute = (minutes.floor() as i64).clamp(0, 59) as u8;
+                    self.alarm_editor.alarm.time = [hour, minute];
                 }
-                if widgets::button(ui, p, "Cancel", ButtonVariant::Ghost, ButtonSize::Md).clicked()
-                {
-                    close = true;
-                }
-            });
-            close
-        });
-        let closed = outcome.close || outcome.inner;
-        if closed {
-            if accepted {
-                let hour = (hours.floor() as i64).clamp(0, 23) as u8;
-                let minute = (minutes.floor() as i64).clamp(0, 59) as u8;
-                self.alarm_editor.alarm.time = [hour, minute];
+                self.alarm_editor.timepicker_open = false;
             }
-            self.alarm_editor.timepicker_open = false;
-        } else {
-            // Keep slider/arrow changes between frames; `hours`/`minutes` are
-            // only frame-local copies of the picker state.
-            self.alarm_editor.picker_hours = hours;
-            self.alarm_editor.picker_minutes = minutes;
+            None => {
+                // Keep slider/arrow changes between frames.
+                self.alarm_editor.picker_hours = hours;
+                self.alarm_editor.picker_minutes = minutes;
+            }
         }
+    }
+}
+
+
+/// Shows the shared Set Time modal (circular hour/minute sliders plus spin
+/// controls). Returns `Some(accepted)` once closed, or `None` while open;
+/// `hours`/`minutes` are updated in place on every frame so callers can read
+/// the live picker values.
+pub(crate) fn set_time_modal(
+    ctx: &Context,
+    p: &Palette,
+    clock24: bool,
+    hours: &mut f32,
+    minutes: &mut f32,
+) -> Option<bool> {
+    let mut accepted = false;
+    let outcome = widgets::modal(ctx, p, "clock-window", "Set Time", 400.0, 380.0, |ui| {
+        let mut close = false;
+        // Two equal slider columns with a narrow colon column between;
+        // each number/spinbox group is centered under its own circle.
+        let hour_text = hour_label_text(*hours, clock24);
+        let minute_text = minute_label_text(*minutes);
+        let hour_group_w = number_group_width(ui, &hour_text);
+        let minute_group_w = number_group_width(ui, &minute_text);
+        let suffix_text = if clock24 {
+            None
+        } else if hours.floor() >= 12.0 {
+            Some("  PM")
+        } else {
+            Some("  AM")
+        };
+        let suffix_width = suffix_text.map_or(0.0, |suffix| {
+            2.0 + ui
+                .painter()
+                .layout_no_wrap(suffix.to_owned(), theme::bold_font(15.0), Color32::WHITE)
+                .size()
+                .x
+        });
+        let hour_col_w = SLIDER_SIZE.max(hour_group_w);
+        let minute_total_w = minute_group_w + suffix_width;
+        let minute_col_w = SLIDER_SIZE.max(minute_total_w);
+        let colon_col_w = 32.0;
+        let table_width = hour_col_w + colon_col_w + minute_col_w;
+
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 0.0),
+            egui::Layout::top_down(egui::Align::Center).with_main_align(egui::Align::Min),
+            |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+
+                // Row 1: hour / minute circular sliders.
+                ui.allocate_ui_with_layout(
+                    egui::vec2(table_width, SLIDER_SIZE),
+                    egui::Layout::left_to_right(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(table_width);
+                        ui.set_height(SLIDER_SIZE);
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(hour_col_w, SLIDER_SIZE),
+                            egui::Layout::left_to_right(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(hour_col_w);
+                                ui.set_height(SLIDER_SIZE);
+                                ui.add_space(((hour_col_w - SLIDER_SIZE) / 2.0).max(0.0));
+                                circular_slider(
+                                    ui,
+                                    hours,
+                                    24.0,
+                                    HOURS_ARC_COLOR,
+                                    HOURS_BG_COLOR,
+                                    "Hours",
+                                );
+                            },
+                        );
+                        ui.add_space(colon_col_w);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(minute_col_w, SLIDER_SIZE),
+                            egui::Layout::left_to_right(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(minute_col_w);
+                                ui.set_height(SLIDER_SIZE);
+                                ui.add_space(((minute_col_w - SLIDER_SIZE) / 2.0).max(0.0));
+                                circular_slider(
+                                    ui,
+                                    minutes,
+                                    60.0,
+                                    MINUTES_ARC_COLOR,
+                                    MINUTES_BG_COLOR,
+                                    "Minutes",
+                                );
+                            },
+                        );
+                    },
+                );
+                ui.add_space(6.0);
+
+                // Row 2: number/spinbox groups centered under their circles.
+                ui.allocate_ui_with_layout(
+                    egui::vec2(table_width, 0.0),
+                    egui::Layout::left_to_right(egui::Align::Min),
+                    |ui| {
+                        ui.set_width(table_width);
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(hour_col_w, 0.0),
+                            egui::Layout::left_to_right(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(hour_col_w);
+                                ui.add_space(((hour_col_w - hour_group_w) / 2.0).max(0.0));
+                                number_control(ui, p, hours, clock24);
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(colon_col_w, 0.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.set_width(colon_col_w);
+                                let colon_w = ui
+                                    .painter()
+                                    .layout_no_wrap(
+                                        ":".to_owned(),
+                                        theme::bold_font(30.0),
+                                        Color32::WHITE,
+                                    )
+                                    .size()
+                                    .x;
+                                ui.add_space(((colon_col_w - colon_w) / 2.0).max(0.0));
+                                ui.label(
+                                    RichText::new(":")
+                                        .font(theme::bold_font(30.0))
+                                        .color(p.base_content),
+                                );
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(minute_col_w, 0.0),
+                            egui::Layout::left_to_right(egui::Align::Min),
+                            |ui| {
+                                ui.set_width(minute_col_w);
+                                ui.add_space(((minute_col_w - minute_total_w) / 2.0).max(0.0));
+                                minute_control(ui, p, minutes, suffix_text);
+                            },
+                        );
+                    },
+                );
+            },
+        );
+        ui.add_space(14.0);
+        widgets::modal_actions(ui, |ui| {
+            if widgets::button(ui, p, "OK", ButtonVariant::Primary, ButtonSize::Md).clicked() {
+                accepted = true;
+                close = true;
+            }
+            if widgets::button(ui, p, "Cancel", ButtonVariant::Ghost, ButtonSize::Md).clicked() {
+                close = true;
+            }
+        });
+        close
+    });
+    if outcome.close || outcome.inner {
+        Some(accepted)
+    } else {
+        None
     }
 }
 

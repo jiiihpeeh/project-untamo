@@ -16,6 +16,10 @@ leaving idle CPU and retained memory essentially unchanged.
   animated clock: `[Idle]` / `[Ring]` / `[Hello]` buttons and keys `1`/`2`/`3`
   switch modes, clicking the clock replays the 2 s `Hello` one-shot (then it
   returns to `Idle`), and `UNTAMO_REDUCED_MOTION=1` shows the rest pose.
+  `Set Time…` (or key `T`) opens the shared **Set Time** modal (same circular
+  hour/minute sliders and spin controls as the alarm editor) to set the
+  clock's hands; the selected time is used as the rest pose and as the base
+  for Ring/Hello hand motion.
 - **web**: from the repository root run
   `python3 -m http.server 8000` and open
   `http://127.0.0.1:8000/web/clock-test.html`. The page fetches the canonical
@@ -114,8 +118,8 @@ then kept as constants.
 | `hourHand` | Hour hand | Rotate about center pivot ≈ `(111.3, 187.7)` |
 | `minuteHand` | Minute hand | Rotate about center pivot ≈ `(111.3, 187.7)` |
 | `nub` | Center cap | Top layer; static relative to pivot or tiny scale pulse |
-| `bell_left`, `bell_right` | Bells | Rock ±4° (Ring) / ±3° (Hello) about mounting point near inner top of each bell |
-| `bell_left_mount`, `bell_right_mount` | Mounting stubs | Base edge fixed on the body rim (`60.82, 98.019` / `161.755, 98.023`); top edge follows the bell's attachment point via vertical scale + horizontal shear (bends/twists from the bell end as it receives the clang, bottom stays rigid) |
+| `bell_left`, `bell_right` | Bells | Tilt together ±4° (Ring) / ±3° (Hello) about their mounting points: the struck bell opens outward while the opposite bell tilts inward, which also keeps the right bell clear of the forward clang swing |
+| `bell_left_mount`, `bell_right_mount` | Mounting stubs | Base edge fixed on the body rim (`60.82, 98.019` / `161.755, 98.023`); top edge follows half (`MOUNT_FLEX = 0.5`) of the bell's attachment displacement via vertical scale + horizontal shear, so it bends/twists softly from the bell end while the bottom stays rigid |
 | `clang` | Striker between bells | Swing ±18° (Ring) / ±14° (Hello) at 2× bell frequency; Ring amplitude stays below the ~25.5° bell-collision boundary so it never passes through a bell |
 
 Static artwork can be rendered/drawn as one background layer; only the moving
@@ -136,12 +140,13 @@ look the same. Pure arithmetic (`sin`/`cos` + fixed matrices), no allocations.
   - root/body: rotate `1.5° · sin(2πτ)`, vertical hop
     `-2.5px · |sin(2πτ)|` (scaled to display size), squash/stretch
     `scale(1 + 0.025·sin(4πτ), 1 - 0.025·sin(4πτ))`.
-  - bells: left `+4° · sin(4πτ)`, right `-4° · sin(4πτ)` (mirrored subtle
-    slap), small outer bounce optional.
-  - mounting stubs: bottom edge stays fixed at the body rim; top edge is
-    mapped to the bell's rotated attachment point using `scaleY` + `skewX`
-    around the base (e.g. ≈ `0.89` scale / `±15°` shear at the peak), so the
-    stub bends/twists from the bell end instead of moving rigidly.
+  - bells: left and right both `+4° · sin(4πτ)` (tilt together so the struck
+    bell opens outward and the opposite bell tilts inward).
+  - mounting stubs: bottom edge stays fixed at the body rim; top edge follows
+    half (`MOUNT_FLEX = 0.5`) of the bell's rotated attachment displacement
+    using `scaleY` + `skewX` around the base (≈ `0.94` scale / `±7°` shear at
+    the Ring peak), so the stub bends/twists gently from the bell end instead
+    of moving rigidly.
   - connecting arc (`bell_holder`): `translateY(-1.2 · |sin(4πτ)|)` — upward
     recoil synced to the bell beat; it never tilts downward into the bells.
   - clang: `-18° · sin(4πτ)`; at the peak this stays clear of the bell
@@ -151,10 +156,10 @@ look the same. Pure arithmetic (`sin`/`cos` + fixed matrices), no allocations.
   - hands: minute hand makes one full revolution per cycle, hour hand wobbles
     `±7° · sin(4πτ)` around the alarm time. Keep `nub` on top at the pivot.
 - **Hello pose** (`τ = elapsed / T_hello`, envelope `e = sin(πτ)`): bells
-  `±3° · e · sin(6πτ)`, mounting stubs follow via the same base-fixed affine
-  map, connecting arc upward lift `1.0 · |e · sin(6πτ)|`, clang
-  `∓14° · e · sin(6πτ)`, one small hop + squash, legs `±5.5°`, hour hand
-  wobble `±9°`, hands one eased full turn; rest at start/end.
+  `±3° · e · sin(6πτ)` (tilt together), mounting stubs follow via the same
+  base-fixed affine map, connecting arc upward lift `1.0 · |e · sin(6πτ)|`,
+  clang `∓14° · e · sin(6πτ)`, one small hop + squash, legs `±5.5°`, hour
+  hand wobble `±9°`, hands one eased full turn; rest at start/end.
 - **Reduced motion**: return the rest pose when disabled.
 
 ## Shared asset prep

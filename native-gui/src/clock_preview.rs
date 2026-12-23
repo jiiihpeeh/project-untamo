@@ -1,14 +1,17 @@
 //! Standalone test window that only shows the cartoon alarm clock rig.
 //!
 //! Launch with `untamo --clock-test` (or `cargo run -- --clock-test` from
-//! `native-gui/`). Keys `1`/`2`/`3` select Idle/Ring/Hello; clicking the
-//! clock replays the one-shot Hello animation.
+//! `native-gui/`). Keys `1`/`2`/`3` select Idle/Ring/Hello, `T` opens the
+//! Set Time picker, and clicking the clock replays the one-shot Hello
+//! animation.
 
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, CursorIcon, Key, RichText, Sense};
 
 use crate::ui::alarm_clock::{self, ClockMode, ClockSlot};
+use crate::ui::theme::Palette;
+use crate::ui::time_picker::set_time_modal;
 
 const BACKGROUND: Color32 = Color32::from_rgb(16, 19, 26);
 const TEXT: Color32 = Color32::from_rgb(232, 237, 245);
@@ -20,7 +23,7 @@ pub fn run() -> eframe::Result {
             .with_title("Untamo - alarm clock animation test")
             .with_app_id("untamo-clock-test")
             .with_inner_size([560.0, 720.0])
-            .with_min_inner_size([340.0, 500.0]),
+            .with_min_inner_size([420.0, 500.0]),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
@@ -28,6 +31,7 @@ pub fn run() -> eframe::Result {
         "Untamo clock test",
         options,
         Box::new(|cc| {
+            crate::ui::theme::install_fonts(&cc.egui_ctx);
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             Ok(Box::new(ClockTestApp::new()))
         }),
@@ -37,6 +41,10 @@ pub fn run() -> eframe::Result {
 struct ClockTestApp {
     mode: ClockMode,
     started_at: f64,
+    alarm_time: [u8; 2],
+    time_modal_open: bool,
+    picker_hours: f32,
+    picker_minutes: f32,
 }
 
 impl ClockTestApp {
@@ -44,7 +52,17 @@ impl ClockTestApp {
         Self {
             mode: ClockMode::Ring,
             started_at: 0.0,
+            alarm_time: [12, 0],
+            time_modal_open: false,
+            picker_hours: 12.0,
+            picker_minutes: 0.0,
         }
+    }
+
+    fn open_time_picker(&mut self) {
+        self.picker_hours = self.alarm_time[0] as f32;
+        self.picker_minutes = self.alarm_time[1] as f32;
+        self.time_modal_open = true;
     }
 
     fn set_mode(&mut self, mode: ClockMode, now: f64) {
@@ -71,15 +89,20 @@ impl eframe::App for ClockTestApp {
         }
 
         let mut requested = None;
-        ctx.input(|input| {
-            if input.key_pressed(Key::Num1) {
-                requested = Some(ClockMode::Idle);
-            } else if input.key_pressed(Key::Num2) {
-                requested = Some(ClockMode::Ring);
-            } else if input.key_pressed(Key::Num3) {
-                requested = Some(ClockMode::Hello);
-            }
-        });
+        let mut open_time_picker = false;
+        if !self.time_modal_open {
+            ctx.input(|input| {
+                if input.key_pressed(Key::Num1) {
+                    requested = Some(ClockMode::Idle);
+                } else if input.key_pressed(Key::Num2) {
+                    requested = Some(ClockMode::Ring);
+                } else if input.key_pressed(Key::Num3) {
+                    requested = Some(ClockMode::Hello);
+                } else if input.key_pressed(Key::T) {
+                    open_time_picker = true;
+                }
+            });
+        }
 
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(BACKGROUND))
@@ -95,8 +118,9 @@ impl eframe::App for ClockTestApp {
                     ui.add_space(6.0);
 
                     const MODE_BUTTON_SIZE: egui::Vec2 = egui::vec2(84.0, 24.0);
+                    const TIME_BUTTON_SIZE: egui::Vec2 = egui::vec2(112.0, 24.0);
                     let row_size = egui::vec2(
-                        MODE_BUTTON_SIZE.x * 3.0 + 8.0 * 2.0,
+                        MODE_BUTTON_SIZE.x * 3.0 + TIME_BUTTON_SIZE.x + 8.0 * 3.0,
                         MODE_BUTTON_SIZE.y,
                     );
                     ui.allocate_ui_with_layout(
@@ -113,6 +137,12 @@ impl eframe::App for ClockTestApp {
                                 if ui.add_sized(MODE_BUTTON_SIZE, button).clicked() {
                                     requested = Some(mode);
                                 }
+                            }
+                            if ui
+                                .add_sized(TIME_BUTTON_SIZE, egui::Button::new("Set Time… (T)"))
+                                .clicked()
+                            {
+                                open_time_picker = true;
                             }
                         },
                     );
@@ -136,7 +166,7 @@ impl eframe::App for ClockTestApp {
                             ClockSlot::Ringing,
                             self.mode,
                             self.elapsed(now),
-                            None,
+                            Some((self.alarm_time[0], self.alarm_time[1])),
                         );
                     }
 
@@ -151,10 +181,14 @@ impl eframe::App for ClockTestApp {
                     } else {
                         " - reduced motion enabled"
                     };
-                    ui.label(RichText::new(format!("{mode_text}{motion_note}")).color(TEXT));
+                    let hands = format!("{:02}:{:02}", self.alarm_time[0], self.alarm_time[1]);
+                    ui.label(
+                        RichText::new(format!("{mode_text}{motion_note} - hands {hands}"))
+                            .color(TEXT),
+                    );
                     ui.label(
                         RichText::new(
-                            "Keys: 1 Idle / 2 Ring / 3 Hello - click the clock to replay Hello",
+                            "Keys: 1 Idle / 2 Ring / 3 Hello / T Set Time - click the clock to replay Hello",
                         )
                         .size(12.0)
                         .color(MUTED),
@@ -164,6 +198,27 @@ impl eframe::App for ClockTestApp {
 
         if let Some(mode) = requested {
             self.set_mode(mode, now);
+        }
+        if open_time_picker {
+            self.open_time_picker();
+        }
+        if self.time_modal_open {
+            let palette = Palette::new(false);
+            if let Some(accepted) = set_time_modal(
+                &ctx,
+                &palette,
+                true,
+                &mut self.picker_hours,
+                &mut self.picker_minutes,
+            ) {
+                if accepted {
+                    let hour = (self.picker_hours.floor() as i64).clamp(0, 23) as u8;
+                    let minute = (self.picker_minutes.floor() as i64).clamp(0, 59) as u8;
+                    self.alarm_time = [hour, minute];
+                }
+                self.time_modal_open = false;
+            }
+            ctx.request_repaint_after(Duration::from_millis(33));
         }
         if self.mode != ClockMode::Idle {
             ctx.request_repaint_after(Duration::from_millis(16));
