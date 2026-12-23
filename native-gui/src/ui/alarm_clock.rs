@@ -24,8 +24,15 @@ pub(crate) const HELLO_PERIOD: f32 = 2.0;
 const ROOT_PIVOT: (f32, f32) = (111.31, 294.0);
 const HAND_PIVOT: (f32, f32) = (111.31, 187.67);
 const CLANG_PIVOT: (f32, f32) = (111.31, 84.1);
+const BELL_HOLDER_PIVOT: (f32, f32) = (112.77, 5.0);
 const BELL_LEFT_PIVOT: (f32, f32) = (39.09, 56.6);
 const BELL_RIGHT_PIVOT: (f32, f32) = (182.78, 55.84);
+// Mounting-stub anchors: fixed base on the body rim and the top point that
+// follows the bell rim (derived from the rect3855/rect11611 artwork).
+const BELL_LEFT_MOUNT_BASE: (f32, f32) = (60.82, 98.019);
+const BELL_LEFT_MOUNT_ATTACH: (f32, f32) = (55.38, 88.506);
+const BELL_RIGHT_MOUNT_BASE: (f32, f32) = (161.755, 98.023);
+const BELL_RIGHT_MOUNT_ATTACH: (f32, f32) = (167.195, 88.509);
 const LEG_LEFT_PIVOT: (f32, f32) = (63.5, 279.0);
 const LEG_RIGHT_PIVOT: (f32, f32) = (159.1, 279.0);
 
@@ -36,6 +43,12 @@ const LAYERS: &[LayerDef] = &[
         ids: &["clang"],
         pivot: CLANG_PIVOT,
         part: Part::Clang,
+    },
+    LayerDef {
+        name: "bell_right_mount",
+        ids: &["bell_right_mount"],
+        pivot: BELL_RIGHT_MOUNT_BASE,
+        part: Part::BellMount,
     },
     LayerDef {
         name: "bell_right",
@@ -50,6 +63,12 @@ const LAYERS: &[LayerDef] = &[
         part: Part::BellLeft,
     },
     LayerDef {
+        name: "bell_left_mount",
+        ids: &["bell_left_mount"],
+        pivot: BELL_LEFT_MOUNT_BASE,
+        part: Part::BellMount,
+    },
+    LayerDef {
         name: "leg_right",
         ids: &["leg_right"],
         pivot: LEG_RIGHT_PIVOT,
@@ -62,14 +81,14 @@ const LAYERS: &[LayerDef] = &[
         part: Part::LegLeft,
     },
     LayerDef {
+        name: "bell_holder",
+        ids: &["bell_holder"],
+        pivot: BELL_HOLDER_PIVOT,
+        part: Part::BellHolder,
+    },
+    LayerDef {
         name: "body",
-        ids: &[
-            "face_background",
-            "numbers",
-            "minute_grid",
-            "bell_holder",
-            "frame",
-        ],
+        ids: &["face_background", "numbers", "minute_grid", "frame"],
         pivot: (0.0, 0.0),
         part: Part::Static,
     },
@@ -94,12 +113,15 @@ const LAYERS: &[LayerDef] = &[
 ];
 
 const LAYER_CLANG: usize = 0;
-const LAYER_BELL_RIGHT: usize = 1;
-const LAYER_BELL_LEFT: usize = 2;
-const LAYER_LEG_RIGHT: usize = 3;
-const LAYER_LEG_LEFT: usize = 4;
-const LAYER_HOUR_HAND: usize = 6;
-const LAYER_MINUTE_HAND: usize = 7;
+const LAYER_BELL_RIGHT_MOUNT: usize = 1;
+const LAYER_BELL_RIGHT: usize = 2;
+const LAYER_BELL_LEFT: usize = 3;
+const LAYER_BELL_LEFT_MOUNT: usize = 4;
+const LAYER_LEG_RIGHT: usize = 5;
+const LAYER_LEG_LEFT: usize = 6;
+const LAYER_BELL_HOLDER: usize = 7;
+const LAYER_HOUR_HAND: usize = 9;
+const LAYER_MINUTE_HAND: usize = 10;
 
 struct LayerDef {
     name: &'static str,
@@ -113,10 +135,12 @@ enum Part {
     Clang,
     BellRight,
     BellLeft,
+    BellMount,
     LegRight,
     LegLeft,
     HourHand,
     MinuteHand,
+    BellHolder,
     Static,
     Nub,
 }
@@ -140,6 +164,9 @@ pub(crate) struct PartPose {
     pub rotate_deg: f32,
     pub translate: (f32, f32),
     pub scale: (f32, f32),
+    /// Horizontal shear (degrees) around the part pivot, applied after scale
+    /// and before rotation. Used by the bell mounts to bend from a fixed base.
+    pub skew_x_deg: f32,
 }
 
 impl PartPose {
@@ -147,6 +174,7 @@ impl PartPose {
         rotate_deg: 0.0,
         translate: (0.0, 0.0),
         scale: (1.0, 1.0),
+        skew_x_deg: 0.0,
     };
 }
 
@@ -183,6 +211,41 @@ fn base_hand_angles(alarm_time: Option<(u8, u8)>) -> (f32, f32) {
     }
 }
 
+/// Computes the deformable mount pose so the base stays fixed while the top
+/// follows the bell's attachment point: vertical scale + horizontal shear,
+/// which fixes the base edge and bends/twists the bell end with the bell.
+fn mount_pose(
+    bell_rotate_deg: f32,
+    bell_pivot: (f32, f32),
+    attach: (f32, f32),
+    base: (f32, f32),
+) -> PartPose {
+    if bell_rotate_deg == 0.0 {
+        return PartPose::IDENTITY;
+    }
+    let (sin, cos) = bell_rotate_deg.to_radians().sin_cos();
+    let rx = attach.0 - bell_pivot.0;
+    let ry = attach.1 - bell_pivot.1;
+    let moved = (
+        bell_pivot.0 + rx * cos - ry * sin,
+        bell_pivot.1 + rx * sin + ry * cos,
+    );
+    let delta_x = moved.0 - attach.0;
+    let delta_y = moved.1 - attach.1;
+    let vx = attach.0 - base.0;
+    let vy = attach.1 - base.1; // negative: top is above the base
+    let scale_y = (vy + delta_y) / vy;
+    let scaled_dy = vy * scale_y;
+    let _ = vx;
+    let skew_x_deg = (delta_x / scaled_dy).atan().to_degrees();
+    PartPose {
+        rotate_deg: 0.0,
+        translate: (0.0, 0.0),
+        scale: (1.0, scale_y),
+        skew_x_deg,
+    }
+}
+
 /// Analytic pose for the clock. Pure arithmetic: no allocation, no state.
 ///
 /// `elapsed` is seconds since the mode started (for `Ring` any monotonic time
@@ -205,17 +268,34 @@ pub(crate) fn pose(
             let one = (tau * std::f32::consts::TAU).sin();
             let two_sin = (tau * 2.0 * std::f32::consts::TAU).sin();
             out.root = PartPose {
-                rotate_deg: 2.5 * one,
-                translate: (0.0, -4.0 * one.abs()),
-                scale: (1.0 + 0.035 * two_sin, 1.0 - 0.035 * two_sin),
+                rotate_deg: 1.5 * one,
+                translate: (0.0, -2.5 * one.abs()),
+                scale: (1.0 + 0.025 * two_sin, 1.0 - 0.025 * two_sin),
+                skew_x_deg: 0.0,
             };
-            out.parts[LAYER_CLANG].rotate_deg = -14.0 * two_sin;
-            out.parts[LAYER_BELL_LEFT].rotate_deg = 18.0 * two_sin;
-            out.parts[LAYER_BELL_RIGHT].rotate_deg = -18.0 * two_sin;
-            out.parts[LAYER_LEG_LEFT].rotate_deg = -8.0 * two_sin;
-            out.parts[LAYER_LEG_RIGHT].rotate_deg = 8.0 * two_sin;
+            // 18 deg stays well short of the bell collision boundary (~25.5 deg);
+            // the holder arc only recoils upward so it stays above the bells.
+            out.parts[LAYER_CLANG].rotate_deg = -18.0 * two_sin;
+            let bell_ring = 4.0 * two_sin;
+            out.parts[LAYER_BELL_LEFT].rotate_deg = bell_ring;
+            out.parts[LAYER_BELL_RIGHT].rotate_deg = -bell_ring;
+            out.parts[LAYER_BELL_LEFT_MOUNT] = mount_pose(
+                bell_ring,
+                BELL_LEFT_PIVOT,
+                BELL_LEFT_MOUNT_ATTACH,
+                BELL_LEFT_MOUNT_BASE,
+            );
+            out.parts[LAYER_BELL_RIGHT_MOUNT] = mount_pose(
+                -bell_ring,
+                BELL_RIGHT_PIVOT,
+                BELL_RIGHT_MOUNT_ATTACH,
+                BELL_RIGHT_MOUNT_BASE,
+            );
+            out.parts[LAYER_BELL_HOLDER].translate = (0.0, -1.2 * two_sin.abs());
+            out.parts[LAYER_LEG_LEFT].rotate_deg = -5.0 * two_sin;
+            out.parts[LAYER_LEG_RIGHT].rotate_deg = 5.0 * two_sin;
             let (hour_base, minute_base) = base_hand_angles(alarm_time);
-            out.parts[LAYER_HOUR_HAND].rotate_deg = hour_base + 12.0 * two_sin;
+            out.parts[LAYER_HOUR_HAND].rotate_deg = hour_base + 7.0 * two_sin;
             out.parts[LAYER_MINUTE_HAND].rotate_deg = minute_base + 360.0 * tau;
         }
         ClockMode::Hello => {
@@ -225,21 +305,37 @@ pub(crate) fn pose(
             let six = u * 6.0 * std::f32::consts::PI;
             let w4 = four.sin();
             let w6 = six.sin();
-            let hop = -6.0 * env * (u * 2.0 * std::f32::consts::PI).sin().abs();
+            let hop = -4.0 * env * (u * 2.0 * std::f32::consts::PI).sin().abs();
             let squash = env * w4;
             out.root = PartPose {
-                rotate_deg: 3.0 * squash,
+                rotate_deg: 2.0 * squash,
                 translate: (0.0, hop),
-                scale: (1.0 + 0.03 * squash, 1.0 - 0.03 * squash),
+                scale: (1.0 + 0.02 * squash, 1.0 - 0.02 * squash),
+                skew_x_deg: 0.0,
             };
-            out.parts[LAYER_CLANG].rotate_deg = -12.0 * env * w6;
-            out.parts[LAYER_BELL_LEFT].rotate_deg = 14.0 * env * w6;
-            out.parts[LAYER_BELL_RIGHT].rotate_deg = -14.0 * env * w6;
-            out.parts[LAYER_LEG_LEFT].rotate_deg = -9.0 * env * w4;
-            out.parts[LAYER_LEG_RIGHT].rotate_deg = 9.0 * env * w4;
+            out.parts[LAYER_CLANG].rotate_deg = -14.0 * env * w6;
+            let hello_bells = 3.0 * env * w6;
+            out.parts[LAYER_BELL_LEFT].rotate_deg = hello_bells;
+            out.parts[LAYER_BELL_RIGHT].rotate_deg = -hello_bells;
+            out.parts[LAYER_BELL_LEFT_MOUNT] = mount_pose(
+                hello_bells,
+                BELL_LEFT_PIVOT,
+                BELL_LEFT_MOUNT_ATTACH,
+                BELL_LEFT_MOUNT_BASE,
+            );
+            out.parts[LAYER_BELL_RIGHT_MOUNT] = mount_pose(
+                -hello_bells,
+                BELL_RIGHT_PIVOT,
+                BELL_RIGHT_MOUNT_ATTACH,
+                BELL_RIGHT_MOUNT_BASE,
+            );
+            out.parts[LAYER_BELL_HOLDER].translate =
+                (0.0, -1.0 * (env * w6).abs());
+            out.parts[LAYER_LEG_LEFT].rotate_deg = -5.5 * env * w4;
+            out.parts[LAYER_LEG_RIGHT].rotate_deg = 5.5 * env * w4;
             let ease = 1.0 - (1.0 - u).powi(3);
             let (hour_base, minute_base) = base_hand_angles(alarm_time);
-            out.parts[LAYER_HOUR_HAND].rotate_deg = hour_base + 15.0 * squash;
+            out.parts[LAYER_HOUR_HAND].rotate_deg = hour_base + 9.0 * squash;
             out.parts[LAYER_MINUTE_HAND].rotate_deg = minute_base + 360.0 * ease;
         }
     }
@@ -261,6 +357,8 @@ const MAX_RIG_TEXTURE_BYTES: usize = 4 * 1024 * 1024;
 struct ClockRig {
     pixel_height: u32,
     layers: Vec<LayerTexture>,
+    /// Used by the bounded-budget unit test; logged from `build_rig`.
+    #[allow(dead_code)]
     pixel_bytes: usize,
 }
 
@@ -285,8 +383,9 @@ fn rig_for(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockRig
 }
 
 fn build_rig(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockRig> {
-    let (defs, elements) = split_top_level(CLOCK_SVG)?;
-    let full_tree = usvg::Tree::from_str(CLOCK_SVG, &usvg::Options::default()).ok()?;
+    let prepared = hoist_bell_mounts(CLOCK_SVG)?;
+    let (defs, elements) = split_top_level(&prepared)?;
+    let full_tree = usvg::Tree::from_str(&prepared, &usvg::Options::default()).ok()?;
     let scale = pixel_height as f32 / SVG_H;
     let options = usvg::Options::default();
     let mut layers = Vec::with_capacity(LAYERS.len());
@@ -446,13 +545,85 @@ pub(crate) fn paint(
 fn apply_part_transform(point: (f32, f32), pivot: (f32, f32), part: PartPose) -> (f32, f32) {
     let dx = (point.0 - pivot.0) * part.scale.0;
     let dy = (point.1 - pivot.1) * part.scale.1;
+    let sheared_x = dx + dy * part.skew_x_deg.to_radians().tan();
     let (sin, cos) = part.rotate_deg.to_radians().sin_cos();
-    let rx = dx * cos - dy * sin;
-    let ry = dx * sin + dy * cos;
+    let rx = sheared_x * cos - dy * sin;
+    let ry = sheared_x * sin + dy * cos;
     (
         pivot.0 + rx + part.translate.0,
         pivot.1 + ry + part.translate.1,
     )
+}
+
+/// Returns the byte range of a self-closing element (`<... id="id" .../>`).
+fn find_self_closing(svg: &str, id: &str) -> Option<(usize, usize)> {
+    let bytes = svg.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        let mut quote = 0u8;
+        while j < bytes.len() {
+            let c = bytes[j];
+            if quote != 0 {
+                if c == quote {
+                    quote = 0;
+                }
+            } else if c == b'"' || c == b'\'' {
+                quote = c;
+            } else if c == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= bytes.len() {
+            return None;
+        }
+        let tag_end = j + 1;
+        let tag = &svg[i..tag_end];
+        if tag.ends_with("/>") && tag_id(tag) == Some(id) {
+            return Some((i, tag_end));
+        }
+        i = tag_end;
+    }
+    None
+}
+
+/// The mounting stubs are rects inside the bell groups in the source SVG.
+/// Hoist them to top-level synthetic groups so they can be transformed
+/// independently while keeping their original base placement and z-order.
+fn hoist_bell_mounts(svg: &str) -> Option<String> {
+    let (right_start, right_end) = find_self_closing(svg, "rect11611")?;
+    let (left_start, left_end) = find_self_closing(svg, "rect3855")?;
+    let right_rect = &svg[right_start..right_end];
+    let left_rect = &svg[left_start..left_end];
+
+    let mut without = String::with_capacity(svg.len());
+    let (first, first_rect, second, second_rect) = if right_start < left_start {
+        ((right_start, right_end), right_rect, (left_start, left_end), left_rect)
+    } else {
+        ((left_start, left_end), left_rect, (right_start, right_end), right_rect)
+    };
+    without.push_str(&svg[..first.0]);
+    without.push_str(&svg[first.1..second.0]);
+    without.push_str(&svg[second.1..]);
+    let _ = (first_rect, second_rect, right_rect, left_rect);
+
+    let right_anchor = without.find("id=\"bell_right\"")?;
+    let right_insert = without[..right_anchor].rfind("<g")?;
+    let right_mount = format!(
+        "<g id=\"bell_right_mount\"><g transform=\"translate(23.429 -147.99)\">{right_rect}</g></g>\n  "
+    );
+    without.insert_str(right_insert, &right_mount);
+
+    let left_anchor = without.find("id=\"leg_right\"")?;
+    let left_insert = without[..left_anchor].rfind("<path")?;
+    let left_mount = format!("<g id=\"bell_left_mount\">{left_rect}</g>\n  ");
+    without.insert_str(left_insert, &left_mount);
+    Some(without)
 }
 
 /// Splits the clock SVG into its `<defs>` block and top-level element markup
@@ -583,12 +754,67 @@ mod tests {
     }
 
     #[test]
+    fn ring_clang_swings_more_than_bells() {
+        // tau = 1/8 gives sin(4*pi*tau) = 1: peak stroke for both.
+        let peak = pose(ClockMode::Ring, RING_PERIOD * 0.125, None);
+        let clang = peak.part(LAYER_CLANG).rotate_deg.abs();
+        let bell = peak.part(LAYER_BELL_LEFT).rotate_deg.abs();
+        assert!(clang > bell * 2.0, "clang {clang} should swing more than bell {bell}");
+        assert!(bell <= 7.0, "bell amplitude {bell} should stay subtle");
+        assert!(clang <= 24.0, "clang amplitude {clang} must clear the bells");
+        let holder = peak.part(LAYER_BELL_HOLDER);
+        assert!(
+            (holder.rotate_deg - 0.0).abs() < 1e-6,
+            "holder arc must not tilt down into the bells"
+        );
+        assert!(holder.translate.1 <= -0.5, "arc should recoil upward on the beat");
+    }
+
+    #[test]
+    fn bell_mounts_are_fixed_at_base_and_follow_bell_at_top() {
+        let peak = pose(ClockMode::Ring, RING_PERIOD * 0.125, None);
+        for (mount_layer, bell_layer, bell_pivot, attach, base) in [
+            (
+                LAYER_BELL_LEFT_MOUNT,
+                LAYER_BELL_LEFT,
+                BELL_LEFT_PIVOT,
+                BELL_LEFT_MOUNT_ATTACH,
+                BELL_LEFT_MOUNT_BASE,
+            ),
+            (
+                LAYER_BELL_RIGHT_MOUNT,
+                LAYER_BELL_RIGHT,
+                BELL_RIGHT_PIVOT,
+                BELL_RIGHT_MOUNT_ATTACH,
+                BELL_RIGHT_MOUNT_BASE,
+            ),
+        ] {
+            let mount = peak.part(mount_layer);
+            let base_after = apply_part_transform(base, base, mount);
+            assert!(close(base_after.0, base.0) && close(base_after.1, base.1));
+            let top_after = apply_part_transform(attach, base, mount);
+            let (sin, cos) = peak.part(bell_layer).rotate_deg.to_radians().sin_cos();
+            let dx = attach.0 - bell_pivot.0;
+            let dy = attach.1 - bell_pivot.1;
+            let expected = (
+                bell_pivot.0 + dx * cos - dy * sin,
+                bell_pivot.1 + dx * sin + dy * cos,
+            );
+            assert!(close(top_after.0, expected.0), "{top_after:?} vs {expected:?}");
+            assert!(close(top_after.1, expected.1), "{top_after:?} vs {expected:?}");
+        }
+    }
+
+    #[test]
     fn splits_all_parts() {
-        let (_defs, elements) = split_top_level(CLOCK_SVG).expect("split");
+        let prepared = hoist_bell_mounts(CLOCK_SVG).expect("hoist mounts");
+        let (_defs, elements) = split_top_level(&prepared).expect("split");
         for expected in [
             "clang",
             "bell_right",
             "bell_left",
+            "bell_right_mount",
+            "bell_left_mount",
             "leg_right",
             "leg_left",
             "face_background",

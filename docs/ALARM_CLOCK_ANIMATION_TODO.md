@@ -6,6 +6,25 @@ bouncing body, spinning hands — on both `native-gui` (egui) and `web`
 (Leptos), using **transform-only animation** over cached part sprites and
 leaving idle CPU and retained memory essentially unchanged.
 
+- `native-gui/src/clock_preview.rs` (`--clock-test` animation-only egui app)
+- `web/clock-test.html` (standalone browser animation test page)
+
+## Test apps (animation-only)
+
+- **egui**: run `cargo run -- --clock-test` from `native-gui/` (or
+  `untamo --clock-test` from the packaged binary). The window shows only the
+  animated clock: `[Idle]` / `[Ring]` / `[Hello]` buttons and keys `1`/`2`/`3`
+  switch modes, clicking the clock replays the 2 s `Hello` one-shot (then it
+  returns to `Idle`), and `UNTAMO_REDUCED_MOTION=1` shows the rest pose.
+- **web**: from the repository root run
+  `python3 -m http.server 8000` and open
+  `http://127.0.0.1:8000/web/clock-test.html`. The page fetches the canonical
+  clock SVG, prefixes its IDs and wraps the animated parts in the browser,
+  loads `web/assets/extra.css`, and displays only the animation with
+  Idle/Ring/Hello controls, click-to-replay Hello, a size slider, a `07:30
+  hands` toggle, and a reduced-motion status note. (Opening the file directly
+  via `file://` cannot fetch the SVG; the page prints the server command.)
+
 ## Progress (implemented)
 
 - [x] Shared analytic pose spec (`Ring` 0.9 s loop, `Hello` 2 s one-shot,
@@ -13,8 +32,10 @@ leaving idle CPU and retained memory essentially unchanged.
       and matching sampled CSS keyframes in `web/assets/extra.css`.
 - [x] **egui**: per-part textures rasterized once per slot/scale, tight-cropped
       and cached in egui temp data (`Header` + `Ringing` slots only, clamped to
-      ≤ 1024 px tall); static artwork packed into one body texture; drawn as
-      transform-only textured quads. Header logo now runs `Hello`; PlayAlarm
+      ≤ 1024 px tall); static artwork packed into one body texture, with
+      separate animated layers for the `bell_holder` arc and the two bell
+      mounting stubs; drawn as transform-only
+      textured quads. Header logo now runs `Hello`; PlayAlarm
       uses the SVG rig in `Ring` mode with alarm-time hands.
 - [x] **web**: `web/build.rs` generates prefixed inline SVG variants from the
       canonical `native-gui/assets/icons/alarm-clock.svg` (unique IDs per
@@ -88,13 +109,14 @@ then kept as constants.
 | `face_background` | Clock face | Static |
 | `numbers` | Numerals 1–12 | Static |
 | `minute_grid` | Minute ticks | Static |
-| `bell_holder` | Handle/arch | Static (moves with root/body) |
+| `bell_holder` | Connecting arc | Recoil upward `0 → 1.2` units (Ring) / `0 → 1.0` (Hello) on the bell beat; no downward tilt, so it stays above the bells like the original |
 | `frame` | Round body rim | Static; root body gets squash/stretch + hop |
 | `hourHand` | Hour hand | Rotate about center pivot ≈ `(111.3, 187.7)` |
 | `minuteHand` | Minute hand | Rotate about center pivot ≈ `(111.3, 187.7)` |
 | `nub` | Center cap | Top layer; static relative to pivot or tiny scale pulse |
-| `bell_left`, `bell_right` | Bells | Rock ±15–22° about mounting point near inner top of each bell |
-| `clang` | Striker between bells | Wiggle ±10–15° at 2× bell frequency, opposite phase |
+| `bell_left`, `bell_right` | Bells | Rock ±4° (Ring) / ±3° (Hello) about mounting point near inner top of each bell |
+| `bell_left_mount`, `bell_right_mount` | Mounting stubs | Base edge fixed on the body rim (`60.82, 98.019` / `161.755, 98.023`); top edge follows the bell's attachment point via vertical scale + horizontal shear (bends/twists from the bell end as it receives the clang, bottom stays rigid) |
+| `clang` | Striker between bells | Swing ±18° (Ring) / ±14° (Hello) at 2× bell frequency; Ring amplitude stays below the ~25.5° bell-collision boundary so it never passes through a bell |
 
 Static artwork can be rendered/drawn as one background layer; only the moving
 parts above need per-part sprites/transforms.
@@ -110,20 +132,29 @@ look the same. Pure arithmetic (`sin`/`cos` + fixed matrices), no allocations.
   - `Ring` — looping, period `T ≈ 0.8–1.0 s`, two "beats" per cycle.
   - `Hello` — one-shot `1.8–2.0 s` damped burst for header logo click/hover
     (replaces the current whole-image shake).
-- **Suggested `Ring` pose** (`τ = elapsed / T`, angles in degrees):
-  - root/body: rotate `3° · sin(2πτ)`, vertical hop
-    `-4px · |sin(2πτ)|` (scaled to display size), squash/stretch
-    `scale(1 + 0.04·cos(4πτ), 1 - 0.04·cos(4πτ))`.
-  - bells: left `+18° · sin(4πτ)`, right `-18° · sin(4πτ)` (mirrored slap),
-    small outer bounce optional.
-  - clang: `+12° · sin(4πτ + π)` (hits alternate bells).
-  - legs: left `-10° · sin(4πτ)`, right `+10° · sin(4πτ)`.
-  - hands: minute hand makes one full revolution per cycle (or ±15° fast
-    wobble if full spin looks too wild), hour hand `360°/12` per cycle plus
-    wobble around the alarm time. Keep `nub` on top at the pivot.
-- **Suggested `Hello` pose** (`τ = elapsed / T_hello`, envelope
-  `e = sin(πτ)`): bells `±14° · e · sin(6πτ)`, clang opposite, one small
-  hop + squash, hands one eased full turn; rest at start/end.
+- **Ring pose** (`τ = elapsed / T`, angles in degrees):
+  - root/body: rotate `1.5° · sin(2πτ)`, vertical hop
+    `-2.5px · |sin(2πτ)|` (scaled to display size), squash/stretch
+    `scale(1 + 0.025·sin(4πτ), 1 - 0.025·sin(4πτ))`.
+  - bells: left `+4° · sin(4πτ)`, right `-4° · sin(4πτ)` (mirrored subtle
+    slap), small outer bounce optional.
+  - mounting stubs: bottom edge stays fixed at the body rim; top edge is
+    mapped to the bell's rotated attachment point using `scaleY` + `skewX`
+    around the base (e.g. ≈ `0.89` scale / `±15°` shear at the peak), so the
+    stub bends/twists from the bell end instead of moving rigidly.
+  - connecting arc (`bell_holder`): `translateY(-1.2 · |sin(4πτ)|)` — upward
+    recoil synced to the bell beat; it never tilts downward into the bells.
+  - clang: `-18° · sin(4πτ)`; at the peak this stays clear of the bell
+    silhouettes (collision starts around 25.5°), so the striker stops short
+    of/contact with the bell instead of passing through it.
+  - legs: left `-5° · sin(4πτ)`, right `+5° · sin(4πτ)`.
+  - hands: minute hand makes one full revolution per cycle, hour hand wobbles
+    `±7° · sin(4πτ)` around the alarm time. Keep `nub` on top at the pivot.
+- **Hello pose** (`τ = elapsed / T_hello`, envelope `e = sin(πτ)`): bells
+  `±3° · e · sin(6πτ)`, mounting stubs follow via the same base-fixed affine
+  map, connecting arc upward lift `1.0 · |e · sin(6πτ)|`, clang
+  `∓14° · e · sin(6πτ)`, one small hop + squash, legs `±5.5°`, hour hand
+  wobble `±9°`, hands one eased full turn; rest at start/end.
 - **Reduced motion**: return the rest pose when disabled.
 
 ## Shared asset prep

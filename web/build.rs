@@ -4,10 +4,13 @@ use std::path::PathBuf;
 
 const ANIMATED_PARTS: &[(&str, &str)] = &[
     ("clang", "clang"),
+    ("bell_right_mount", "bell-right-mount"),
     ("bell_right", "bell-right"),
     ("bell_left", "bell-left"),
+    ("bell_left_mount", "bell-left-mount"),
     ("leg_right", "leg-right"),
     ("leg_left", "leg-left"),
+    ("bell_holder", "bell-holder"),
     ("hourHand", "hour-hand"),
     ("minuteHand", "minute-hand"),
 ];
@@ -26,9 +29,10 @@ fn main() {
 }
 
 fn build_variant(svg: &str, prefix: &str) -> String {
-    let (defs, elements) = split_top_level(svg).expect("unexpected alarm clock SVG structure");
+    let prepared = hoist_bell_mounts(svg).expect("failed to hoist bell mounts");
+    let (defs, elements) = split_top_level(&prepared).expect("unexpected alarm clock SVG structure");
 
-    let mut ids: Vec<&str> = defs_and_ids(svg).into_iter().collect();
+    let mut ids: Vec<&str> = defs_and_ids(&prepared).into_iter().collect();
     ids.sort_by_key(|id| std::cmp::Reverse(id.len()));
 
     let mut body = String::new();
@@ -137,6 +141,72 @@ fn collapse_tag_whitespace(markup: &str) -> String {
         i += 1;
     }
     out
+}
+
+fn find_self_closing(svg: &str, id: &str) -> Option<(usize, usize)> {
+    let bytes = svg.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        let mut quote = 0u8;
+        while j < bytes.len() {
+            let c = bytes[j];
+            if quote != 0 {
+                if c == quote {
+                    quote = 0;
+                }
+            } else if c == b'"' || c == b'\'' {
+                quote = c;
+            } else if c == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= bytes.len() {
+            return None;
+        }
+        let tag_end = j + 1;
+        let tag = &svg[i..tag_end];
+        if tag.ends_with("/>") && tag_id(tag) == Some(id) {
+            return Some((i, tag_end));
+        }
+        i = tag_end;
+    }
+    None
+}
+
+fn hoist_bell_mounts(svg: &str) -> Option<String> {
+    let (right_start, right_end) = find_self_closing(svg, "rect11611")?;
+    let (left_start, left_end) = find_self_closing(svg, "rect3855")?;
+    let right_rect = &svg[right_start..right_end];
+    let left_rect = &svg[left_start..left_end];
+
+    let (first, second) = if right_start < left_start {
+        ((right_start, right_end), (left_start, left_end))
+    } else {
+        ((left_start, left_end), (right_start, right_end))
+    };
+    let mut without = String::with_capacity(svg.len());
+    without.push_str(&svg[..first.0]);
+    without.push_str(&svg[first.1..second.0]);
+    without.push_str(&svg[second.1..]);
+
+    let right_anchor = without.find("id=\"bell_right\"")?;
+    let right_insert = without[..right_anchor].rfind("<g")?;
+    let right_mount = format!(
+        "<g id=\"bell_right_mount\"><g transform=\"translate(23.429 -147.99)\">{right_rect}</g></g>\n  "
+    );
+    without.insert_str(right_insert, &right_mount);
+
+    let left_anchor = without.find("id=\"leg_right\"")?;
+    let left_insert = without[..left_anchor].rfind("<path")?;
+    let left_mount = format!("<g id=\"bell_left_mount\">{left_rect}</g>\n  ");
+    without.insert_str(left_insert, &left_mount);
+    Some(without)
 }
 
 fn tag_id(tag: &str) -> Option<&str> {

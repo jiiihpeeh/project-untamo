@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Untamo clock animation test</title>
+    <link rel="stylesheet" href="assets/extra.css" />
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: #10131a;
+        color: #e8edf5;
+      }
+      body {
+        display: flow-root;
+        min-width: 0;
+        min-height: 100vh;
+        font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      .clock-test-app {
+        box-sizing: border-box;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        padding: 24px;
+      }
+      .clock-test-title {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 700;
+      }
+      .clock-test-stage {
+        width: min(72vw, 320px);
+        aspect-ratio: 222.62 / 303.61;
+        border-radius: 20px;
+        background: radial-gradient(circle at 50% 55%, #1c2436 0%, #121722 72%);
+        cursor: pointer;
+      }
+      .clock-test-stage .untamo-clock {
+        width: 100%;
+        height: 100%;
+      }
+      .clock-test-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+      }
+      .clock-test-controls button {
+        padding: 7px 14px;
+        border: 1px solid #37435c;
+        border-radius: 999px;
+        background: #222a3a;
+        color: #e8edf5;
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .clock-test-controls button[aria-pressed="true"] {
+        border-color: #5a9bff;
+        background: #347ce4;
+      }
+      .clock-test-option {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #aebbd3;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .clock-test-option input[type="range"] {
+        width: 90px;
+        accent-color: #347ce4;
+      }
+      .clock-test-status {
+        margin: 0;
+        max-width: 440px;
+        color: #aebbd3;
+        font-size: 13px;
+        line-height: 1.5;
+        text-align: center;
+      }
+      .clock-test-error {
+        margin: 0;
+        padding: 20px;
+        color: #ffb4ab;
+        font-size: 13px;
+        line-height: 1.5;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="clock-test-app">
+      <h1 class="clock-test-title">Alarm clock animation test</h1>
+      <div
+        id="clock-stage"
+        class="clock-test-stage"
+        role="button"
+        tabindex="0"
+        aria-label="Animated alarm clock; click to replay Hello"
+        title="Click to replay Hello"
+      ></div>
+      <div class="clock-test-controls" role="group" aria-label="Clock mode">
+        <button type="button" data-mode="idle" aria-pressed="false">Idle</button>
+        <button type="button" data-mode="ring" aria-pressed="true">Ring</button>
+        <button type="button" data-mode="hello" aria-pressed="false">Hello</button>
+        <label class="clock-test-option">
+          Size
+          <input id="clock-size" type="range" min="140" max="440" step="10" value="320" />
+        </label>
+        <label class="clock-test-option">
+          <input id="clock-alarm" type="checkbox" />
+          07:30 hands
+        </label>
+      </div>
+      <p id="clock-status" class="clock-test-status"></p>
+    </main>
+
+    <script>
+      (() => {
+        const stage = document.getElementById("clock-stage");
+        const status = document.getElementById("clock-status");
+        const sizeInput = document.getElementById("clock-size");
+        const alarmInput = document.getElementById("clock-alarm");
+        const modeButtons = [...document.querySelectorAll("button[data-mode]")];
+        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+        const ANIMATED_PARTS = {
+          clang: "clang",
+          bell_right: "bell-right",
+          bell_left: "bell-left",
+          bell_right_mount: "bell-right-mount",
+          bell_left_mount: "bell-left-mount",
+          leg_right: "leg-right",
+          leg_left: "leg-left",
+          bell_holder: "bell-holder",
+          hourHand: "hour-hand",
+          minuteHand: "minute-hand",
+        };
+        const MODE_LABELS = {
+          idle: "Idle - rest pose",
+          ring: "Ring - 0.9 s loop",
+          hello: "Hello - 2 s one-shot",
+        };
+        const SVG_NS = "http://www.w3.org/2000/svg";
+
+        let host = null;
+        let helloTimeout = 0;
+
+        function updateStatus() {
+          if (!host) return;
+          const mode = host.dataset.clockMode || "idle";
+          const motion = reducedMotion.matches
+            ? " - reduced motion: animations off"
+            : "";
+          status.textContent = `${MODE_LABELS[mode]}${motion}`;
+        }
+
+        function applyMode(mode) {
+          window.clearTimeout(helloTimeout);
+          host.dataset.clockMode = mode;
+          for (const button of modeButtons) {
+            button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+          }
+          updateStatus();
+          if (mode === "hello") {
+            helloTimeout = window.setTimeout(() => applyMode("idle"), 2000);
+          }
+        }
+
+        function triggerHello() {
+          window.clearTimeout(helloTimeout);
+          // Force a style flush so Hello restarts even when already active.
+          host.dataset.clockMode = "idle";
+          void host.offsetWidth;
+          applyMode("hello");
+        }
+
+        function prefixIds(source) {
+          const ids = [...source.matchAll(/id="([^"]+)"/g)]
+            .map((match) => match[1])
+            .sort((a, b) => b.length - a.length);
+          let result = source;
+          for (const id of ids) {
+            const prefixed = `clock-test-${id}`;
+            result = result
+              .split(`id="${id}"`)
+              .join(`id="${prefixed}"`)
+              .split(`url(#${id})`)
+              .join(`url(#${prefixed})`)
+              .split(`href="#${id}"`)
+              .join(`href="#${prefixed}"`);
+          }
+          return result;
+        }
+
+        function prepareSvg(source) {
+          const doc = new DOMParser().parseFromString(prefixIds(source), "image/svg+xml");
+          const root = doc.documentElement;
+          if (root.nodeName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) {
+            throw new Error("invalid alarm clock SVG");
+          }
+          for (const child of [...root.children]) {
+            const tag = child.tagName.toLowerCase();
+            if (tag === "title" || tag.endsWith("namedview")) child.remove();
+          }
+          const defs = root.querySelector("defs");
+          const rootGroup = doc.createElementNS(SVG_NS, "g");
+          rootGroup.setAttribute("class", "clock-root");
+          rootGroup.setAttribute("data-part", "root");
+          for (const child of [...root.children]) {
+            if (child === defs) continue;
+            const id = child.getAttribute("id") || "";
+            const rawId = id.startsWith("clock-test-") ? id.slice("clock-test-".length) : id;
+            if (Object.prototype.hasOwnProperty.call(ANIMATED_PARTS, rawId)) {
+              const wrapper = doc.createElementNS(SVG_NS, "g");
+              wrapper.setAttribute("class", `clock-part clock-${ANIMATED_PARTS[rawId]}`);
+              wrapper.setAttribute("data-part", rawId);
+              wrapper.appendChild(child);
+              rootGroup.appendChild(wrapper);
+            } else {
+              rootGroup.appendChild(child);
+            }
+          }
+          root.replaceChildren(...(defs ? [defs] : []), rootGroup);
+          root.setAttribute("class", "untamo-clock-svg");
+          root.setAttribute("preserveAspectRatio", "xMidYMid meet");
+          root.setAttribute("aria-hidden", "true");
+          root.setAttribute("focusable", "false");
+          return root;
+        }
+
+        async function loadSvgSource() {
+          const candidates = [
+            "../native-gui/assets/icons/alarm-clock.svg",
+            "assets/alarm-clock.svg",
+            "/logo.svg",
+          ];
+          let lastError = null;
+          for (const url of candidates) {
+            try {
+              const response = await fetch(url);
+              if (response.ok) return await response.text();
+              lastError = new Error(`${url}: HTTP ${response.status}`);
+            } catch (error) {
+              lastError = error;
+            }
+          }
+          throw lastError ?? new Error("no alarm clock SVG source");
+        }
+
+        async function start() {
+          const source = await loadSvgSource();
+          const svg = prepareSvg(source);
+
+          host = document.createElement("span");
+          host.className = "untamo-clock";
+          host.dataset.clockMode = "idle";
+          host.appendChild(svg);
+          stage.replaceChildren(host);
+
+          for (const button of modeButtons) {
+            button.addEventListener("click", () => {
+              if (button.dataset.mode === "hello") {
+                triggerHello();
+              } else {
+                applyMode(button.dataset.mode);
+              }
+            });
+          }
+          stage.addEventListener("click", triggerHello);
+          stage.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              triggerHello();
+            }
+          });
+          sizeInput.addEventListener("input", () => {
+            stage.style.width = `min(72vw, ${sizeInput.value}px)`;
+          });
+          alarmInput.addEventListener("change", () => {
+            if (alarmInput.checked) {
+              host.style.setProperty("--clock-hour-base", "225deg");
+              host.style.setProperty("--clock-minute-base", "180deg");
+            } else {
+              host.style.removeProperty("--clock-hour-base");
+              host.style.removeProperty("--clock-minute-base");
+            }
+          });
+          reducedMotion.addEventListener("change", updateStatus);
+
+          applyMode("ring");
+        }
+
+        start().catch((error) => {
+          console.error(error);
+          stage.innerHTML =
+            '<p class="clock-test-error">Could not load alarm-clock.svg.</p>';
+          status.textContent =
+            "Serve the repository root over HTTP: python3 -m http.server 8000, then open http://127.0.0.1:8000/web/clock-test.html";
+        });
+      })();
+    </script>
+  </body>
+</html>

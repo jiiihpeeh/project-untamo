@@ -1,6 +1,8 @@
 pub mod alarm_bridge;
 pub mod app;
 pub mod audio;
+#[cfg(not(target_os = "android"))]
+pub mod clock_preview;
 pub mod platform;
 pub mod push_bridge;
 pub mod qr_camera;
