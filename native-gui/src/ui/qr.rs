@@ -264,6 +264,7 @@ impl UntamoApp {
 
     pub(crate) fn apply_login_response(&mut self, response: untamo_core::models::LoginResponse) {
         self.stop_qr_camera();
+        self.session_offline = false;
         let active = response.active;
         self.state.token = response.token.clone();
         self.state.ws_token = response.ws_token.clone();

@@ -1489,6 +1489,7 @@ impl UntamoApp {
                         self.state = untamo_core::PersistedState::default();
                         self.api = untamo_core::ApiClient::new(self.state.address.clone());
                         self.session = SessionStatus::NotValid;
+                        self.session_offline = false;
                         self.settings.show = false;
                         self.route = Route::Login;
                         self.history.clear();

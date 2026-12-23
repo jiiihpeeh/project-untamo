@@ -447,7 +447,7 @@ struct ClockRig {
 }
 
 fn cache_id(slot: ClockSlot) -> Id {
-    Id::new(("untamo-alarm-clock-rig", slot))
+    Id::unique(("untamo-alarm-clock-rig", slot))
 }
 
 fn rig_for(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockRig> {

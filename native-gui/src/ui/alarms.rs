@@ -723,17 +723,37 @@ impl UntamoApp {
                             alarm.active = active;
                             alarm.fingerprint = self.state.fingerprint.clone();
                             alarm.modified = Local::now().timestamp_millis();
-                            let api = self.api.clone();
-                            let events = self.events.clone();
-                            let attempted = alarm.clone();
-                            self.runtime.spawn(async move {
-                                let result = api.update_alarm(&alarm).await;
-                                events.send(AppEvent::AlarmUpdated {
-                                    alarm: attempted,
-                                    result,
-                                    from_toggle: true,
+                            if self.session_offline {
+                                alarm.offline = true;
+                                if let Some(existing) = self
+                                    .state
+                                    .alarms
+                                    .iter_mut()
+                                    .find(|item| item.id == alarm.id)
+                                {
+                                    *existing = alarm;
+                                } else {
+                                    self.state.alarms.push(alarm);
+                                }
+                                self.save();
+                                self.notify(
+                                    ToastKind::Warning,
+                                    "Offline",
+                                    "Alarm saved offline. It will sync when the server is reachable.",
+                                );
+                            } else {
+                                let api = self.api.clone();
+                                let events = self.events.clone();
+                                let attempted = alarm.clone();
+                                self.runtime.spawn(async move {
+                                    let result = api.update_alarm(&alarm).await;
+                                    events.send(AppEvent::AlarmUpdated {
+                                        alarm: attempted,
+                                        result,
+                                        from_toggle: true,
+                                    });
                                 });
-                            });
+                            }
                         }
                     }
                 }
@@ -1151,29 +1171,35 @@ impl UntamoApp {
                         };
                         alarm.modified = Local::now().timestamp_millis();
                         let mut alarm = alarm.clone();
-                        let api = self.api.clone();
-                        let events = self.events.clone();
-                        if let Some(id) = self.alarm_editor.editing_id.clone() {
-                            alarm.id = id;
-                            let attempted = alarm.clone();
-                            self.runtime.spawn(async move {
-                                let result = api.update_alarm(&alarm).await;
-                                events.send(AppEvent::AlarmUpdated {
-                                    alarm: attempted,
-                                    result,
-                                    from_toggle: false,
-                                });
-                            });
+                        let editing_id = self.alarm_editor.editing_id.clone();
+                        if self.session_offline {
+                            self.save_alarm_offline(alarm, editing_id);
+                            close = true;
                         } else {
-                            alarm.id.clear();
-                            let attempted = alarm.clone();
-                            self.runtime.spawn(async move {
-                                let result = api.create_alarm(&alarm).await;
-                                events.send(AppEvent::AlarmCreated {
-                                    alarm: attempted,
-                                    result,
+                            let api = self.api.clone();
+                            let events = self.events.clone();
+                            if let Some(id) = editing_id {
+                                alarm.id = id;
+                                let attempted = alarm.clone();
+                                self.runtime.spawn(async move {
+                                    let result = api.update_alarm(&alarm).await;
+                                    events.send(AppEvent::AlarmUpdated {
+                                        alarm: attempted,
+                                        result,
+                                        from_toggle: false,
+                                    });
                                 });
-                            });
+                            } else {
+                                alarm.id.clear();
+                                let attempted = alarm.clone();
+                                self.runtime.spawn(async move {
+                                    let result = api.create_alarm(&alarm).await;
+                                    events.send(AppEvent::AlarmCreated {
+                                        alarm: attempted,
+                                        result,
+                                    });
+                                });
+                            }
                         }
                     }
                 }
@@ -1224,13 +1250,21 @@ impl UntamoApp {
             widgets::modal_actions(ui, |ui| {
                 if widgets::button(ui, p, "OK", ButtonVariant::Error, ButtonSize::Md).clicked() {
                     let id = alarm.id.clone();
-                    let api = self.api.clone();
-                    let events = self.events.clone();
                     self.delete_alarm.open = false;
-                    self.runtime.spawn(async move {
-                        let result = api.delete_alarm(&id).await;
-                        events.send(AppEvent::AlarmDeleted { id, result });
-                    });
+                    if self.session_offline {
+                        self.notify(
+                            ToastKind::Warning,
+                            "Offline",
+                            "Delete alarm is not available offline.",
+                        );
+                    } else {
+                        let api = self.api.clone();
+                        let events = self.events.clone();
+                        self.runtime.spawn(async move {
+                            let result = api.delete_alarm(&id).await;
+                            events.send(AppEvent::AlarmDeleted { id, result });
+                        });
+                    }
                     close = true;
                 }
                 if widgets::button(ui, p, "Cancel", ButtonVariant::Default, ButtonSize::Md)

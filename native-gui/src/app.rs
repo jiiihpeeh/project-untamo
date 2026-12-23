@@ -182,6 +182,8 @@ pub struct UntamoApp {
     pub(crate) state: PersistedState,
     pub(crate) state_path: PathBuf,
     pub(crate) session: SessionStatus,
+    /// The cached session remains usable while the server is unreachable.
+    pub(crate) session_offline: bool,
     pub(crate) route: Route,
     pub(crate) history: Vec<Route>,
     pub(crate) events: EventSender,
@@ -297,6 +299,7 @@ impl UntamoApp {
             state,
             state_path,
             session: SessionStatus::NotValid,
+            session_offline: false,
             route: Route::Login,
             history: Vec::new(),
             events,
@@ -367,7 +370,13 @@ impl UntamoApp {
             pending_notification_route: None,
         };
         if !app.state.token.is_empty() {
-            app.session = SessionStatus::Validating;
+            // A persisted session is usable immediately from the cached
+            // snapshot. Validate in the background and only log out on an
+            // explicit 401; an unreachable server must not block the app.
+            app.session = SessionStatus::Valid;
+            app.session_offline = false;
+            app.route = cached_session_route(&app.state);
+            app.last_session_retry_ms = Local::now().timestamp_millis();
             app.spawn_validate_session();
         }
         app
@@ -647,6 +656,7 @@ impl UntamoApp {
                 self.emoji.anchor = None;
                 self.state.clear_session();
                 self.session = SessionStatus::NotValid;
+                self.session_offline = false;
                 self.reset_push_on_session_end();
                 self.save();
                 self.route = Route::Login;
@@ -679,6 +689,7 @@ impl UntamoApp {
         self.emoji.anchor = None;
         self.state.clear_session();
         self.session = SessionStatus::NotValid;
+        self.session_offline = false;
         self.reset_push_on_session_end();
         self.save();
         self.route = Route::Login;
@@ -831,6 +842,43 @@ impl UntamoApp {
         });
     }
 
+    pub(crate) fn mark_session_offline(&mut self, notify: bool) {
+        let already_offline = self.session_offline;
+        self.session_offline = true;
+        self.last_session_retry_ms = Local::now().timestamp_millis();
+        if notify && !already_offline {
+            self.notify(
+                ToastKind::Warning,
+                "Offline",
+                "Can not contact server. Using cached data.",
+            );
+        }
+    }
+
+    /// Saves an alarm to the cached snapshot immediately while offline; the
+    /// baseline sync / next update will flush it when the server is reachable.
+    pub(crate) fn save_alarm_offline(&mut self, mut alarm: Alarm, editing_id: Option<String>) {
+        alarm.offline = true;
+        if let Some(id) = editing_id {
+            alarm.id = id;
+            if let Some(existing) = self.state.alarms.iter_mut().find(|item| item.id == alarm.id)
+            {
+                *existing = alarm;
+            } else {
+                self.state.alarms.push(alarm);
+            }
+        } else {
+            alarm.id = format!("{}OFFLINE", untamo_core::state::generate_fingerprint());
+            self.state.alarms.push(alarm);
+        }
+        self.save();
+        self.notify(
+            ToastKind::Warning,
+            "Offline",
+            "Alarm saved offline. It will sync when the server is reachable.",
+        );
+    }
+
     pub(crate) fn spawn_captcha(&mut self) {
         if self.activate.fetching_captcha || self.activate.captcha_loaded {
             return;
@@ -850,6 +898,7 @@ impl UntamoApp {
         let email = self.login.email.trim().to_owned();
         let password = self.login.password.clone();
         self.session = SessionStatus::Validating;
+        self.session_offline = false;
         self.runtime.spawn(async move {
             let result = api.login(&email, &password).await;
             events.send(AppEvent::Login(result));
@@ -1177,15 +1226,26 @@ impl UntamoApp {
                 Ok(response) => self.apply_login_response(response),
                 Err(_) => {
                     self.session = SessionStatus::NotValid;
+                    self.session_offline = false;
                     self.notify(ToastKind::Error, "Log In", "Log In Failed");
                 }
             },
             AppEvent::SessionChecked(result) => match result {
                 Ok(()) => {
+                    let was_offline = self.session_offline;
                     self.session = SessionStatus::Valid;
+                    self.session_offline = false;
                     self.last_background_sync_ms = Local::now().timestamp_millis();
                     crate::platform::android_ensure_baseline_sync();
-                    self.notify(ToastKind::Info, "Session", "Continuing session.");
+                    self.notify(
+                        ToastKind::Info,
+                        "Session",
+                        if was_offline {
+                            "Connection restored. Synced cached data."
+                        } else {
+                            "Continuing session."
+                        },
+                    );
                     if self.ringing_alarm.is_none() && self.route != Route::PlayAlarm {
                         self.redirect(if self.state.current_device.is_some() {
                             Route::Alarms
@@ -1200,6 +1260,7 @@ impl UntamoApp {
                 }
                 Err(err) if err.is_unauthorized() => {
                     self.session = SessionStatus::NotValid;
+                    self.session_offline = false;
                     self.state.clear_session();
                     self.stop_ws();
                     self.finished_timers.clear();
@@ -1209,16 +1270,32 @@ impl UntamoApp {
                     self.notify(ToastKind::Error, "Session", "Session invalid.");
                 }
                 Err(_) => {
-                    let already_unknown = self.session == SessionStatus::Unknown;
-                    self.session = SessionStatus::Unknown;
-                    if !already_unknown {
-                        self.redirect(Route::Login);
-                        self.notify(ToastKind::Warning, "Session", "Can not contact server.");
+                    if !self.state.token.is_empty() {
+                        // Keep the persisted session usable offline. Only an
+                        // explicit 401 (above) may invalidate it.
+                        self.session = SessionStatus::Valid;
+                        self.mark_session_offline(true);
+                        if matches!(self.route, Route::Login | Route::Register) {
+                            self.redirect(cached_session_route(&self.state));
+                        }
+                    } else {
+                        let already_unknown = self.session == SessionStatus::Unknown;
+                        self.session = SessionStatus::Unknown;
+                        self.session_offline = false;
+                        if !already_unknown {
+                            self.redirect(Route::Login);
+                            self.notify(
+                                ToastKind::Warning,
+                                "Session",
+                                "Can not contact server.",
+                            );
+                        }
                     }
                 }
             },
             AppEvent::Updated(result) => match result {
                 Ok(update) => {
+                    self.session_offline = false;
                     let old_devices = self.state.devices.clone();
                     self.state.user = update.user;
                     let local_alarms = std::mem::take(&mut self.state.alarms);
@@ -1261,6 +1338,7 @@ impl UntamoApp {
                 }
                 Err(err) if err.is_unauthorized() => {
                     self.session = SessionStatus::NotValid;
+                    self.session_offline = false;
                     self.state.clear_session();
                     self.stop_ws();
                     self.finished_timers.clear();
@@ -1268,6 +1346,9 @@ impl UntamoApp {
                     self.save();
                     self.redirect(Route::Login);
                     self.notify(ToastKind::Error, "Session", "Session invalid.");
+                }
+                Err(err) if err.status.is_none() && !self.state.token.is_empty() => {
+                    self.mark_session_offline(true);
                 }
                 Err(_) => {
                     self.notify(ToastKind::Error, "Update", "Update failed");
@@ -1330,6 +1411,7 @@ impl UntamoApp {
                 Ok(_) => {
                     self.state.user.active = true;
                     self.session = SessionStatus::Valid;
+                    self.session_offline = false;
                     crate::platform::android_ensure_baseline_sync();
                     self.notify(ToastKind::Info, "Activate", "Account activated");
                     self.redirect(Route::Welcome);
@@ -1763,6 +1845,7 @@ impl UntamoApp {
                 Ok(response) => self.apply_login_response(response),
                 Err(_) => {
                     self.session = SessionStatus::NotValid;
+                    self.session_offline = false;
                     self.notify(ToastKind::Error, "Log In", "Log In Failed");
                 }
             },
@@ -2671,6 +2754,7 @@ impl UntamoApp {
             state,
             state_path,
             session: SessionStatus::NotValid,
+            session_offline: false,
             route: Route::Login,
             history: Vec::new(),
             events,
@@ -2913,6 +2997,12 @@ impl UntamoApp {
                 SessionStatus::Unknown if now - self.last_session_retry_ms >= 30_000 => {
                     self.last_session_retry_ms = now;
                     self.spawn_validate_session();
+                }
+                SessionStatus::Valid if self.session_offline => {
+                    if now - self.last_session_retry_ms >= 30_000 {
+                        self.last_session_retry_ms = now;
+                        self.spawn_validate_session();
+                    }
                 }
                 SessionStatus::Valid if now - self.last_background_sync_ms >= 5 * 60 * 1000 => {
                     self.last_background_sync_ms = now;
@@ -3213,6 +3303,14 @@ fn parse_ring_alarm<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
     None
 }
 
+fn cached_session_route(state: &PersistedState) -> Route {
+    if state.current_device.is_some() {
+        Route::Alarms
+    } else {
+        Route::Welcome
+    }
+}
+
 fn notification_route_from_name(name: &str) -> Option<Route> {
     match name.trim().to_ascii_lowercase().as_str() {
         "alarms" => Some(Route::Alarms),
@@ -3498,6 +3596,114 @@ mod tests {
         let (id, due) = app.scheduled_alarm.clone().expect("rescheduled alarm");
         assert_eq!(id, "alarm-1");
         assert!(due < far_future);
+    }
+
+    #[test]
+    fn unreachable_server_keeps_cached_session_usable_offline() {
+        let ctx = Context::default();
+        let mut state = PersistedState {
+            token: "persisted-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            devices: vec![Device {
+                id: "dev-1".to_owned(),
+                device_name: "Phone".to_owned(),
+                device_type: DeviceType::Phone,
+            }],
+            ..Default::default()
+        };
+        let mut alarm = test_alarm("cached-alarm", 1, false);
+        alarm.devices = vec!["dev-1".to_owned()];
+        state.alarms = vec![alarm];
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.session = SessionStatus::Valid;
+        app.route = Route::Alarms;
+        app.handle_event(
+            &ctx,
+            AppEvent::SessionChecked(Err(untamo_core::ApiError::network("offline"))),
+        );
+        assert_eq!(app.session, SessionStatus::Valid);
+        assert!(app.session_offline);
+        assert_eq!(app.route, Route::Alarms);
+        assert_eq!(app.state.token, "persisted-session");
+        assert_eq!(app.state.alarms.len(), 1);
+
+        // A later collapsed validation failure keeps the session usable and
+        // shows no repeated offline toast.
+        let toasts = app.toasts.len();
+        app.handle_event(
+            &ctx,
+            AppEvent::SessionChecked(Err(untamo_core::ApiError::network("offline"))),
+        );
+        assert_eq!(app.session, SessionStatus::Valid);
+        assert_eq!(app.route, Route::Alarms);
+        assert_eq!(app.toasts.len(), toasts);
+    }
+
+    #[test]
+    fn unauthorized_session_still_clears_cached_state() {
+        let ctx = Context::default();
+        let state = PersistedState {
+            token: "expired-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            devices: vec![Device {
+                id: "dev-1".to_owned(),
+                device_name: "Phone".to_owned(),
+                device_type: DeviceType::Phone,
+            }],
+            ..Default::default()
+        };
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.session = SessionStatus::Valid;
+        app.route = Route::Alarms;
+        app.handle_event(
+            &ctx,
+            AppEvent::SessionChecked(Err(untamo_core::ApiError::status(401, "Unauthorized"))),
+        );
+        assert_eq!(app.session, SessionStatus::NotValid);
+        assert!(!app.session_offline);
+        assert!(app.state.token.is_empty());
+        assert_eq!(app.route, Route::Login);
+    }
+
+    #[test]
+    fn offline_alarm_save_queues_without_network() {
+        let ctx = Context::default();
+        let state = PersistedState {
+            token: "persisted-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            ..Default::default()
+        };
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        let mut new_alarm = test_alarm("draft", 1, false);
+        new_alarm.id.clear();
+        app.save_alarm_offline(new_alarm.clone(), None);
+        assert_eq!(app.state.alarms.len(), 1);
+        assert!(app.state.alarms[0].offline);
+        assert!(app.state.alarms[0].id.ends_with("OFFLINE"));
+
+        let mut edit_alarm = test_alarm("existing", 2, false);
+        app.state.alarms.push(edit_alarm.clone());
+        edit_alarm.label = "Edited offline".to_owned();
+        app.save_alarm_offline(edit_alarm, Some("existing".to_owned()));
+        let saved = app
+            .state
+            .alarms
+            .iter()
+            .find(|alarm| alarm.id == "existing")
+            .expect("edited alarm");
+        assert!(saved.offline);
+        assert_eq!(saved.label, "Edited offline");
+    }
+
+    #[test]
+    fn cached_session_route_uses_current_device_when_available() {
+        let state = PersistedState::default();
+        assert_eq!(cached_session_route(&state), Route::Welcome);
+        let state = PersistedState {
+            current_device: Some("dev-1".to_owned()),
+            ..Default::default()
+        };
+        assert_eq!(cached_session_route(&state), Route::Alarms);
     }
 
     #[test]
