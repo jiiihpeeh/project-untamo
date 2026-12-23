@@ -1787,25 +1787,6 @@ body.dark {
   93.75% { transform: rotate(-3.536deg); }
   100% { transform: rotate(0deg); }
 }
-@keyframes untamo-clock-ring-hour-hand {
-  0% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 0deg)); }
-  6.25% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 4.95deg)); }
-  12.5% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 7deg)); }
-  18.75% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 4.95deg)); }
-  25% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 0deg)); }
-  31.25% { transform: rotate(calc(var(--clock-hour-base, 0deg) + -4.95deg)); }
-  37.5% { transform: rotate(calc(var(--clock-hour-base, 0deg) + -7deg)); }
-  43.75% { transform: rotate(calc(var(--clock-hour-base, 0deg) + -4.95deg)); }
-  50% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 0deg)); }
-  56.25% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 4.95deg)); }
-  62.5% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 7deg)); }
-  68.75% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 4.95deg)); }
-  75% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 0deg)); }
-  81.25% { transform: rotate(calc(var(--clock-hour-base, 0deg) + -4.95deg)); }
-  87.5% { transform: rotate(calc(var(--clock-hour-base, 0deg) + -7deg)); }
-  93.75% { transform: rotate(calc(var(--clock-hour-base, 0deg) + -4.95deg)); }
-  100% { transform: rotate(calc(var(--clock-hour-base, 0deg) + 0deg)); }
-}
 @keyframes untamo-clock-hello-root {
   0% { transform: translateY(0px) rotate(0deg) scale(1,1); }
   4.1667% { transform: translateY(-0.135px) rotate(0.131deg) scale(1.001,0.999); }
@@ -2103,10 +2084,6 @@ body.dark {
   95.8333% { transform: rotate(calc(var(--clock-minute-base, 0deg) + 359.974deg)); }
   100% { transform: rotate(calc(var(--clock-minute-base, 0deg) + 360deg)); }
 }
-@keyframes untamo-clock-ring-minute {
-  0% { transform: rotate(calc(var(--clock-minute-base, 0deg) + 0deg)); }
-  100% { transform: rotate(calc(var(--clock-minute-base, 0deg) + 360deg)); }
-}
 
 .untamo-clock[data-clock-mode="ring"] .clock-root { animation: untamo-clock-ring-root 0.9s linear infinite; }
 .untamo-clock[data-clock-mode="ring"] .clock-clang { animation: untamo-clock-ring-clang 0.9s linear infinite; }
@@ -2117,8 +2094,6 @@ body.dark {
 .untamo-clock[data-clock-mode="ring"] .clock-bell-holder { animation: untamo-clock-ring-bell-holder 0.9s linear infinite; }
 .untamo-clock[data-clock-mode="ring"] .clock-leg-left { animation: untamo-clock-ring-leg-left 0.9s linear infinite; }
 .untamo-clock[data-clock-mode="ring"] .clock-leg-right { animation: untamo-clock-ring-leg-right 0.9s linear infinite; }
-.untamo-clock[data-clock-mode="ring"] .clock-hour-hand { animation: untamo-clock-ring-hour-hand 0.9s linear infinite; }
-.untamo-clock[data-clock-mode="ring"] .clock-minute-hand { animation: untamo-clock-ring-minute 0.9s linear infinite; }
 
 .untamo-clock[data-clock-mode="hello"] .clock-root { animation: untamo-clock-hello-root 2s linear 1 both; }
 .untamo-clock[data-clock-mode="hello"] .clock-clang { animation: untamo-clock-hello-clang 2s linear 1 both; }

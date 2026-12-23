@@ -388,6 +388,15 @@ impl UntamoApp {
                     center,
                     egui::vec2(clock_side, clock_side),
                 );
+                let ring_elapsed = self
+                    .ring_started_at
+                    .map(|start| (now - start).max(0) as f32 / 1000.0)
+                    .unwrap_or(time);
+                let wall_angles = if cfg!(test) {
+                    None
+                } else {
+                    Some(crate::ui::alarm_clock::local_hand_angles())
+                };
                 crate::ui::alarm_clock::paint(
                     &ctx,
                     ui.painter(),
@@ -398,8 +407,9 @@ impl UntamoApp {
                     } else {
                         crate::ui::alarm_clock::ClockMode::Idle
                     },
-                    time,
+                    ring_elapsed,
                     Some((alarm.time[0], alarm.time[1])),
+                    wall_angles,
                 );
             }
 

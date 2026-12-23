@@ -157,6 +157,68 @@
 
         let host = null;
         let helloTimeout = 0;
+        let handTimer = 0;
+
+        function selectedAlarm() {
+          return alarmInput.checked ? [7, 30] : [12, 0];
+        }
+
+        function handAnglesAt(hour, minute, seconds) {
+          const totalMinutes = (hour % 12) * 60 + minute + Math.min(Math.max(seconds, 0), 59.999) / 60;
+          return [((totalMinutes * 0.5) % 360 + 360) % 360, ((totalMinutes * 6) % 360 + 360) % 360];
+        }
+
+        function baseAngles(hour, minute) {
+          return handAnglesAt(hour, minute, 0);
+        }
+
+        function wallAngles() {
+          const now = new Date();
+          return handAnglesAt(
+            now.getHours(),
+            now.getMinutes(),
+            now.getSeconds() + now.getMilliseconds() / 1000,
+          );
+        }
+
+        function shortestDelta(target, start) {
+          return ((((target - start + 180) % 360) + 360) % 360) - 180;
+        }
+
+        function applyHands(hourDeg, minuteDeg) {
+          host.style.setProperty("--clock-hour-base", `${((hourDeg % 360) + 360) % 360}deg`);
+          host.style.setProperty("--clock-minute-base", `${((minuteDeg % 360) + 360) % 360}deg`);
+        }
+
+        function stopHands() {
+          window.clearInterval(handTimer);
+          handTimer = 0;
+        }
+
+        function staticHands() {
+          stopHands();
+          const [hour, minute] = selectedAlarm();
+          const [hourDeg, minuteDeg] = baseAngles(hour, minute);
+          applyHands(hourDeg, minuteDeg);
+        }
+
+        function ringHands() {
+          stopHands();
+          const [hour, minute] = selectedAlarm();
+          const [startHour, startMinute] = baseAngles(hour, minute);
+          const startedAt = performance.now();
+          const update = () => {
+            const progress = Math.min(Math.max((performance.now() - startedAt) / 15000, 0), 1);
+            const eased = progress * progress * (3 - 2 * progress);
+            const [targetHour, targetMinute] = wallAngles();
+            applyHands(
+              startHour + shortestDelta(targetHour, startHour) * eased,
+              startMinute + shortestDelta(targetMinute, startMinute) * eased,
+            );
+          };
+          update();
+          handTimer = window.setInterval(update, 250);
+        }
 
         function updateStatus() {
           if (!host) return;
@@ -174,6 +236,11 @@
             button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
           }
           updateStatus();
+          if (mode === "ring") {
+            ringHands();
+          } else {
+            staticHands();
+          }
           if (mode === "hello") {
             helloTimeout = window.setTimeout(() => applyMode("idle"), 2000);
           }
@@ -290,12 +357,10 @@
             stage.style.width = `min(72vw, ${sizeInput.value}px)`;
           });
           alarmInput.addEventListener("change", () => {
-            if (alarmInput.checked) {
-              host.style.setProperty("--clock-hour-base", "225deg");
-              host.style.setProperty("--clock-minute-base", "180deg");
+            if ((host.dataset.clockMode || "idle") === "ring") {
+              ringHands();
             } else {
-              host.style.removeProperty("--clock-hour-base");
-              host.style.removeProperty("--clock-minute-base");
+              staticHands();
             }
           });
           reducedMotion.addEventListener("change", updateStatus);

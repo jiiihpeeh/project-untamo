@@ -18,8 +18,8 @@ leaving idle CPU and retained memory essentially unchanged.
   returns to `Idle`), and `UNTAMO_REDUCED_MOTION=1` shows the rest pose.
   `Set Time…` (or key `T`) opens the shared **Set Time** modal (same circular
   hour/minute sliders and spin controls as the alarm editor) to set the
-  clock's hands; the selected time is used as the rest pose and as the base
-  for Ring/Hello hand motion.
+  clock's hands; the selected time is used as the rest pose and as the
+  starting alarm time for Ring's 15 s seek to the live current time.
 - **web**: from the repository root run
   `python3 -m http.server 8000` and open
   `http://127.0.0.1:8000/web/clock-test.html`. The page fetches the canonical
@@ -56,13 +56,22 @@ leaving idle CPU and retained memory essentially unchanged.
 - [x] Texture accounting: `ClockRig` tracks `pixel_bytes`, logs it with
       `tracing::debug!`, debug-asserts a 4 MB worst-case budget at the 1024 px
       clamp, and a unit test checks tight cropping / bounded size.
+- [x] Alarm popup hands: PlayAlarm Ring starts at the alarm's set time
+      (elapsed 0), then eases to the live wall-clock time over 15 s
+      (smoothstep, shortest angular path) and afterwards tracks the current
+      time on both egui and web. Web `AnimatedClock` updates the CSS base hand
+      variables every 250 ms while the alarm slot is mounted (only when the
+      string changes); Ring CSS no longer spins the minute hand or wobbles the
+      hour hand. Web `PlayAlarmPage` memoizes `ringing_alarm` so the 1 s
+      `data.now` tick does not recreate the clock component and reset its
+      seek timer.
 - [x] Toolbar logo hands now show the local wall-clock time on egui and web:
       egui passes `Local::now()` hour/minute to the rig and schedules a
       repaint at the next minute boundary (snapshots pin 12:00 under test);
       web `AnimatedClock` with `live_time` updates `--clock-hour-base` /
       `--clock-minute-base` from `Date` (~1 s timer, DOM base variables only
       change on a minute tick), including during reduced motion.
-- [x] Verification so far: native `cargo test --lib` (111 passed, snapshots
+- [x] Verification so far: native `cargo test --lib` (113 passed, snapshots
       updated for new logo/PlayAlarm rendering); web release build
       (`PROFILE=release ./web/build.sh`, `backend/public` synced); existing
       `web/e2e-smoke.mjs` passed against a temp server; CDP check confirmed
@@ -124,8 +133,8 @@ then kept as constants.
 | `minute_grid` | Minute ticks | Static |
 | `bell_holder` | Connecting arc | Recoil upward `0 → 1.2` units (Ring) / `0 → 1.0` (Hello) on the bell beat; no downward tilt, so it stays above the bells like the original |
 | `frame` | Round body rim | Static; root body gets squash/stretch + hop |
-| `hourHand` | Hour hand | Rotate about center pivot ≈ `(111.3, 187.7)` |
-| `minuteHand` | Minute hand | Rotate about center pivot ≈ `(111.3, 187.7)` |
+| `hourHand` | Hour hand | Rotate about center pivot ≈ `(111.3, 187.7)`; Ring starts at the set alarm time, eases to live wall-clock time over 15 s, then tracks it (Hello keeps its wobble/spin) |
+| `minuteHand` | Minute hand | Rotate about center pivot ≈ `(111.3, 187.7)`; Ring starts at the set alarm time, eases to live wall-clock time over 15 s, then tracks it continuously |
 | `nub` | Center cap | Top layer; static relative to pivot or tiny scale pulse |
 | `bell_left`, `bell_right` | Bells | Tilt together ±4° (Ring) / ±3° (Hello) about their mounting points: the struck bell opens outward while the opposite bell tilts inward, which also keeps the right bell clear of the forward clang swing |
 | `bell_left_mount`, `bell_right_mount` | Mounting stubs | Base edge fixed on the body rim (`60.82, 98.019` / `161.755, 98.023`); top edge follows half (`MOUNT_FLEX = 0.5`) of the bell's attachment displacement via vertical scale + horizontal shear, so it bends/twists softly from the bell end while the bottom stays rigid |
@@ -162,8 +171,14 @@ look the same. Pure arithmetic (`sin`/`cos` + fixed matrices), no allocations.
     silhouettes (collision starts around 25.5°), so the striker stops short
     of/contact with the bell instead of passing through it.
   - legs: left `-5° · sin(4πτ)`, right `+5° · sin(4πτ)`.
-  - hands: minute hand makes one full revolution per cycle, hour hand wobbles
-    `±7° · sin(4πτ)` around the alarm time. Keep `nub` on top at the pivot.
+  - hands: at `elapsed = 0` the hour/minute hands sit exactly on the set alarm
+    time, then ease (smoothstep) toward the live wall-clock hand angles over
+    `HAND_SEEK_SECS = 15 s` using the shortest angular path; once settled
+    (`progress = 1`) they track the live current time continuously. No cartoon
+    spin/wobble in Ring; keep `nub` on top at the pivot. (PlayAlarm passes
+    ring elapsed time and live local angles; clock-test does the same from
+    mode start, so setting 07:30 and pressing Ring demonstrates the 15 s
+    seek-to-current animation.)
 - **Hello pose** (`τ = elapsed / T_hello`, envelope `e = sin(πτ)`): bells
   `±3° · e · sin(6πτ)` (tilt together), mounting stubs follow via the same
   base-fixed affine map, connecting arc upward lift `1.0 · |e · sin(6πτ)|`,

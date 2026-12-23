@@ -2209,6 +2209,7 @@ impl UntamoApp {
                         },
                         elapsed,
                         Some(toolbar_clock_time()),
+                        None,
                     );
                 }
                 if show_brand {

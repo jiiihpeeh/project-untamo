@@ -1199,6 +1199,9 @@ pub fn TimersPage() -> impl IntoView {
 #[component]
 pub fn PlayAlarmPage() -> impl IntoView {
     let store = expect_context::<Store>();
+    // Memoize the ringing alarm so the one-second `data.now` tick does not
+    // recreate the AnimatedClock child (which would reset its seek timer).
+    let ringing = Memo::new(move |_| store.data.with(|data| data.ringing_alarm.clone()));
     let turn_off = RwSignal::new(false);
     let press_start = RwSignal::new(None::<f64>);
     let threshold = store.data.with_untracked(|data| data.state.snooze_press) as f64;
@@ -1233,7 +1236,7 @@ pub fn PlayAlarmPage() -> impl IntoView {
     view! {
         <div class="flex flex-col items-center gap-4 pt-20">
             {move || {
-                let alarm = store.data.with(|data| data.ringing_alarm.clone());
+                let alarm = ringing.get();
                 if let Some(alarm) = alarm {
                     let time = alarm_time_label(&alarm, true);
                     view! {

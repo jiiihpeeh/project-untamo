@@ -167,6 +167,7 @@ impl eframe::App for ClockTestApp {
                             self.mode,
                             self.elapsed(now),
                             Some((self.alarm_time[0], self.alarm_time[1])),
+                            Some(alarm_clock::local_hand_angles()),
                         );
                     }
 
