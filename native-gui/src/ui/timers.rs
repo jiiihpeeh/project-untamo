@@ -481,12 +481,14 @@ impl UntamoApp {
                     ui.add_space(4.0);
                     let can_export = !saved.is_empty();
                     ui.add_enabled_ui(can_export, |ui| {
-                        if widgets::button(
+                        if widgets::button_with_icon(
                             ui,
                             p,
+                            Icon::Share,
                             "Share / Export",
                             ButtonVariant::Outline,
                             ButtonSize::Xs,
+                            None,
                         )
                         .clicked()
                         {
