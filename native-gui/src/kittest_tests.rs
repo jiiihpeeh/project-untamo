@@ -690,7 +690,7 @@ fn guest_login_enters_local_workspace() {
         egui::vec2(900.0, 700.0),
     );
     harness.run();
-    harness.get_by_label("Continue without account").click();
+    harness.get_by_label("Continue without an account").click();
     harness.run();
     {
         let slot = app_slot.borrow();
@@ -747,7 +747,7 @@ fn login_tab_order_follows_form_fields() {
         (egui::Role::Button, "Register"),
         (egui::Role::TextInput, "Email"),
         (egui::Role::PasswordInput, "Password"),
-        (egui::Role::Button, "Continue without account"),
+        (egui::Role::Button, "Continue without an account"),
         (egui::Role::Button, "Forgot Password?"),
         (egui::Role::Button, "Reset Password"),
         (egui::Role::Button, "Didn't receive an activation email?"),
