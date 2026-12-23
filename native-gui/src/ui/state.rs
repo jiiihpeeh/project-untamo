@@ -291,6 +291,7 @@ pub struct StopwatchUi {
     pub elapsed_ms: u64,
     pub laps: Vec<u64>,
     pub title: String,
+    pub export_modal_open: bool,
 }
 
 impl StopwatchUi {

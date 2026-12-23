@@ -479,69 +479,20 @@ impl UntamoApp {
                             .color(p.base_content),
                     );
                     ui.add_space(4.0);
-                    let sharing = crate::platform::sharing_supported();
                     let can_export = !saved.is_empty();
-                    egui::Grid::new("stopwatch_export_share_grid")
-                        .num_columns(2)
-                        .spacing([6.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.add_enabled_ui(can_export, |ui| {
-                                if widgets::button(
-                                    ui,
-                                    p,
-                                    "Export CSV",
-                                    ButtonVariant::Outline,
-                                    ButtonSize::Xs,
-                                )
-                                .clicked()
-                                {
-                                    export = Some(StopwatchExport::Csv);
-                                }
-                            });
-                            ui.add_enabled_ui(can_export, |ui| {
-                                if widgets::button(
-                                    ui,
-                                    p,
-                                    "Export XLSX",
-                                    ButtonVariant::Outline,
-                                    ButtonSize::Xs,
-                                )
-                                .clicked()
-                                {
-                                    export = Some(StopwatchExport::Xlsx);
-                                }
-                            });
-                            ui.end_row();
-                            if sharing {
-                                ui.add_enabled_ui(can_export, |ui| {
-                                    if widgets::button(
-                                        ui,
-                                        p,
-                                        "Share CSV",
-                                        ButtonVariant::Outline,
-                                        ButtonSize::Xs,
-                                    )
-                                    .clicked()
-                                    {
-                                        share = Some(StopwatchExport::Csv);
-                                    }
-                                });
-                                ui.add_enabled_ui(can_export, |ui| {
-                                    if widgets::button(
-                                        ui,
-                                        p,
-                                        "Share XLSX",
-                                        ButtonVariant::Outline,
-                                        ButtonSize::Xs,
-                                    )
-                                    .clicked()
-                                    {
-                                        share = Some(StopwatchExport::Xlsx);
-                                    }
-                                });
-                                ui.end_row();
-                            }
-                        });
+                    ui.add_enabled_ui(can_export, |ui| {
+                        if widgets::button(
+                            ui,
+                            p,
+                            "Share / Export",
+                            ButtonVariant::Outline,
+                            ButtonSize::Xs,
+                        )
+                        .clicked()
+                        {
+                            self.stopwatch.export_modal_open = true;
+                        }
+                    });
                     ui.add_space(4.0);
                     if saved.is_empty() {
                         widgets::hint(ui, p, "No saved stopwatch sessions yet.");
@@ -606,6 +557,112 @@ impl UntamoApp {
         );
         if let Some(timer) = load_timer {
             self.stopwatch.load(&timer);
+        }
+        if self.stopwatch.export_modal_open {
+            let sharing = crate::platform::sharing_supported();
+            let saved_count = self
+                .state
+                .timers
+                .iter()
+                .filter(|timer| timer.kind == TimerKind::Stopwatch)
+                .count();
+            let outcome = widgets::modal(
+                &ui.ctx().clone(),
+                p,
+                "stopwatch-export-modal",
+                "Share / Export",
+                360.0,
+                420.0,
+                |ui| {
+                    let mut close = false;
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{saved_count} saved stopwatch session{}",
+                                if saved_count == 1 { "" } else { "s" }
+                            ))
+                            .font(theme::regular_font(13.0))
+                            .color(p.muted_text()),
+                        );
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new("Save to file")
+                                .font(theme::semibold_font(13.0))
+                                .color(p.base_content),
+                        );
+                        ui.add_space(4.0);
+                        if widgets::button(
+                            ui,
+                            p,
+                            "Export CSV",
+                            ButtonVariant::Outline,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            export = Some(StopwatchExport::Csv);
+                            close = true;
+                        }
+                        if widgets::button(
+                            ui,
+                            p,
+                            "Export XLSX",
+                            ButtonVariant::Outline,
+                            ButtonSize::Sm,
+                        )
+                        .clicked()
+                        {
+                            export = Some(StopwatchExport::Xlsx);
+                            close = true;
+                        }
+                        if sharing {
+                            ui.add_space(10.0);
+                            ui.label(
+                                RichText::new("Share with another app")
+                                    .font(theme::semibold_font(13.0))
+                                    .color(p.base_content),
+                            );
+                            ui.add_space(4.0);
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Share CSV",
+                                ButtonVariant::Outline,
+                                ButtonSize::Sm,
+                            )
+                            .clicked()
+                            {
+                                share = Some(StopwatchExport::Csv);
+                                close = true;
+                            }
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Share XLSX",
+                                ButtonVariant::Outline,
+                                ButtonSize::Sm,
+                            )
+                            .clicked()
+                            {
+                                share = Some(StopwatchExport::Xlsx);
+                                close = true;
+                            }
+                        }
+                    });
+                    ui.add_space(10.0);
+                    widgets::modal_actions(ui, |ui| {
+                        if widgets::button(ui, p, "Close", ButtonVariant::Ghost, ButtonSize::Md)
+                            .clicked()
+                        {
+                            close = true;
+                        }
+                    });
+                    close
+                },
+            );
+            if outcome.close || outcome.inner || export.is_some() || share.is_some() {
+                self.stopwatch.export_modal_open = false;
+            }
         }
         if let Some(export) = export {
             let timers: Vec<Timer> = self
