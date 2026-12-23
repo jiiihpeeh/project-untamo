@@ -1,7 +1,7 @@
 use chrono::Local;
 use eframe::egui::{self, Color32, Context, RichText, Sense, Ui};
 
-use untamo_core::domain::time_to_next_alarm;
+use untamo_core::domain::{random_ring_start_angles, time_to_next_alarm};
 use untamo_core::models::{Alarm, CloseTask};
 
 use crate::app::UntamoApp;
@@ -52,6 +52,9 @@ impl UntamoApp {
         self.scheduled_alarm = None;
         self.ringing_alarm = Some(alarm.id.clone());
         self.ring_started_at = Some(now);
+        self.ring_start_angles = Some(random_ring_start_angles(
+            crate::ui::alarm_clock::local_hand_angles(),
+        ));
         self.turn_off_toggle = false;
         self.play_press_start = None;
         self.task = TaskUi::default();
@@ -89,6 +92,7 @@ impl UntamoApp {
         self.stop_audio();
         self.ringing_alarm = None;
         self.ring_started_at = None;
+        self.ring_start_angles = None;
         self.turn_off_toggle = false;
         self.play_press_start = None;
         self.task = TaskUi::default();
@@ -148,6 +152,7 @@ impl UntamoApp {
         self.stop_audio();
         self.ringing_alarm = None;
         self.ring_started_at = None;
+        self.ring_start_angles = None;
         self.turn_off_toggle = false;
         self.play_press_start = None;
         self.task = TaskUi::default();
@@ -168,6 +173,7 @@ impl UntamoApp {
         self.stop_audio();
         self.ringing_alarm = None;
         self.ring_started_at = None;
+        self.ring_start_angles = None;
         self.turn_off_toggle = false;
         self.play_press_start = None;
         self.task = TaskUi::default();
@@ -216,6 +222,7 @@ impl UntamoApp {
             self.stop_audio();
             self.ringing_alarm = None;
             self.ring_started_at = None;
+            self.ring_start_angles = None;
             self.turn_off_toggle = false;
             self.play_press_start = None;
             self.task = TaskUi::default();
@@ -410,6 +417,7 @@ impl UntamoApp {
                     ring_elapsed,
                     Some((alarm.time[0], alarm.time[1])),
                     wall_angles,
+                    self.ring_start_angles,
                 );
             }
 

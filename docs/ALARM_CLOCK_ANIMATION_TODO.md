@@ -18,16 +18,19 @@ leaving idle CPU and retained memory essentially unchanged.
   returns to `Idle`), and `UNTAMO_REDUCED_MOTION=1` shows the rest pose.
   `Set Time…` (or key `T`) opens the shared **Set Time** modal (same circular
   hour/minute sliders and spin controls as the alarm editor) to set the
-  clock's hands; the selected time is used as the rest pose and as the
-  starting alarm time for Ring's 15 s seek to the live current time.
+  clock's rest pose for Idle/Hello. Ring instead picks a new random wrong
+  starting time at least 25 minutes (minute hand) and 3 hours (hour hand)
+  away from the live time, then runs the 15 s hesitant settle.
 - **web**: from the repository root run
   `python3 -m http.server 8000` and open
   `http://127.0.0.1:8000/web/clock-test.html`. The page fetches the canonical
   clock SVG, prefixes its IDs and wraps the animated parts in the browser,
   loads `web/assets/extra.css`, and displays only the animation with
   Idle/Ring/Hello controls, click-to-replay Hello, a size slider, a `07:30
-  hands` toggle, and a reduced-motion status note. (Opening the file directly
-  via `file://` cannot fetch the SVG; the page prints the server command.)
+  hands` toggle for the static Idle pose, and a reduced-motion status note.
+  Ring ignores the toggle and starts from a random far-away time. (Opening the
+  file directly via `file://` cannot fetch the SVG; the page prints the
+  server command.)
 
 ## Progress (implemented)
 
@@ -39,8 +42,8 @@ leaving idle CPU and retained memory essentially unchanged.
       ≤ 1024 px tall); static artwork packed into one body texture, with
       separate animated layers for the `bell_holder` arc and the two bell
       mounting stubs; drawn as transform-only
-      textured quads. Header logo now runs `Hello`; PlayAlarm
-      uses the SVG rig in `Ring` mode with alarm-time hands.
+      textured quads. Header logo now runs `Hello`; PlayAlarm uses the SVG
+      rig in `Ring` mode with a per-ring random starting time.
 - [x] **web**: `web/build.rs` generates prefixed inline SVG variants from the
       canonical `native-gui/assets/icons/alarm-clock.svg` (unique IDs per
       slot, animated parts wrapped in `<g class="clock-*">`); new
@@ -56,15 +59,24 @@ leaving idle CPU and retained memory essentially unchanged.
 - [x] Texture accounting: `ClockRig` tracks `pixel_bytes`, logs it with
       `tracing::debug!`, debug-asserts a 4 MB worst-case budget at the 1024 px
       clamp, and a unit test checks tight cropping / bounded size.
-- [x] Alarm popup hands: PlayAlarm Ring starts at the alarm's set time
-      (elapsed 0), then eases to the live wall-clock time over 15 s
-      (smoothstep, shortest angular path) and afterwards tracks the current
-      time on both egui and web. Web `AnimatedClock` updates the CSS base hand
-      variables every 250 ms while the alarm slot is mounted (only when the
-      string changes); Ring CSS no longer spins the minute hand or wobbles the
-      hour hand. Web `PlayAlarmPage` memoizes `ringing_alarm` so the 1 s
-      `data.now` tick does not recreate the clock component and reset its
-      seek timer.
+- [x] Alarm popup hands: when Ring starts, the clock picks a random coherent
+      wrong starting time offset from the live time by 3-6 hours plus 25-30
+      minutes in either direction (`random_ring_start` in
+      `core/src/domain/clock_animation.rs`; native OS RNG, web `Math.random`,
+      mirrored in `web/clock-test.html`). This guarantees the minute hand is
+      at least 25 minutes and the hour hand at least 3 hours away from the
+      current time. From that start (elapsed 0), PlayAlarm runs the shared
+      hesitant choreography: false start, eager dash, backtrack/hesitation,
+      commit past the target, then a decaying oscillation that settles
+      exactly on the live wall-clock time at 15 s. Both hands use
+      absolute-degree offsets so the overshoot remains visible; afterwards
+      they track the current time continuously on both egui and web. Web
+      `AnimatedClock`
+      updates the CSS base hand variables at ~30 fps during the 15 s settle
+      (then once per second; only when the string changes); Ring CSS no longer
+      spins the minute hand or wobbles the hour hand. Web `PlayAlarmPage`
+      memoizes `ringing_alarm` so the 1 s `data.now` tick does not recreate
+      the clock component and reset its seek timer.
 - [x] Android live launcher clock icon via the AOSP Launcher3 dynamic clock
       standard (`com.android.launcher3.LEVEL_PER_TICK_ICON_ROUND` +
       `HOUR_LAYER_INDEX`/`MINUTE_LAYER_INDEX`/`SECOND_LAYER_INDEX`/
@@ -143,8 +155,8 @@ then kept as constants.
 | `minute_grid` | Minute ticks | Static |
 | `bell_holder` | Connecting arc | Recoil upward `0 → 1.2` units (Ring) / `0 → 1.0` (Hello) on the bell beat; no downward tilt, so it stays above the bells like the original |
 | `frame` | Round body rim | Static; root body gets squash/stretch + hop |
-| `hourHand` | Hour hand | Rotate about center pivot ≈ `(111.3, 187.7)`; Ring starts at the set alarm time, eases to live wall-clock time over 15 s, then tracks it (Hello keeps its wobble/spin) |
-| `minuteHand` | Minute hand | Rotate about center pivot ≈ `(111.3, 187.7)`; Ring starts at the set alarm time, eases to live wall-clock time over 15 s, then tracks it continuously |
+| `hourHand` | Hour hand | Rotate about center pivot ≈ `(111.3, 187.7)`; Ring starts at a random wrong time at least 3 hours from live time, runs the hesitant overshoot/settle choreography over 15 s, then tracks live wall-clock time (Hello keeps its wobble/spin) |
+| `minuteHand` | Minute hand | Rotate about center pivot ≈ `(111.3, 187.7)`; Ring starts at a random wrong time at least 25 minutes from live time, runs the hesitant overshoot/settle choreography over 15 s, then tracks live time continuously |
 | `nub` | Center cap | Top layer; static relative to pivot or tiny scale pulse |
 | `bell_left`, `bell_right` | Bells | Tilt together ±4° (Ring) / ±3° (Hello) about their mounting points: the struck bell opens outward while the opposite bell tilts inward, which also keeps the right bell clear of the forward clang swing |
 | `bell_left_mount`, `bell_right_mount` | Mounting stubs | Base edge fixed on the body rim (`60.82, 98.019` / `161.755, 98.023`); top edge follows half (`MOUNT_FLEX = 0.5`) of the bell's attachment displacement via vertical scale + horizontal shear, so it bends/twists softly from the bell end while the bottom stays rigid |
@@ -181,14 +193,23 @@ look the same. Pure arithmetic (`sin`/`cos` + fixed matrices), no allocations.
     silhouettes (collision starts around 25.5°), so the striker stops short
     of/contact with the bell instead of passing through it.
   - legs: left `-5° · sin(4πτ)`, right `+5° · sin(4πτ)`.
-  - hands: at `elapsed = 0` the hour/minute hands sit exactly on the set alarm
-    time, then ease (smoothstep) toward the live wall-clock hand angles over
-    `HAND_SEEK_SECS = 15 s` using the shortest angular path; once settled
-    (`progress = 1`) they track the live current time continuously. No cartoon
-    spin/wobble in Ring; keep `nub` on top at the pivot. (PlayAlarm passes
-    ring elapsed time and live local angles; clock-test does the same from
-    mode start, so setting 07:30 and pressing Ring demonstrates the 15 s
-    seek-to-current animation.)
+  - hands: when Ring begins, `random_ring_start` chooses a coherent random
+    start time offset from the live angles by 3-6 hours plus 25-30 minutes,
+    in either direction (3-6 h and 25-30 min on the dial; the minute hand is
+    therefore 150-180° away and the hour hand always at least 90° away).
+    At `elapsed = 0` the hands sit on that random wrong time, then run the
+    shared hesitant choreography in `core/src/domain/clock_animation.rs`
+    (mirrored by `web/clock-test.html`) over `HAND_SEEK_SECS = 15 s`: each
+    hand follows the shortest angular path to the live target with smoothstep
+    keyframes, while an independent absolute-degree offset adds a false-start
+    twitch, an early backtrack, a target overshoot (minute ≈ +16°, hour
+    ≈ +7°), and a decaying oscillation that reaches exactly zero at 15 s.
+    Because offsets are absolute rather than scaled by the start-to-live
+    delta, the motion remains visible regardless of the chosen start. At and
+    after 15 s both hands track the live current time continuously. Keep
+    `nub` on top at the pivot. (PlayAlarm passes ring elapsed time and live
+    local angles; clock-test does the same from mode start, so pressing Ring
+    demonstrates the random-start + 15 s seek-to-current animation.)
 - **Hello pose** (`τ = elapsed / T_hello`, envelope `e = sin(πτ)`): bells
   `±3° · e · sin(6πτ)` (tilt together), mounting stubs follow via the same
   base-fixed affine map, connecting arc upward lift `1.0 · |e · sin(6πτ)|`,

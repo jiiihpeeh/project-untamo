@@ -8,6 +8,7 @@
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, CursorIcon, Key, RichText, Sense};
+use untamo_core::domain::random_ring_start_angles;
 
 use crate::ui::alarm_clock::{self, ClockMode, ClockSlot};
 use crate::ui::theme::Palette;
@@ -42,6 +43,7 @@ struct ClockTestApp {
     mode: ClockMode,
     started_at: f64,
     alarm_time: [u8; 2],
+    ring_start: (f32, f32),
     time_modal_open: bool,
     picker_hours: f32,
     picker_minutes: f32,
@@ -53,6 +55,7 @@ impl ClockTestApp {
             mode: ClockMode::Ring,
             started_at: 0.0,
             alarm_time: [12, 0],
+            ring_start: random_ring_start_angles(alarm_clock::local_hand_angles()),
             time_modal_open: false,
             picker_hours: 12.0,
             picker_minutes: 0.0,
@@ -66,6 +69,9 @@ impl ClockTestApp {
     }
 
     fn set_mode(&mut self, mode: ClockMode, now: f64) {
+        if mode == ClockMode::Ring {
+            self.ring_start = random_ring_start_angles(alarm_clock::local_hand_angles());
+        }
         self.mode = mode;
         self.started_at = now;
     }
@@ -168,13 +174,14 @@ impl eframe::App for ClockTestApp {
                             self.elapsed(now),
                             Some((self.alarm_time[0], self.alarm_time[1])),
                             Some(alarm_clock::local_hand_angles()),
+                            Some(self.ring_start),
                         );
                     }
 
                     ui.add_space(8.0);
                     let mode_text = match self.mode {
                         ClockMode::Idle => "Idle - rest pose",
-                        ClockMode::Ring => "Ring - 0.9 s loop",
+                        ClockMode::Ring => "Ring - 0.9 s loop, random start",
                         ClockMode::Hello => "Hello - 2 s one-shot",
                     };
                     let motion_note = if crate::app::animations_enabled() {
@@ -182,9 +189,13 @@ impl eframe::App for ClockTestApp {
                     } else {
                         " - reduced motion enabled"
                     };
-                    let hands = format!("{:02}:{:02}", self.alarm_time[0], self.alarm_time[1]);
+                    let hands = if self.mode == ClockMode::Ring {
+                        "hands settle over 15 s".to_owned()
+                    } else {
+                        format!("hands {:02}:{:02}", self.alarm_time[0], self.alarm_time[1])
+                    };
                     ui.label(
-                        RichText::new(format!("{mode_text}{motion_note} - hands {hands}"))
+                        RichText::new(format!("{mode_text}{motion_note} - {hands}"))
                             .color(TEXT),
                     );
                     ui.label(

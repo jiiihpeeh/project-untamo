@@ -198,6 +198,7 @@ pub struct UntamoApp {
     pub(crate) scheduled_alarm: Option<(String, i64)>,
     pub(crate) ringing_alarm: Option<String>,
     pub(crate) ring_started_at: Option<i64>,
+    pub(crate) ring_start_angles: Option<(f32, f32)>,
     pub(crate) play_press_start: Option<i64>,
     pub(crate) turn_off_toggle: bool,
     pub(crate) task: TaskUi,
@@ -312,6 +313,7 @@ impl UntamoApp {
             scheduled_alarm: None,
             ringing_alarm: None,
             ring_started_at: None,
+            ring_start_angles: None,
             play_press_start: None,
             turn_off_toggle: false,
             task: TaskUi::default(),
@@ -1048,6 +1050,7 @@ impl UntamoApp {
                             self.stop_audio();
                             self.ringing_alarm = None;
                             self.ring_started_at = None;
+                            self.ring_start_angles = None;
                             self.task = TaskUi::default();
                             self.redirect(Route::Alarms);
                         }
@@ -1068,6 +1071,7 @@ impl UntamoApp {
                             self.stop_audio();
                             self.ringing_alarm = None;
                             self.ring_started_at = None;
+                            self.ring_start_angles = None;
                             self.task = TaskUi::default();
                             if self.route == Route::PlayAlarm {
                                 self.redirect(Route::Alarms);
@@ -1120,6 +1124,7 @@ impl UntamoApp {
                                 self.stop_audio();
                                 self.ringing_alarm = None;
                                 self.ring_started_at = None;
+                                self.ring_start_angles = None;
                                 self.task = TaskUi::default();
                                 self.redirect(Route::Welcome);
                             }
@@ -2210,6 +2215,7 @@ impl UntamoApp {
                         elapsed,
                         Some(toolbar_clock_time()),
                         None,
+                        None,
                     );
                 }
                 if show_brand {
@@ -2681,6 +2687,7 @@ impl UntamoApp {
             scheduled_alarm: None,
             ringing_alarm: None,
             ring_started_at: None,
+            ring_start_angles: None,
             play_press_start: None,
             turn_off_toggle: false,
             task: TaskUi::default(),

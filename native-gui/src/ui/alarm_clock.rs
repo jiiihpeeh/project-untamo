@@ -13,6 +13,9 @@ use eframe::egui::epaint::{Mesh, Vertex};
 use eframe::egui::{self, Color32, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
+use untamo_core::domain::{hand_angles_at, ring_hand_angles};
+#[cfg(test)]
+use untamo_core::domain::HAND_SEEK_SECS;
 
 pub(crate) const CLOCK_SVG: &str = include_str!("../../assets/icons/alarm-clock.svg");
 
@@ -21,9 +24,6 @@ const SVG_H: f32 = 303.61;
 
 pub(crate) const RING_PERIOD: f32 = 0.9;
 pub(crate) const HELLO_PERIOD: f32 = 2.0;
-/// Time for the ringing clock's hands to seek from the alarm time to the
-/// current wall-clock time before tracking it live.
-pub(crate) const HAND_SEEK_SECS: f32 = 15.0;
 
 /// Pivot points in SVG user units (see `docs/ALARM_CLOCK_ANIMATION_TODO.md`).
 const ROOT_PIVOT: (f32, f32) = (111.31, 294.0);
@@ -209,16 +209,6 @@ impl ClockPose {
     }
 }
 
-/// Analog hand angles (degrees clockwise from 12) at a precise time of day.
-pub(crate) fn hand_angles_at(hour: u8, minute: u8, seconds: f32) -> (f32, f32) {
-    let total_minutes =
-        (hour % 12) as f32 * 60.0 + minute as f32 + seconds.clamp(0.0, 59.999) / 60.0;
-    (
-        (total_minutes * 0.5).rem_euclid(360.0),
-        (total_minutes * 6.0).rem_euclid(360.0),
-    )
-}
-
 fn base_hand_angles(alarm_time: Option<(u8, u8)>) -> (f32, f32) {
     match alarm_time {
         Some((hour, minute)) => hand_angles_at(hour, minute, 0.0),
@@ -231,10 +221,6 @@ pub(crate) fn local_hand_angles() -> (f32, f32) {
     let now = Local::now();
     let seconds = now.second() as f32 + now.nanosecond() as f32 / 1_000_000_000.0;
     hand_angles_at(now.hour() as u8, now.minute() as u8, seconds)
-}
-
-fn shortest_angle_delta(target: f32, start: f32) -> f32 {
-    ((target - start + 180.0).rem_euclid(360.0)) - 180.0
 }
 
 /// Computes the deformable mount pose so the base stays fixed while the top
@@ -279,19 +265,35 @@ pub(crate) fn pose(
     elapsed: f32,
     alarm_time: Option<(u8, u8)>,
 ) -> ClockPose {
-    pose_with_wall(mode, elapsed, alarm_time, None)
+    pose_with_ring_start(mode, elapsed, alarm_time, None, None)
 }
 
-/// Analytic clock pose. Pure arithmetic: no allocation, no state.
-///
-/// `wall_angles` optionally gives the live wall-clock hand angles used by
-/// `Ring` to seek from the alarm's set time to the current time over
-/// [`HAND_SEEK_SECS`] and then track it.
+/// Test helper: analytic pose with a live wall target and no explicit ring
+/// start angles (falls back to the alarm time).
+#[cfg(test)]
 pub(crate) fn pose_with_wall(
     mode: ClockMode,
     elapsed: f32,
     alarm_time: Option<(u8, u8)>,
     wall_angles: Option<(f32, f32)>,
+) -> ClockPose {
+    pose_with_ring_start(mode, elapsed, alarm_time, wall_angles, None)
+}
+
+/// Analytic clock pose. Pure arithmetic: no allocation, no state.
+///
+/// `wall_angles` optionally gives the live wall-clock hand angles used by
+/// `Ring` to perform the hesitant seek to the current time over
+/// [`untamo_core::domain::HAND_SEEK_SECS`] and then track it. `ring_start`
+/// optionally overrides the hand angles used at `elapsed = 0` (the random
+/// wrong-time start chosen when Ring begins); without it, `Ring` starts at
+/// the alarm's set time.
+pub(crate) fn pose_with_ring_start(
+    mode: ClockMode,
+    elapsed: f32,
+    alarm_time: Option<(u8, u8)>,
+    wall_angles: Option<(f32, f32)>,
+    ring_start: Option<(f32, f32)>,
 ) -> ClockPose {
     let elapsed = if elapsed.is_finite() { elapsed.max(0.0) } else { 0.0 };
     let mut out = ClockPose::rest(alarm_time);
@@ -334,17 +336,19 @@ pub(crate) fn pose_with_wall(
             out.parts[LAYER_BELL_HOLDER].translate = (0.0, -1.2 * two_sin.abs());
             out.parts[LAYER_LEG_LEFT].rotate_deg = -5.0 * two_sin;
             out.parts[LAYER_LEG_RIGHT].rotate_deg = 5.0 * two_sin;
-            // Hands start on the set alarm time and, when live wall angles are
-            // available, ease to the current time over HAND_SEEK_SECS and then
-            // track it continuously. Without live angles (tests/preview
-            // fallback) they advance normally from the alarm time.
+            // Hands start on a random wrong time (or the set alarm time when no
+            // explicit start was supplied), perform the hesitant overshoot/settle
+            // choreography to the current time over HAND_SEEK_SECS, then track it
+            // continuously. Without live angles (tests/preview fallback) they
+            // advance normally from the alarm time.
             let (hour_base, minute_base) = base_hand_angles(alarm_time);
             if let Some((wall_hour, wall_minute)) = wall_angles {
-                let progress = (elapsed / HAND_SEEK_SECS).clamp(0.0, 1.0);
-                let eased = progress * progress * (3.0 - 2.0 * progress);
-                let hour = hour_base + shortest_angle_delta(wall_hour, hour_base) * eased;
-                let minute =
-                    minute_base + shortest_angle_delta(wall_minute, minute_base) * eased;
+                let (start_hour, start_minute) = ring_start.unwrap_or((hour_base, minute_base));
+                let (hour, minute) = ring_hand_angles(
+                    elapsed,
+                    (start_hour, start_minute),
+                    (wall_hour, wall_minute),
+                );
                 out.parts[LAYER_HOUR_HAND].rotate_deg = hour.rem_euclid(360.0);
                 out.parts[LAYER_MINUTE_HAND].rotate_deg = minute.rem_euclid(360.0);
             } else {
@@ -540,6 +544,7 @@ pub(crate) fn paint(
     elapsed: f32,
     alarm_time: Option<(u8, u8)>,
     wall_angles: Option<(f32, f32)>,
+    ring_start: Option<(f32, f32)>,
 ) {
     if !rect.is_positive() {
         return;
@@ -560,7 +565,13 @@ pub(crate) fn paint(
     } else {
         ClockMode::Idle
     };
-    let pose = pose_with_wall(effective_mode, elapsed, alarm_time, wall_angles);
+    let pose = pose_with_ring_start(
+        effective_mode,
+        elapsed,
+        alarm_time,
+        wall_angles,
+        ring_start,
+    );
     let svg_scale = fit_height_pts / SVG_H;
     let screen_center = rect.center();
     let svg_center = (SVG_W / 2.0, SVG_H / 2.0);
@@ -958,14 +969,19 @@ mod tests {
         let start = pose_with_wall(ClockMode::Ring, 0.0, alarm, Some(wall));
         assert!(close(start.part(LAYER_HOUR_HAND).rotate_deg, 225.0));
         assert!(close(start.part(LAYER_MINUTE_HAND).rotate_deg, 180.0));
-        let mid = pose_with_wall(
-            ClockMode::Ring,
-            HAND_SEEK_SECS * 0.5,
-            alarm,
-            Some(wall),
+        let dash = pose_with_wall(ClockMode::Ring, 2.7, alarm, Some(wall));
+        let hesitant = pose_with_wall(ClockMode::Ring, 3.9, alarm, Some(wall));
+        assert!(hesitant.part(LAYER_MINUTE_HAND).rotate_deg
+            < dash.part(LAYER_MINUTE_HAND).rotate_deg);
+        let overshoot = pose_with_wall(ClockMode::Ring, 8.8, alarm, Some(wall));
+        assert!(
+            overshoot.part(LAYER_MINUTE_HAND).rotate_deg > wall.1 + 12.0,
+            "minute hand should sweep past the target"
         );
-        assert!(close(mid.part(LAYER_HOUR_HAND).rotate_deg, 228.0));
-        assert!(close(mid.part(LAYER_MINUTE_HAND).rotate_deg, 184.0));
+        assert!(
+            overshoot.part(LAYER_HOUR_HAND).rotate_deg > wall.0 + 4.0,
+            "hour hand should overshoot too"
+        );
         let settled = pose_with_wall(ClockMode::Ring, HAND_SEEK_SECS, alarm, Some(wall));
         assert!(close(settled.part(LAYER_HOUR_HAND).rotate_deg, wall.0));
         assert!(close(settled.part(LAYER_MINUTE_HAND).rotate_deg, wall.1));
@@ -974,6 +990,42 @@ mod tests {
         let later = pose_with_wall(ClockMode::Ring, 42.0, alarm, Some(later_wall));
         assert!(close(later.part(LAYER_HOUR_HAND).rotate_deg, later_wall.0));
         assert!(close(later.part(LAYER_MINUTE_HAND).rotate_deg, later_wall.1));
+    }
+
+    #[test]
+    fn ring_hands_start_at_explicit_random_angles() {
+        let alarm = Some((7, 30));
+        let wall = (231.0, 188.0);
+        let start = (40.0, 310.0);
+        let pose = pose_with_ring_start(
+            ClockMode::Ring,
+            0.0,
+            alarm,
+            Some(wall),
+            Some(start),
+        );
+        assert!(close(pose.part(LAYER_HOUR_HAND).rotate_deg, start.0));
+        assert!(close(pose.part(LAYER_MINUTE_HAND).rotate_deg, start.1));
+        let overshoot = pose_with_ring_start(
+            ClockMode::Ring,
+            8.8,
+            alarm,
+            Some(wall),
+            Some(start),
+        );
+        assert!(
+            overshoot.part(LAYER_MINUTE_HAND).rotate_deg > wall.1 + 12.0,
+            "random start should still settle through the overshoot choreography"
+        );
+        let settled = pose_with_ring_start(
+            ClockMode::Ring,
+            HAND_SEEK_SECS,
+            alarm,
+            Some(wall),
+            Some(start),
+        );
+        assert!(close(settled.part(LAYER_HOUR_HAND).rotate_deg, wall.0));
+        assert!(close(settled.part(LAYER_MINUTE_HAND).rotate_deg, wall.1));
     }
 
     #[test]

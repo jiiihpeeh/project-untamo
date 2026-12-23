@@ -6,6 +6,7 @@
 //! `transform` (see `assets/extra.css`); no per-frame JS or raster copies.
 
 use leptos::prelude::*;
+use untamo_core::domain::{HAND_SEEK_SECS, hand_angles_at, random_ring_start, ring_hand_angles};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClockSlot {
@@ -24,17 +25,6 @@ fn hands_style_angles(hour_deg: f32, minute_deg: f32) -> String {
     )
 }
 
-const HAND_SEEK_MS: f64 = 15_000.0;
-
-fn hand_angles_at(hour: u8, minute: u8, seconds: f32) -> (f32, f32) {
-    let total_minutes =
-        (hour % 12) as f32 * 60.0 + minute as f32 + seconds.clamp(0.0, 59.999) / 60.0;
-    (
-        (total_minutes * 0.5).rem_euclid(360.0),
-        (total_minutes * 6.0).rem_euclid(360.0),
-    )
-}
-
 fn base_angles(hour: u8, minute: u8) -> (f32, f32) {
     hand_angles_at(hour, minute, 0.0)
 }
@@ -50,19 +40,23 @@ fn wall_angles_now() -> (f32, f32) {
     hand_angles_at(now.get_hours() as u8, now.get_minutes() as u8, seconds)
 }
 
-fn shortest_delta(target: f32, start: f32) -> f32 {
-    ((target - start + 180.0).rem_euclid(360.0)) - 180.0
+fn random_start_angles() -> (f32, f32) {
+    random_ring_start(
+        wall_angles_now(),
+        js_sys::Math::random() as f32,
+        js_sys::Math::random() as f32,
+        js_sys::Math::random() as f32,
+    )
 }
 
-/// Alarm-panel hands: start on the set alarm time (elapsed = 0), ease to the
-/// live wall-clock time over 15 s, then track the current time continuously.
-fn hands_style_ring(hour: u8, minute: u8, elapsed_ms: f64) -> String {
-    let (start_hour, start_minute) = base_angles(hour, minute);
-    let (target_hour, target_minute) = wall_angles_now();
-    let progress = (elapsed_ms.max(0.0) / HAND_SEEK_MS).clamp(0.0, 1.0) as f32;
-    let eased = progress * progress * (3.0 - 2.0 * progress);
-    let hour_deg = start_hour + shortest_delta(target_hour, start_hour) * eased;
-    let minute_deg = start_minute + shortest_delta(target_minute, start_minute) * eased;
+/// Alarm-panel hands: start on a random wrong time at least 25 minutes and
+/// 3 hours from the live time, perform the hesitant overshoot/settle
+/// choreography to the current wall-clock time over 15 s, then track it
+/// continuously.
+fn hands_style_ring(start: (f32, f32), elapsed_ms: f64) -> String {
+    let target = wall_angles_now();
+    let (hour_deg, minute_deg) =
+        ring_hand_angles((elapsed_ms.max(0.0) / 1000.0) as f32, start, target);
     hands_style_angles(hour_deg, minute_deg)
 }
 
@@ -75,9 +69,10 @@ fn local_time_now() -> [u8; 2] {
 ///
 /// - `live_time`: toolbar logo follows the browser's local wall clock and
 ///   refreshes its CSS base variables on a minute tick (checked every 1 s).
-/// - `ClockSlot::Alarm` with `alarm_time`: ringing panel starts with hands at
-///   the set alarm time, eases to the live wall-clock time over 15 s, then
-///   tracks the current time.
+/// - `ClockSlot::Alarm` with `alarm_time`: ringing panel starts with hands on
+///   a random wrong time at least 25 minutes and 3 hours from the live time,
+///   then runs the hesitant settle to the live wall-clock time over 15 s and
+///   tracks it continuously.
 /// - Otherwise `alarm_time` is a static base hand setting.
 #[component]
 pub fn AnimatedClock(
@@ -90,9 +85,14 @@ pub fn AnimatedClock(
         ClockSlot::Nav => NAV_SVG,
         ClockSlot::Alarm => ALARM_SVG,
     };
+    let ring_start = (variant == ClockSlot::Alarm && alarm_time.is_some())
+        .then(random_start_angles);
+    let ring_mode = mode.get_untracked() == "ring";
     let initial_style = if live_time {
         let [hour, minute] = local_time_now();
         hands_style(hour, minute)
+    } else if ring_mode && let Some(start) = ring_start {
+        hands_style_angles(start.0, start.1)
     } else if let Some([hour, minute]) = alarm_time {
         hands_style(hour, minute)
     } else {
@@ -111,10 +111,23 @@ pub fn AnimatedClock(
     } else if variant == ClockSlot::Alarm
         && let Some([hour, minute]) = alarm_time
     {
+        let start = ring_start.unwrap_or_else(|| base_angles(hour, minute));
+        let seek_ms = HAND_SEEK_SECS as f64 * 1000.0;
         let started_ms = js_sys::Date::now();
-        let _ticker = StoredValue::new_local(gloo_timers::callback::Interval::new(250, move || {
+        let mut settled = false;
+        let mut last_live_update = 0.0;
+        let _ticker = StoredValue::new_local(gloo_timers::callback::Interval::new(33, move || {
             let elapsed_ms = js_sys::Date::now() - started_ms;
-            let next = hands_style_ring(hour, minute, elapsed_ms);
+            if elapsed_ms >= seek_ms && !settled {
+                settled = true;
+                last_live_update = elapsed_ms;
+            } else if settled {
+                if elapsed_ms - last_live_update < 1_000.0 {
+                    return;
+                }
+                last_live_update = elapsed_ms;
+            }
+            let next = hands_style_ring(start, elapsed_ms);
             if style.get_untracked() != next {
                 style.set(next);
             }
