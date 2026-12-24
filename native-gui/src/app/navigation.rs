@@ -28,6 +28,15 @@ impl UntamoApp {
     }
 
     pub(crate) fn go_back(&mut self) -> bool {
+        macro_rules! close_flag {
+            ($flag:expr) => {
+                if $flag {
+                    $flag = false;
+                    return true;
+                }
+            };
+        }
+
         if self.emoji.picker_open {
             self.emoji.picker_open = false;
             self.emoji.target = None;
@@ -45,66 +54,21 @@ impl UntamoApp {
             self.qr.login_error = None;
             return true;
         }
-        if self.delete_alarm.open {
-            self.delete_alarm.open = false;
-            return true;
-        }
-        if self.alarm_editor.timepicker_open {
-            self.alarm_editor.timepicker_open = false;
-            return true;
-        }
-        if self.alarm_editor.open {
-            self.alarm_editor.open = false;
-            return true;
-        }
-        if self.delete_device.open {
-            self.delete_device.open = false;
-            return true;
-        }
-        if self.edit_device.open {
-            self.edit_device.open = false;
-            return true;
-        }
-        if self.add_device.open {
-            self.add_device.open = false;
-            return true;
-        }
-        if self.show_device_menu {
-            self.show_device_menu = false;
-            return true;
-        }
-        if self.alarm_pop {
-            self.alarm_pop = false;
-            return true;
-        }
-        if self.show_server {
-            self.show_server = false;
-            return true;
-        }
-        if self.show_forgot {
-            self.show_forgot = false;
-            return true;
-        }
-        if self.show_resend {
-            self.show_resend = false;
-            return true;
-        }
-        if self.settings.show {
-            self.settings.show = false;
-            return true;
-        }
-        if self.colors.open {
-            self.colors.open = false;
-            return true;
-        }
-        if self.profile.open {
-            self.profile.open = false;
-            return true;
-        }
-        if self.user_menu.show {
-            self.user_menu.show = false;
-            return true;
-        }
+        close_flag!(self.delete_alarm.open);
+        close_flag!(self.alarm_editor.timepicker_open);
+        close_flag!(self.alarm_editor.open);
+        close_flag!(self.delete_device.open);
+        close_flag!(self.edit_device.open);
+        close_flag!(self.add_device.open);
+        close_flag!(self.show_device_menu);
+        close_flag!(self.alarm_pop);
+        close_flag!(self.show_server);
+        close_flag!(self.show_forgot);
+        close_flag!(self.show_resend);
+        close_flag!(self.settings.show);
+        close_flag!(self.colors.open);
+        close_flag!(self.profile.open);
+        close_flag!(self.user_menu.show);
         if let Some(previous) = self.history.pop() {
             self.route = previous;
             return true;
