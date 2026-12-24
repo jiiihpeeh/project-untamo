@@ -73,8 +73,8 @@ IDs match `docs/ALARM_DELIVERY_TEST_PLAN.md`.
 ### A02 — Reboot/time/timezone/package-replaced rescheduling
 
 - [ ] Schedule a near-future alarm, reboot, unlock, wait: alarm fires.
-- [ ] Change device time forward/back and timezone; alarm recomputes to local
-  wall time.
+- [ ] Change device time forward/back, timezone, and DST transition; alarm
+  recomputes to local wall time.
 - [ ] Install an upgrade APK; scheduled alarm still fires.
 
 ### A03 — Doze and OEM battery restrictions
@@ -150,6 +150,26 @@ IDs match `docs/ALARM_DELIVERY_TEST_PLAN.md`.
   captured and document whether plaintext fallback occurs (known residual risk).
 - [ ] Logout clears tokens and cached credentials.
 
+### A12 — Local alarms independent of push, network, and server
+
+- [ ] Disable Background sync or use a build without Firebase configuration;
+  verify a scheduled alarm still fires from `AlarmManager`.
+- [ ] Enable airplane mode / disable networking; verify a scheduled alarm still
+  fires with audio and notification.
+- [ ] Stop or make the backend unreachable; verify a scheduled alarm still fires
+  and the stale action/launch handling behaves normally.
+- [ ] Record evidence that push delivery is a sync hint only and not required
+  for local alarm execution.
+
+### A13 — Alarm modified on another device while target is offline/backgrounded
+
+- [ ] With the target device offline/backgrounded, edit/disable/delete an alarm
+  from another client.
+- [ ] Bring the target online and trigger baseline/push sync; verify the next
+  `AlarmManager` schedule is updated or removed.
+- [ ] Retry any stale old occurrence broadcast/action and verify it is rejected;
+  no stale or duplicate ring occurs.
+
 ## Evidence template
 
 Record one row per device/scenario/build:
@@ -172,7 +192,8 @@ Record one row per device/scenario/build:
 ## Release acceptance
 
 - [ ] All required scenarios pass on D1, D2, and D3, or a failure is documented
-  as a known OEM/OS limitation with user-facing guidance.
+  as a known OEM/OS limitation with user-facing guidance, including A12
+  push/network/server-independent alarms and A13 remote edits while offline.
 - [ ] Real FCM/autopush foreground/background/killed/Doze results are recorded
   (no longer marked gap A08).
 - [ ] Latency measurements meet the product requirement for exact alarms and

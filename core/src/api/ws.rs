@@ -190,6 +190,19 @@ pub enum ActionEvent {
     Unauthorized,
 }
 
+#[derive(Clone, Copy)]
+struct ActionLoopDelays {
+    initial: Duration,
+    reconnect: Duration,
+    invalid_token: Duration,
+}
+
+const ACTION_LOOP_DELAYS: ActionLoopDelays = ActionLoopDelays {
+    initial: Duration::from_secs(1),
+    reconnect: Duration::from_secs(15),
+    invalid_token: Duration::from_secs(5),
+};
+
 /// Runs the authenticated `/action/{ws_token}` socket loop.
 ///
 /// The backend only delivers broadcasts after the client sends `ws_pair`
@@ -200,7 +213,18 @@ pub async fn action_socket_loop(
     ws_token: String,
     ws_pair: String,
     tx: mpsc::UnboundedSender<ActionEvent>,
+    stop: watch::Receiver<bool>,
+) {
+    action_socket_loop_with_delays(base, ws_token, ws_pair, tx, stop, ACTION_LOOP_DELAYS).await;
+}
+
+async fn action_socket_loop_with_delays(
+    base: String,
+    ws_token: String,
+    ws_pair: String,
+    tx: mpsc::UnboundedSender<ActionEvent>,
     mut stop: watch::Receiver<bool>,
+    delays: ActionLoopDelays,
 ) {
     let url = ws_from_http(&base, &format!("/action/{ws_token}"));
     let mut attempts = 0u64;
@@ -210,7 +234,7 @@ pub async fn action_socket_loop(
         }
         if ws_token.len() < 10 || ws_pair.is_empty() {
             let _ = tx.send(ActionEvent::Disconnected);
-            if sleep_or_stop(Duration::from_secs(5), &mut stop).await {
+            if sleep_or_stop(delays.invalid_token, &mut stop).await {
                 break;
             }
             continue;
@@ -239,7 +263,7 @@ pub async fn action_socket_loop(
                     "websocket connected"
                 );
                 let _ = tx.send(ActionEvent::Connected);
-                if sleep_or_stop(Duration::from_secs(1), &mut stop).await {
+                if sleep_or_stop(delays.initial, &mut stop).await {
                     let _ = socket.close(None).await;
                     break;
                 }
@@ -368,7 +392,7 @@ pub async fn action_socket_loop(
                 let _ = tx.send(ActionEvent::Disconnected);
             }
         }
-        if sleep_or_stop(Duration::from_secs(15), &mut stop).await {
+        if sleep_or_stop(delays.reconnect, &mut stop).await {
             break;
         }
     }
@@ -388,6 +412,112 @@ async fn sleep_or_stop(duration: Duration, stop: &mut watch::Receiver<bool>) -> 
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn action_socket_loop_retries_transient_failure_and_reconnects() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_tungstenite::tungstenite::handshake::server::{
+            ErrorResponse, Request as WsRequest, Response as WsResponse,
+        };
+
+        let (logs, _guard) = crate::test_support::capture_tracing();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            // First handshake fails transiently with 503.
+            let (mut first, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 1024];
+            let _ = first.read(&mut buffer).await;
+            let _ = first
+                .write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            drop(first);
+
+            // Retry succeeds and delivers one CBOR envelope.
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_hdr_async(
+                stream,
+                |_request: &WsRequest, mut response: WsResponse| {
+                    response.headers_mut().insert(
+                        "sec-websocket-protocol",
+                        CBOR_WS_SUBPROTOCOL.parse().unwrap(),
+                    );
+                    Ok::<_, ErrorResponse>(response)
+                },
+            )
+            .await
+            .unwrap();
+            let pair = match socket.next().await.unwrap().unwrap() {
+                Message::Text(text) => text.to_string(),
+                other => panic!("expected pair frame, got {other:?}"),
+            };
+            assert_eq!(pair, "pair-secret");
+            let mut bytes = Vec::new();
+            ciborium::into_writer(
+                &serde_json::json!({ "type": "deviceAdd", "data": { "id": "dev-1" } }),
+                &mut bytes,
+            )
+            .unwrap();
+            socket.send(Message::Binary(bytes.into())).await.unwrap();
+            while let Some(message) = socket.next().await {
+                match message {
+                    Ok(Message::Text(text)) if text.as_str() == "." => {}
+                    Ok(Message::Close(_)) | Err(_) => break,
+                    _ => {}
+                }
+            }
+        });
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let base = format!("http://{address}");
+        let client = tokio::spawn(action_socket_loop_with_delays(
+            base,
+            "ws-token-reconnect-test".to_owned(),
+            "pair-secret".to_owned(),
+            tx,
+            stop_rx,
+            ActionLoopDelays {
+                initial: Duration::from_millis(5),
+                reconnect: Duration::from_millis(20),
+                invalid_token: Duration::from_millis(5),
+            },
+        ));
+
+        let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("disconnected event timed out");
+        assert!(matches!(first, Some(ActionEvent::Disconnected)));
+        let second = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("connected event timed out");
+        assert!(matches!(second, Some(ActionEvent::Connected)));
+        let third = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("envelope event timed out");
+        match third {
+            Some(ActionEvent::Envelope(envelope)) => assert_eq!(envelope.kind, "deviceAdd"),
+            other => panic!("expected reconnected envelope, got {other:?}"),
+        }
+
+        stop_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), client)
+            .await
+            .expect("reconnected client should stop")
+            .unwrap();
+        server.await.unwrap();
+
+        let combined = logs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .join("\n");
+        assert!(combined.contains("outcome=error"));
+        assert!(combined.contains("outcome=connected"));
+        assert!(combined.contains("reconnect=true"));
+        assert!(!combined.contains("ws-token-reconnect-test"));
+    }
 
     #[tokio::test]
     async fn action_socket_loop_stops_after_unauthorized_handshake() {

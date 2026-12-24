@@ -91,8 +91,14 @@ pub async fn action(
             if format == WireFormat::Cbor { CBOR_WS_SUBPROTOCOL } else { "none" },
         );
     }
+    let context = laravel::context::Context::current();
     let response = ws.on_upgrade(move |socket| async move {
-        hub.serve_action(socket, token, user_id, ws_pair, format).await;
+        let work = hub.serve_action(socket, token, user_id, ws_pair, format);
+        if let Some(context) = context {
+            context.scope(work).await;
+        } else {
+            work.await;
+        }
     });
     Response::from_http(response)
 }

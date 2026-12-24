@@ -137,11 +137,12 @@ Turn alarm delivery into a repeatable, release-blocking test discipline.
   - audio/notification permission denial and notification-channel restrictions.
   Matrix with current coverage and known gaps is in
   [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md).
-- [ ] Add the latest review's explicit matrix cases that are not yet called out:
+- [x] Add the latest review's explicit matrix cases that are not yet called out:
   push disabled, network unavailable, server unavailable, and alarm modified on
-  another device (process kill, reboot, Doze, timezone/DST, and battery
-  optimization are already listed). Verify locally scheduled alarms still fire
-  with push disabled and with the server unreachable.
+  another device. Added as Android scenarios A12/A13 in
+  [`docs/ANDROID_DEVICE_TEST_MATRIX.md`](docs/ANDROID_DEVICE_TEST_MATRIX.md)
+  and [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md);
+  physical execution remains in P1.2.
 - [ ] Automate scenarios that can run in CI, local harnesses, or emulators; add
   explicit manual scripts for behavior only observable on physical devices.
   In progress: shared DST/catch-up/due-window and stale-occurrence validation
@@ -344,7 +345,7 @@ runbook is documented, and privacy review is complete.
 The latest review calls out reconnect/lifecycle paths that can silently leave
 clients displaying different alarm states.
 
-- [ ] Add automated reconnect tests covering:
+- [x] Add automated reconnect tests covering:
   - [x] reconnect with an expired or revoked session (rejected, client notified
     and does not loop), and token rotation during an active connection (old
     socket closed, client reconnects with the rotated token). Covered by
@@ -369,11 +370,14 @@ clients displaying different alarm states.
     duplicate/out-of-order event application.
 - [ ] Verify network switching (Wi-Fi ↔ mobile) and intermittent connectivity
   recovery on desktop/Android/browser where applicable, recording evidence.
-- [ ] Confirm and extend negative tests around hub cleanup, reconnect replacing
+- [x] Confirm and extend negative tests around hub cleanup, reconnect replacing
   an old connection, session revalidation, and bounded slow-client queues in
-  `backend/src/services/ws_hub.rs` and route tests. In progress: old socket
-  close on reconnect and slow-client recovery are now asserted; periodic
-  session-revalidation closure and client reconnect-loop tests remain.
+  `backend/src/services/ws_hub.rs` and route tests. Old-socket close and
+  slow-client recovery are covered; periodic session revalidation closure is
+  covered by `periodic_session_revalidation_closes_revoked_connection` (which
+  also verified upgraded WebSocket tasks preserve Laravel request context for
+  DB-backed revalidation); client transient reconnect/backoff is covered by
+  `action_socket_loop_retries_transient_failure_and_reconnects`.
 - [x] Emit/log reconnect attempt/outcome and closure-reason metrics without
   tokens or payloads (cross-references P1.3). Core logs `ws_connect_attempt`,
   `ws_connect_result`, and `ws_disconnected`; backend counts `wsReconnects`,

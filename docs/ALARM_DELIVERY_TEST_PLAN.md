@@ -152,6 +152,9 @@ Status values:
 | A08 | Real FCM/autopush wake-up in background, killed, and Doze | Real Firebase/autopush credentials + device timing | **Gap** — no real FCM end-to-end evidence yet |
 | A09 | Exact-alarm permission denied falls back; notification/audio denials remain visible | Manual permission matrix | **Partial** — fallback code exists; physical pending |
 | A10 | Foreground alarm audio, lock-screen/full-screen notification, channel importance | Emulator + physical device run | **Partial** — emulator evidence noted; physical pending |
+| A11 | Keystore state/token encryption and fallback path | Device storage/log verification | **Partial** — Android matrix A11; physical pending |
+| A12 | Local alarm fires with push disabled, network unavailable, and server unreachable | Device runs with Background sync off, airplane mode, and backend stopped | **Partial** — AlarmManager path does not depend on push/network; physical evidence pending |
+| A13 | Alarm modified/disabled/deleted on another device while target offline/background | Device run + stale-intent rejection checks | **Partial** — shared sync/stale-intent tests; physical evidence pending |
 
 ### Web
 
@@ -188,11 +191,11 @@ CI already runs these suites in `.github/workflows/ci.yml`.
 
 ## Last automated verification (2026-12-24)
 
-- `core`: `cargo test --offline` — 70 unit tests and 8 CBOR/WS transport tests
+- `core`: `cargo test --offline` — 79 unit tests and 8 CBOR/WS transport tests
   passed; the live-backend test remained ignored as designed.
-- `native-gui`: `cargo test --offline` — 131 tests passed (including snapshots,
-  scheduler/watcher catch-up, DST/due-window bridge tests, and stale-occurrence
-  validation).
+- `native-gui`: `cargo test --offline` — 132 tests passed (including snapshots,
+  scheduler/watcher catch-up, DST/due-window bridge tests, log rotation, and
+  stale-occurrence validation).
 - `web`: wasm tests under headless Firefox — 5 passed, including the late
   recurring-alarm catch-up regression.
 - Android compile checks: `cargo ndk -t x86_64 -P 26 check --offline --locked --lib`
@@ -234,8 +237,10 @@ Release gate:
 
 1. **A08 FCM/Doze:** run a real credential end-to-end test and record delivery
    latency.
-2. **Physical-device matrix:** execute A01–A10 on Pixel, Samsung, and an
-   aggressive-battery OEM device, including A06 stale broadcast/action races.
+2. **Physical-device matrix:** execute A01–A13 on Pixel, Samsung, and an
+   aggressive-battery OEM device, including A06 stale broadcast/action races,
+   A12 push/network/server-independent local alarms, and A13 remote-edit while
+   offline/backgrounded.
 3. **Desktop release run:** execute D01–D10 on supported Linux desktop
    sessions, especially autostart, suspend/resume, and explicit Quit handoff.
 4. **Web browser/PWA run:** verify W03–W09, including background throttling and

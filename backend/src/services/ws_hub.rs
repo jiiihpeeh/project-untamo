@@ -17,6 +17,33 @@ use crate::services::reliability;
 
 const CONNECTION_QUEUE_CAPACITY: usize = 64;
 
+#[cfg(debug_assertions)]
+static SESSION_CHECK_INTERVAL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(60_000);
+
+fn session_check_interval() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    {
+        std::time::Duration::from_millis(
+            SESSION_CHECK_INTERVAL_MS
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .max(1),
+        )
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        std::time::Duration::from_secs(60)
+    }
+}
+
+/// Test-only override for the periodic WebSocket session-revalidation interval.
+#[cfg(debug_assertions)]
+pub fn set_session_check_interval_for_tests(interval: std::time::Duration) {
+    SESSION_CHECK_INTERVAL_MS.store(
+        interval.as_millis().clamp(1, u128::from(u64::MAX)) as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
 #[derive(Clone, Default)]
 pub struct WsHub {
     inner: Arc<Inner>,
@@ -270,7 +297,7 @@ impl WsHub {
             }
         });
 
-        let mut session_check = tokio::time::interval(std::time::Duration::from_secs(60));
+        let mut session_check = tokio::time::interval(session_check_interval());
         session_check.tick().await;
         let mut client_closed = false;
 

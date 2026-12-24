@@ -115,7 +115,7 @@ an external penetration test or formal certification.
 | Cross-user IDOR on alarms/devices/timers | Ownership predicates on reads/writes/deletes | Mitigated; cross-user alarm/device negative tests added |
 | Unauthorized admin/owner operations | Active user + admin flag + valid `adminToken`; owner checks | Mitigated; existing admin/owner token tests |
 | Brute force on admin elevation | Added per-minute throttle; 10-minute token; constant-time token compare | Mitigated |
-| WebSocket token/session revocation delay | Immediate disconnect on logout/password change plus periodic revalidation | Mitigated |
+| WebSocket token/session revocation delay | Immediate disconnect on logout/password change plus periodic revalidation on request-context-scoped socket tasks | Mitigated and tested (live rotation/logout expiry + periodic revalidation closure) |
 | Push endpoint abuse / SSRF | HTTPS endpoint allowlist, origin/path validation, UUID checks, registration cap | Mitigated |
 | Push bridge secret guessing | High-entropy secret, SHA-256 hash at rest, constant-time comparison, throttles | Mitigated |
 | Secrets in application logs | Removed QR token previews and emails from debug logs; wire logs avoid auth headers; automated core/backend log-redaction tests and documented retention/rotation policy | Mitigated; verify production log retention/clipping settings |

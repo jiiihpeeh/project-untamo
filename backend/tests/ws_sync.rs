@@ -537,6 +537,37 @@ async fn live_server_restart_preserves_state_and_allows_reconnect(app: Applicati
 }
 
 #[laravel::test]
+async fn periodic_session_revalidation_closes_revoked_connection(app: Application) {
+    app::services::ws_hub::set_session_check_interval_for_tests(Duration::from_millis(100));
+    let (address, server) = start_server(app).await;
+    let base = format!("http://{address}");
+    let http = reqwest::Client::new();
+    let password = "Correct-Horse-Battery-Staple-77!";
+    let login = register_and_login(&http, &base, "revalidate-ws@example.com", password).await;
+    let token = login["token"].as_str().unwrap().to_owned();
+    let ws_token = login["wsToken"].as_str().unwrap().to_owned();
+    let ws_pair = login["wsPair"].as_str().unwrap().to_owned();
+    let mut ws = connect_action(address, &ws_token, &ws_pair).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), ws.next())
+            .await
+            .is_err(),
+        "valid session should remain open during revalidation"
+    );
+
+    db::query!("UPDATE sessions SET Time = 0 WHERE Token = {token}")
+        .update()
+        .await
+        .unwrap();
+    expect_closed(&mut ws).await;
+    assert_ws_unauthorized(connect_action_result(address, &ws_token, &ws_pair).await);
+
+    app::services::ws_hub::set_session_check_interval_for_tests(Duration::from_secs(60));
+    server.abort();
+}
+
+#[laravel::test]
 async fn token_rotation_closes_active_socket_and_rejects_old_token(app: Application) {
     let (address, server) = start_server(app).await;
     let base = format!("http://{address}");
