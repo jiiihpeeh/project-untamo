@@ -148,9 +148,11 @@ These are tracked risks, not known high-severity vulnerabilities:
    future migration.
 7. **Backups contain secrets:** database backups, settings storage, and push
    credentials must be encrypted and access-controlled; see deployment docs.
-8. **No full multi-instance rate-limit backing:** verify the rate limiter storage
-   before horizontally scaling the backend; a single deployment instance is the
-   current reference topology.
+8. **Rate-limit storage is process-local by default:** the reference deployment
+   is a single backend instance, so the default in-memory cache works for that
+   topology. Before horizontally scaling, set `CACHE_STORE=database` (with the
+   cache schema) or a shared cache/Redis backing store and verify limits across
+   replicas.
 
 ## Verification
 

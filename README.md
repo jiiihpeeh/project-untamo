@@ -223,6 +223,11 @@ interface (`SERVER_HOST=0.0.0.0`, or `--lan` with the test session); set
 
 ## Documentation
 
+The authoritative release-status checklist is
+[`docs/RELEASE_READINESS.md`](docs/RELEASE_READINESS.md); other checklist
+documents are implementation detail/history.
+
+- [`docs/RELEASE_READINESS.md`](docs/RELEASE_READINESS.md) — release readiness: implemented vs automated-tested vs device-verified vs limitations.
 - [`docs/PARITY.md`](docs/PARITY.md) — egui parity ledger and intentional differences.
 - [`docs/CBOR_PLAN.md`](docs/CBOR_PLAN.md) — native CBOR wire transport plan/status.
 - [`docs/EGUI_AND_ANDROID_TODO.md`](docs/EGUI_AND_ANDROID_TODO.md) — desktop/Android work checklist.
@@ -231,6 +236,8 @@ interface (`SERVER_HOST=0.0.0.0`, or `--lan` with the test session); set
 - [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md) — alarm delivery guarantees, scenario matrix, and release gate.
 - [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md) — synchronization contract: authority, conflicts, retries, and idempotency.
 - [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — security threat model and audit follow-ups.
+- [`docs/ANDROID_DEVICE_TEST_MATRIX.md`](docs/ANDROID_DEVICE_TEST_MATRIX.md) — physical-device Android reliability test matrix.
+- [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) — reliability signal inventory, metric schema, and alert runbook.
 - [`REVIEW_TODO.md`](REVIEW_TODO.md) — follow-up checklist from the external code review.
 - [`android/README.md`](android/README.md) — Android build, signing, push setup, and architecture notes.
 - [`web/README.md`](web/README.md) — web build and transport details.

@@ -1,0 +1,90 @@
+# Observability and reliability signals
+
+Status: inventory/design for `REVIEW_TODO.md` **P1.3**  
+Last updated: 2026-12-24
+
+## Existing signal inventory
+
+| Area | Signal / location | Fields | Visibility | Notes |
+| --- | --- | --- | --- | --- |
+| Backend health | `GET /up`, `GET /ping` | liveness/status | Public/reverse proxy | Does not prove alarm delivery |
+| Push health | `GET /admin/push-status` | enabled/provider config, bridge/subscription counts, pending deliveries, delivery attempts/successes/failures/retries/pruned, config errors, last success/failure/error | Owner-authenticated | Documented in `android/README.md` |
+| Backend logs | `tracing` JSON/line logs | request/error context, push config errors, QR/session events | Server/log collector | Secret redaction improved; no alarm firing metrics |
+| Wire diagnostics | `untamo_wire` target (debug builds) | route, CBOR/JSON mode, status, byte sizes | Server/native/desktop logs | Release builds omit request/response diagnostics |
+| Desktop scheduler | `scheduler.log`, `app.log` beside `state.json` | sync outcome, scheduled/due alarms and timers, launch decisions, errors | Local filesystem only | Useful for support, not aggregated |
+| Desktop UI/runtime | `tracing` logs | lock checks, sync failures, platform/audio errors | Local logs | No counters |
+| Android alarm scheduling | `dumpsys alarm`, `dumpsys notification`, logcat | registered alarms, firing/notification state | Device-local via ADB | `AlarmScheduler` uses SharedPreferences for pending snapshot/fired occurrences |
+| Android sync | `BaselineSync.statusJson`, `dumpsys jobscheduler`, WorkManager diagnostics | last sync time/status/message/pending | Device-local | Not uploaded |
+| Android push | `PushManager.statusJson`, `/admin/push-status` | registration state, last sync/error, server delivery counters | Device + owner API | Correlate by timestamp |
+| Android startup/config errors | `tracing`/logcat | configuration, JNI, permission, rendering errors | Device-local | No crash/metric backend |
+| Web | `[wire]` console logs (debug), visible toast/UI states | transport mode, failures, settings/status | Browser console | No durable telemetry |
+| Tests/snapshots | test names and logs | regression evidence | CI | Not runtime observability |
+
+### Blind spots
+
+- No centralized client-side counters for alarm scheduled, rescheduled, fired,
+  firing latency, missed/late, or wake source.
+- No automatic correlation ID spanning client mutation → sync/push → other
+  client application.
+- No dashboards or tested alert thresholds beyond push health guidance.
+- Sync conflict/duplicate resolution counts exist only in unit/property tests.
+- No privacy-reviewed opt-in client diagnostics upload.
+
+## Structured event schema (planned)
+
+Events must never include alarm labels, email addresses, session/WS/push tokens,
+device names, or raw payloads. Use opaque ids where correlation is needed, and
+only with user opt-in if uploaded.
+
+| Event | Required fields | Privacy rule |
+| --- | --- | --- |
+| `alarm_scheduled` | platform, source (`persist/sync/edit/boot`), schedule kind (`once/daily/weekly/yearly/snooze`), lead_ms_bucket | No alarm id/label/timezone name |
+| `alarm_rescheduled` | platform, reason (`edit/delete/disable/time_change/timezone/reboot/sync`), outcome | No contents |
+| `alarm_fired` | platform, wake_source (`timer/alarmmanager/boot/service/focus`), lateness_ms_bucket | No alarm contents; local timestamp |
+| `alarm_missed` | platform, reason_bucket (`process_dead/permission/doze/browser_closed/catch_up_expired`) | No contents |
+| `alarm_action` | action (`stop/snooze/dismiss`), source (`ui/notification/headless`) | No alarm id |
+| `sync_attempt` | trigger (`startup/online/push/timer/manual`), transport (`cbor/json`) | No user/email/token |
+| `sync_result` | outcome (`updated/unauthorized/error`), retryable, pending count bucket, duration_ms | No error text in metrics |
+| `sync_conflict` | resolution (`local_won/server_won/deleted/duplicate_ignored`) | No alarm content |
+| `push_delivery` | existing `/admin/push-status` counters | Existing redaction rules |
+
+For local debugging, structured tracing logs may include an opaque session-local
+request/event id but must still exclude secrets and payload contents.
+
+## Offline-client reporting policy
+
+- Desktop, Android, and web diagnostics remain **local-only** by default.
+- Support flows can export/read local logs/snapshots with explicit user action;
+  uploaded logs must be redacted of tokens, emails, and alarm labels.
+- Backend-visible metrics cover server mutations, push delivery, sync requests,
+  and WebSocket connection health; they do not claim to measure events that
+  occurred while a client was offline.
+- Any future automatic client telemetry upload requires opt-in, documented
+  retention, and a privacy review.
+
+## Alert thresholds and response runbook
+
+Use `/admin/push-status` for server-side push health now and add dashboards as
+client/server metrics are implemented:
+
+- **Push config errors > 0:** inspect backend logs and `AUTOPUSH_*`/FCM
+  credentials; push disabled does not stop local alarms.
+- **Push delivery failures rising or last success stale:** verify FCM/autopush
+  credentials, endpoint allowlist, subscription counts, and recent bridge
+  registrations; check device Doze/battery settings.
+- **Sync failures spike:** inspect backend 5xx/auth errors; clients retain
+  offline edits and retry, while `401` clears sessions.
+- **Client alarm missed/late:** collect device-local `dumpsys alarm`,
+  scheduler/logcat/app logs and battery/exact-alarm permission state; check
+  whether the failure is OS restriction, stale schedule, or missed catch-up.
+
+## Next implementation steps
+
+1. Add local structured counters/log events to the desktop scheduler and Android
+   `AlarmScheduler`/`BaselineSync` paths using the schema above.
+2. Add backend request/sync outcome counters and expose them in an
+   owner-authenticated diagnostics endpoint if operationally needed.
+3. Define alert rules with tested thresholds and document them in deployment
+   runbooks.
+4. Verify redaction with tests that assert no tokens/emails/alarm labels appear
+   in logs/metrics.

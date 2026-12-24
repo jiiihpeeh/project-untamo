@@ -1,0 +1,63 @@
+# Release readiness checklist
+
+Status: **authoritative release-status entry point** for `REVIEW_TODO.md` P2.1  
+Last updated: 2026-12-24
+
+This document separates what is implemented, what is automated-tested, and what
+still requires manual/device verification. Detailed implementation history and
+working notes remain in the linked checklists; they are not release claims.
+
+## Capability status
+
+| Capability | Implemented | Automated evidence | Manual/device evidence | Known limitations |
+| --- | --- | --- | --- | --- |
+| Shared Rust core (`core/`) | Models, alarm/DST/snooze logic, persistence, CBOR/JSON, offline sync | Core 68 unit + 8 transport tests; clippy | n/a | See sync contract limitations |
+| Backend API/REST/WebSocket (`backend/`) | Axum REST + WS hub, CBOR negotiation, auth/admin/owner, push bridge, migrations | Backend 21 unit + 4 CBOR + 3 compression + 9 push + 18 `untamo` integration tests; clippy | Deployment smoke pending | Multi-instance rate limits need shared store |
+| Web client (`web/`) | Leptos/WASM SPA, PWA, alarms, timers, stopwatch, settings, push sync | 5 wasm tests (headless Firefox), wasm clippy; release build | Browser/PWA matrix pending | Closed tab cannot ring locally; Web Push sync only |
+| Desktop Linux (`native-gui/`) | egui app, tray/autostart, scheduler, suspend/resume, offline alarms | 131 tests incl. snapshots; clippy | Desktop release matrix pending | Session process, not OS service; Linux only |
+| Android host (`android/`) | JNI GameActivity, AlarmManager, WorkManager, FCM/push, audio/notifications | Rust Android check + Kotlin compile; emulator notes in history | Physical device matrix pending | Doze/OEM and Keystore fallback require hardware validation |
+| Alarm delivery | Shared due/catch-up/DST rules; Android stale-intent validation | `docs/ALARM_DELIVERY_TEST_PLAN.md` P0/C/D/A/W tests | Physical/browser rows open | 60s catch-up; OS/browser constraints documented |
+| Sync correctness | Contract, monotonic server timestamps, offline merge, idempotent creates, stale-response guards | Property tests in `core/src/domain/sync.rs`; lost-response and two-session tests | Full WS multi-client e2e pending | Whole-alarm LWW, no tombstones/offline delete, clock skew |
+| Security baseline | Auth/session rotation, ownership checks, throttles, WS expiry revalidation, push validation, threat model | Security tests in `backend/tests/untamo.rs`/`push.rs`; clippy | Physical Android Keystore/TLS proxy audit pending | See `docs/SECURITY_THREAT_MODEL.md` residual risks |
+| Android device verification | Matrix and scenario scripts defined | Build/install checks | **Not executed** | Blocks verified Android reliability claim |
+| Observability | Existing `/admin/push-status`, logs, scheduler/device status; schema/runbook drafted | n/a | Dashboards/alerts not deployed | Client firing/latency metrics not yet instrumented |
+| Deployment & DR | Docker/systemd/Caddy/backup docs and scripts | Config validation in CI; backup script shell check | Restore drill pending | No verified RPO/RTO yet |
+| Build/release automation | CI for backend/core/web/native/Android; release packaging | `.github/workflows/ci.yml`; local verification runs | Signed release/Play pipeline pending | Release signing requires external keys |
+
+## Authoritative supporting documents
+
+- [`ALARM_DELIVERY_TEST_PLAN.md`](ALARM_DELIVERY_TEST_PLAN.md) — per-platform
+  delivery guarantees, release gate, scenario/evidence matrix.
+- [`ANDROID_DEVICE_TEST_MATRIX.md`](ANDROID_DEVICE_TEST_MATRIX.md) — physical
+  device, Doze, FCM, OEM, Keystore test procedure.
+- [`SYNC_CONTRACT.md`](SYNC_CONTRACT.md) — conflict, ordering, retry, idempotency.
+- [`SECURITY_THREAT_MODEL.md`](SECURITY_THREAT_MODEL.md) — controls and residual risks.
+- [`OBSERVABILITY.md`](OBSERVABILITY.md) — inventory, schema, runbook.
+- [`../deploy/README.md`](../deploy/README.md) — deployment, backup/restore,
+  secrets, push/VAPID rotation.
+
+## Historical/detail checklists (non-authoritative for release status)
+
+These remain useful for implementation detail and history, but may contain
+stale progress claims that are superseded by this checklist:
+
+- ../TODO.md
+- CROSS_PLATFORM_TODO.md
+- EGUI_AND_ANDROID_TODO.md
+- LEPTOS_FRONTEND_TODO.md
+- CBOR_PLAN.md
+- ALARM_CLOCK_ANIMATION_TODO.md
+- PARITY.md
+
+## Release blockers
+
+- [ ] Execute the Android physical-device matrix and record evidence.
+- [ ] Execute desktop/browser alarm-delivery matrix rows.
+- [ ] Instrument and deploy observability for alarm/sync/push failures, with
+      tested alert thresholds/runbook.
+- [ ] Complete a backup restore drill (database, settings, credentials) and
+      record recovery time/limitations.
+- [ ] Finish physical-device Keystore fallback validation and any chosen
+      fail-closed hardening.
+- [ ] Re-run security review against the production TLS/proxy/logging topology.
+- [ ] Confirm CI green on the release commit and approved release signing.

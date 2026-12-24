@@ -57,6 +57,10 @@ security are demonstrated with evidence.
   event ordering, retry semantics, and idempotency contract.
 - [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — assets,
   trust boundaries, controls, and residual security risks.
+- [`docs/ANDROID_DEVICE_TEST_MATRIX.md`](docs/ANDROID_DEVICE_TEST_MATRIX.md) —
+  physical-device, Doze, FCM, and OEM verification matrix.
+- [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) — signal inventory,
+  structured reliability event schema, and alert runbook.
 - [`android/README.md`](android/README.md), [`web/README.md`](web/README.md), and
   [`deploy/README.md`](deploy/README.md) — platform and deployment notes.
 
@@ -169,8 +173,11 @@ storage is a good start, not a security review.
     encryption is unavailable.
   In progress: session expiry/rotation/logout, cross-user ownership, QR-log
   redaction, admin-login throttling, WebSocket session revalidation, and
-  constant-time push bridge secret checks are covered. Physical-device Keystore
-  fallback validation and a multi-instance rate-limit storage review remain.
+  constant-time push bridge secret checks are covered. Rate-limit storage was
+  reviewed: the framework defaults to process-local memory; the reference
+  deployment is single-instance, and horizontal scaling requires configuring a
+  shared cache/database store. Physical-device Keystore fallback validation
+  remains.
 - [x] Track findings with severity and owner; fix or explicitly accept residual risk.
   Residual risks are tracked in
   [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md).
@@ -187,9 +194,10 @@ and uncovered paths.
 
 An APK that builds in CI is not evidence that background alarms work on real devices.
 
-- [ ] Define a repeatable device matrix: Pixel and Samsung devices plus at least one
+- [x] Define a repeatable device matrix: Pixel and Samsung devices plus at least one
   device with aggressive OEM battery management, across supported API levels and
-  clean-install/upgrade paths.
+  clean-install/upgrade paths. See
+  [`docs/ANDROID_DEVICE_TEST_MATRIX.md`](docs/ANDROID_DEVICE_TEST_MATRIX.md).
 - [ ] Run real FCM/autopush end-to-end tests with real project credentials while the
   app is foregrounded, backgrounded, killed, and in Doze.
 - [ ] Verify 15-minute WorkManager baseline sync, exact `AlarmManager` firing, boot and
@@ -207,16 +215,21 @@ user-facing documentation and an accepted mitigation.
 
 Make reliability failures measurable instead of relying on manual smoke tests.
 
-- [ ] Inventory existing signals (backend metrics/logs, `/admin/push-status`,
-  scheduler logs, client diagnostics) and identify blind spots.
+- [x] Inventory existing signals (backend metrics/logs, `/admin/push-status`,
+  scheduler logs, client diagnostics) and identify blind spots. See
+  [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md).
 - [ ] Define and add structured metrics/events for alarm scheduled, rescheduled,
   fired, firing latency, late/missed alarms, wake source, sync attempt/failure/retry,
-  sync age, conflict/duplicate handling, and recovery.
+  sync age, conflict/duplicate handling, and recovery. Schema is defined in
+  `docs/OBSERVABILITY.md`; client/backend instrumentation is still pending.
 - [ ] Keep local/client diagnostics distinguishable from backend-visible events and
-  define how (or whether) offline clients report them.
+  define how (or whether) offline clients report them. Policy is documented
+  (local-only by default; opt-in redacted export only).
 - [ ] Add dashboards, alert thresholds, and a response runbook for missed/late alarms,
-  sync failure spikes, and push delivery failures.
+  sync failure spikes, and push delivery failures. Draft guidance exists in
+  `docs/OBSERVABILITY.md`; tested alert rules/instrumentation remain.
 - [ ] Exclude alarm contents, tokens, and personal data; verify redaction.
+  Schema/privacy rules are documented; redaction tests for new telemetry remain.
 
 **Acceptance:** metrics are visible in a test deployment, alerts are tested, the
 runbook is documented, and privacy review is complete.
@@ -227,13 +240,16 @@ runbook is documented, and privacy review is complete.
 
 The review found detailed but fragmented status across multiple TODO documents.
 
-- [ ] Consolidate implementation TODOs into one release-readiness entry point or make
-  one document authoritative and link the rest.
-- [ ] For every capability, show separate states: implemented, automated-tested,
+- [x] Consolidate implementation TODOs into one release-readiness entry point or make
+  one document authoritative and link the rest. Created
+  [`docs/RELEASE_READINESS.md`](docs/RELEASE_READINESS.md) as the authoritative
+  release-status entry point.
+- [x] For every capability, show separate states: implemented, automated-tested,
   manually/device-verified, known limitation, with links to evidence.
-- [ ] Remove or archive stale claims and duplicate checklists; update `README.md` and
-  `docs/README.md` to the new source of truth.
-- [ ] Keep implementation history separate from the verified release checklist.
+- [x] Remove or archive stale claims and duplicate checklists; update `README.md` and
+  `docs/README.md` to the new source of truth. Existing checklists are marked as
+  implementation detail/history and are not release claims.
+- [x] Keep implementation history separate from the verified release checklist.
 
 **Acceptance:** one place answers "what works, how was it verified, and what remains?"
 without contradictory claims.
