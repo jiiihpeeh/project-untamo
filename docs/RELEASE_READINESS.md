@@ -11,7 +11,7 @@ working notes remain in the linked checklists; they are not release claims.
 
 | Capability | Implemented | Automated evidence | Manual/device evidence | Known limitations |
 | --- | --- | --- | --- | --- |
-| Shared Rust core (`core/`) | Models, alarm/DST/snooze logic, persistence, CBOR/JSON, offline sync | Core 68 unit + 8 transport tests; clippy | n/a | See sync contract limitations |
+| Shared Rust core (`core/`) | Models, alarm/DST/snooze logic, persistence, CBOR/JSON, offline sync | Core 70 unit + 8 transport tests; clippy | n/a | See sync contract limitations |
 | Backend API/REST/WebSocket (`backend/`) | Axum REST + WS hub, CBOR negotiation, auth/admin/owner, push bridge, migrations | Backend 21 unit + 4 CBOR + 3 compression + 9 push + 19 `untamo` integration tests; clippy | Deployment smoke pending | Multi-instance rate limits need shared store |
 | Web client (`web/`) | Leptos/WASM SPA, PWA, alarms, timers, stopwatch, settings, push sync | 5 wasm tests (headless Firefox), wasm clippy; release build | Browser/PWA matrix pending | Closed tab cannot ring locally; Web Push sync only |
 | Desktop Linux (`native-gui/`) | egui app, tray/autostart, scheduler, suspend/resume, offline alarms | 131 tests incl. snapshots; clippy | Desktop release matrix pending | Session process, not OS service; Linux only |

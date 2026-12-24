@@ -288,12 +288,14 @@ The review was repository-level. Perform a line-by-line review, starting with
 
 ### 1. `core/`
 
-- [ ] Review alarm-time calculation: weekly rules, DST gaps/overlaps, timezone
+- [x] Review alarm-time calculation: weekly rules, DST gaps/overlaps, timezone
   changes, clock jumps, snooze, and overdue/missed alarms.
-- [ ] Review sync/offline queues: durability, ordering, retries, conflict resolution,
+- [x] Review sync/offline queues: durability, ordering, retries, conflict resolution,
   idempotency, duplicate suppression, and crash recovery.
-- [ ] Review persistence: schema/migration, atomic writes, corruption handling,
-  partial-write recovery, and sensitive-data storage.
+- [x] Review persistence: schema/migration, atomic writes, corruption handling,
+  partial-write recovery, and sensitive-data storage. Hardened with unique atomic
+  temp files, writer lock file, previous-state backup recovery, parent-directory
+  fsync, and tests for concurrent saves/corrupt-primary recovery (`core/src/state/storage.rs`).
 
 ### 2. `backend/`
 

@@ -1,8 +1,12 @@
+use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::state::PersistedState;
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_os = "android")]
 type SecretCodec = fn(&str) -> Option<String>;
@@ -87,16 +91,47 @@ fn encode_state(state: &PersistedState) -> Result<Vec<u8>, serde_json::Error> {
     serde_json::to_vec_pretty(state)
 }
 
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(".");
+    name.push(
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("state.json"),
+    );
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+fn backup_path(path: &Path) -> PathBuf {
+    sidecar_path(path, ".bak")
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    sidecar_path(path, ".lock")
+}
+
+fn decode_file(path: &Path) -> Result<PersistedState, String> {
+    let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    decode_state(&text).map_err(|error| error.to_string())
+}
+
 pub fn load_state(path: &Path) -> PersistedState {
-    match fs::read_to_string(path) {
-        Ok(text) => decode_state(&text).unwrap_or_else(|err| {
-            tracing::warn!("failed to parse state at {}: {err}", path.display());
-            PersistedState::default()
-        }),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => PersistedState::default(),
-        Err(err) => {
-            tracing::warn!("failed to read state at {}: {err}", path.display());
-            PersistedState::default()
+    let backup = backup_path(path);
+    if !path.exists() && !backup.exists() {
+        return PersistedState::default();
+    }
+
+    match decode_file(path) {
+        Ok(state) => state,
+        Err(error) => {
+            tracing::warn!("failed to read state at {}: {error}", path.display());
+            match decode_file(&backup) {
+                Ok(state) => {
+                    tracing::warn!("recovered state from backup at {}", backup.display());
+                    state
+                }
+                Err(_) => PersistedState::default(),
+            }
         }
     }
 }
@@ -105,15 +140,67 @@ pub fn save_state(path: &Path, state: &PersistedState) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
+    // Serialize concurrent writers (for example the Android UI process and a
+    // WorkManager sync worker) before touching the temporary/backup files.
+    let _write_lock = acquire_write_lock(path)?;
     let serialized =
         encode_state(state).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("state.json");
-    let tmp_path = path.with_file_name(format!(".{file_name}.tmp"));
-    write_private_file(&tmp_path, &serialized)?;
-    fs::rename(&tmp_path, path)?;
+    let sequence = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = sidecar_path(path, &format!(".tmp.{}.{}", std::process::id(), sequence));
+    if let Err(error) = write_private_file(&tmp_path, &serialized) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error);
+    }
+    if path.exists() {
+        let backup = backup_path(path);
+        if let Err(error) = fs::copy(path, &backup).and_then(|_| set_private_permissions(&backup)) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error);
+        }
+    }
+    if let Err(error) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(error);
+    }
+    sync_parent(path);
+    Ok(())
+}
+
+fn acquire_write_lock(path: &Path) -> io::Result<fs::File> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path(path))?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent()
+        && let Ok(directory) = fs::File::open(parent)
+    {
+        let _ = directory.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn set_private_permissions(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 
@@ -162,7 +249,8 @@ mod tests {
         assert_eq!(loaded.mb, 72);
         assert_eq!(loaded.mt, 0);
         let _ = fs::remove_file(&path);
-        let _ = fs::remove_file(path.with_file_name(".untamo-state-test.tmp"));
+        let _ = fs::remove_file(backup_path(&path));
+        let _ = fs::remove_file(lock_path(&path));
     }
 
     #[test]
@@ -188,5 +276,69 @@ mod tests {
         let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
         let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(backup_path(&path));
+        let _ = fs::remove_file(lock_path(&path));
+    }
+
+    #[test]
+    fn load_recovers_previous_state_when_primary_is_corrupt() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-state-backup-recovery-{}.json",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(backup_path(&path));
+        let _ = fs::remove_file(lock_path(&path));
+
+        let first = PersistedState {
+            token: "first-token".to_owned(),
+            ..PersistedState::default()
+        };
+        save_state(&path, &first).expect("save first");
+        let second = PersistedState {
+            token: "second-token".to_owned(),
+            ..PersistedState::default()
+        };
+        save_state(&path, &second).expect("save second");
+        fs::write(&path, b"{not valid json").expect("corrupt primary");
+
+        let recovered = load_state(&path);
+        assert_eq!(recovered.token, "first-token");
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(backup_path(&path));
+        let _ = fs::remove_file(lock_path(&path));
+    }
+
+    #[test]
+    fn concurrent_saves_do_not_corrupt_state() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-state-concurrent-{}.json",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(backup_path(&path));
+        let _ = fs::remove_file(lock_path(&path));
+
+        let mut handles = Vec::new();
+        for index in 0..8 {
+            let thread_path = path.clone();
+            handles.push(std::thread::spawn(move || {
+                let state = PersistedState {
+                    token: format!("token-{index}"),
+                    ..PersistedState::default()
+                };
+                save_state(&thread_path, &state).expect("concurrent save");
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("save thread");
+        }
+        let loaded = load_state(&path);
+        assert!(loaded.token.starts_with("token-"));
+        let raw = fs::read_to_string(&path).expect("read state");
+        serde_json::from_str::<PersistedState>(&raw).expect("valid JSON after concurrent saves");
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(backup_path(&path));
+        let _ = fs::remove_file(lock_path(&path));
     }
 }
