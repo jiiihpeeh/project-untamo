@@ -113,6 +113,7 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/owner-settings", admin::get_owner_settings);
         route.post("/admin/owner-settings", admin::set_owner_settings);
         route.get("/admin/push-status", admin::push_status);
+        route.get("/admin/reliability-status", admin::reliability_status);
     });
 
     route.fallback(not_found);

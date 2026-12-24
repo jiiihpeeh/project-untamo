@@ -13,6 +13,7 @@ use std::sync::Mutex;
 
 use crate::http::auth::find_session_by_ws_token;
 use crate::http::wire::WireFormat;
+use crate::services::reliability;
 
 const CONNECTION_QUEUE_CAPACITY: usize = 64;
 
@@ -295,7 +296,10 @@ impl WsHub {
                 _ = session_check.tick() => {
                     match find_session_by_ws_token(&token).await {
                         Ok(Some((session, _))) if session.ws_token == token => {}
-                        _ => break,
+                        _ => {
+                            reliability::record_ws_session_closed();
+                            break;
+                        }
                     }
                 }
                 _ = close_rx.changed() => break,

@@ -101,6 +101,10 @@ deployments. Restrict `UNTAMO_CORS_ORIGINS` to explicit extra origins only.
 - `GET /ping` — lightweight application ping.
 - `GET /admin/push-status` — owner-authenticated push health/metrics (requires
   `token` and `adminToken`); see `../android/README.md` for alert guidance.
+- `GET /admin/reliability-status` — owner-authenticated aggregate counters for
+  auth failures, sync requests/failures, alarm/device/timer mutations, and
+  WebSocket connections/session closures (process-local; no PII). See
+  [`../docs/OBSERVABILITY.md`](../docs/OBSERVABILITY.md).
 
 Alert on `configErrors`, `lastError`, sustained `deliveryFailures`, stalled
 `lastSuccessAt`, and unexpected subscription/bridge drops. Keep alerts

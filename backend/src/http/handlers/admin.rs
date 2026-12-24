@@ -8,6 +8,7 @@ use crate::http::middleware::{admin_context, session_context};
 use crate::http::response::{data, message, parse_body};
 use crate::models::{Admin, Device, User};
 use crate::services::push::PushService;
+use crate::services::reliability;
 use crate::services::settings::{OwnerSettings, Settings};
 use crate::services::ws_hub::WsHub;
 use crate::support::now_ms;
@@ -234,6 +235,16 @@ pub async fn get_owner_settings(settings: Inject<Settings>, request: Request) ->
     let mut snapshot = current_owner_settings(&settings).await;
     snapshot.password.clear();
     data(snapshot)
+}
+
+pub async fn reliability_status(request: Request) -> Response {
+    let Some(context) = admin_context(&request) else {
+        return message(401, "Unauthorized");
+    };
+    if !context.user.owner {
+        return message(401, "Unauthorized");
+    }
+    data(reliability::snapshot())
 }
 
 pub async fn push_status(push: Inject<PushService>, request: Request) -> Response {

@@ -12,6 +12,7 @@ use crate::http::middleware::session_context;
 use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{Alarm, Device, EditUser, Timer, TimerOut, User, UserOut, WebColor};
 use crate::services::push::PushService;
+use crate::services::reliability;
 use crate::services::settings::Settings;
 use crate::services::ws_hub::WsHub;
 use crate::support::is_valid_email;
@@ -56,7 +57,9 @@ pub async fn get_user(request: Request) -> Response {
 }
 
 pub async fn get_update(request: Request) -> Response {
+    reliability::record_sync_request();
     let Some(context) = session_context(&request) else {
+        reliability::record_sync_failure();
         return message(401, "Unauthorized");
     };
 
@@ -78,6 +81,7 @@ pub async fn get_update(request: Request) -> Response {
     match snapshot {
         Ok(update) => data(update),
         Err(error) => {
+            reliability::record_sync_failure();
             tracing::error!(%error, "failed to load update snapshot");
             message(500, "Failed to load update")
         }

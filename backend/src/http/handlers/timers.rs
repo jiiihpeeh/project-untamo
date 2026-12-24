@@ -8,6 +8,7 @@ use crate::http::middleware::session_context;
 use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{Timer, TimerOut};
 use crate::services::push::PushService;
+use crate::services::reliability;
 use crate::services::ws_hub::WsHub;
 use crate::support::now_ms;
 use crate::support::token::new_ulid;
@@ -114,6 +115,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         }
     };
 
+    reliability::record_timer_create();
     let out = timer.to_out();
     ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "timerAdd", &out);
     push.notify(&context.session.user_id, &context.session.id);
@@ -167,6 +169,7 @@ pub async fn update(
         }
     }
 
+    reliability::record_timer_update();
     ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "timerUpdate", &out);
     push.notify(&context.session.user_id, &context.session.id);
     data(out)
@@ -196,6 +199,7 @@ pub async fn destroy(
         }
     }
 
+    reliability::record_timer_delete();
     ws_hub.broadcast(
         &context.session.user_id,
         &context.session.ws_token,

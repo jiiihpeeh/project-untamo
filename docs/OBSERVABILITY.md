@@ -9,6 +9,7 @@ Last updated: 2026-12-24
 | --- | --- | --- | --- | --- |
 | Backend health | `GET /up`, `GET /ping` | liveness/status | Public/reverse proxy | Does not prove alarm delivery |
 | Push health | `GET /admin/push-status` | enabled/provider config, bridge/subscription counts, pending deliveries, delivery attempts/successes/failures/retries/pruned, config errors, last success/failure/error | Owner-authenticated | Documented in `android/README.md` |
+| Reliability counters | `GET /admin/reliability-status` | process-local counters for auth failures, sync requests/failures, alarm/device/timer creates/updates/deletes, WS connections/auth failures/session closures | Owner-authenticated | Aggregate only; no user/alarm/token identifiers |
 | Backend logs | `tracing` JSON/line logs | request/error context, push config errors, QR/session events | Server/log collector | Secret redaction improved; no alarm firing metrics |
 | Wire diagnostics | `untamo_wire` target (debug builds) | route, CBOR/JSON mode, status, byte sizes | Server/native/desktop logs | Release builds omit request/response diagnostics |
 | Desktop scheduler | `scheduler.log`, `app.log` beside `state.json` | sync outcome, scheduled/due alarms and timers, launch decisions, errors | Local filesystem only | Useful for support, not aggregated |
@@ -22,15 +23,33 @@ Last updated: 2026-12-24
 
 ### Blind spots
 
-- No centralized client-side counters for alarm scheduled, rescheduled, fired,
-  firing latency, missed/late, or wake source.
+- Client-side counters for alarm scheduled, rescheduled, fired, firing latency,
+  missed/late, and wake source are not yet emitted; current server counters cover
+  mutations, sync requests/failures, auth/WS failures, and push delivery.
 - No automatic correlation ID spanning client mutation → sync/push → other
   client application.
-- No dashboards or tested alert thresholds beyond push health guidance.
+- No dashboards or tested alert thresholds yet (process-local counters reset on
+  restart and are not a historical metrics store).
 - Sync conflict/duplicate resolution counts exist only in unit/property tests.
 - No privacy-reviewed opt-in client diagnostics upload.
 
-## Structured event schema (planned)
+## Implemented server-side counters (2026-12-24)
+
+Owner-authenticated `GET /admin/reliability-status` (requires `token` and
+`adminToken`) returns JSON counters:
+
+- `authFailures`, `syncRequests`, `syncFailures`
+- `alarmCreates`, `alarmUpdates`, `alarmDeletes`
+- `deviceCreates`, `deviceUpdates`, `deviceDeletes`
+- `timerCreates`, `timerUpdates`, `timerDeletes`
+- `wsConnections`, `wsAuthFailures`, `wsSessionClosed`
+
+These are process-local atomics for the reference single-instance deployment and
+contain no user, alarm, device, or token data. Restarting the backend resets
+them. Use them for live troubleshooting/initial alerting; add a durable metrics
+store before scaling or historical dashboards.
+
+## Structured event schema (planned for client-side expansion)
 
 Events must never include alarm labels, email addresses, session/WS/push tokens,
 device names, or raw payloads. Use opaque ids where correlation is needed, and
@@ -72,8 +91,12 @@ client/server metrics are implemented:
 - **Push delivery failures rising or last success stale:** verify FCM/autopush
   credentials, endpoint allowlist, subscription counts, and recent bridge
   registrations; check device Doze/battery settings.
-- **Sync failures spike:** inspect backend 5xx/auth errors; clients retain
-  offline edits and retry, while `401` clears sessions.
+- **Sync failures spike:** inspect `syncFailures`/`syncRequests` on
+  `/admin/reliability-status` and backend 5xx/auth logs; clients retain offline
+  edits and retry, while `401` clears sessions.
+- **Auth/WebSocket failures:** inspect `authFailures`, `wsAuthFailures`,
+  `wsSessionClosed`, and recent logs; distinguish expired/revoked sessions from
+  deployment/proxy problems.
 - **Client alarm missed/late:** collect device-local `dumpsys alarm`,
   scheduler/logcat/app logs and battery/exact-alarm permission state; check
   whether the failure is OS restriction, stale schedule, or missed catch-up.

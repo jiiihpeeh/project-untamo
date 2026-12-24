@@ -6,6 +6,7 @@ use crate::http::middleware::session_context;
 use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{Alarm, AlarmOut};
 use crate::services::push::PushService;
+use crate::services::reliability;
 use crate::services::ws_hub::WsHub;
 use crate::support::now_ms;
 use crate::support::token::new_ulid;
@@ -102,6 +103,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         }
     };
 
+    reliability::record_alarm_create();
     let out = alarm.to_out();
     ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "alarmAdd", &out);
     push.notify(&context.session.user_id, &context.session.id);
@@ -163,6 +165,7 @@ pub async fn update(
         }
     };
 
+    reliability::record_alarm_update();
     let out = AlarmOut { modified, ..alarm_in };
     ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "alarmEdit", &out);
     push.notify(&context.session.user_id, &context.session.id);
@@ -193,6 +196,7 @@ pub async fn destroy(
         }
     }
 
+    reliability::record_alarm_delete();
     ws_hub.broadcast(
         &context.session.user_id,
         &context.session.ws_token,

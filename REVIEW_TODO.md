@@ -222,16 +222,19 @@ Make reliability failures measurable instead of relying on manual smoke tests.
   [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md).
 - [ ] Define and add structured metrics/events for alarm scheduled, rescheduled,
   fired, firing latency, late/missed alarms, wake source, sync attempt/failure/retry,
-  sync age, conflict/duplicate handling, and recovery. Schema is defined in
-  `docs/OBSERVABILITY.md`; client/backend instrumentation is still pending.
+  sync age, conflict/duplicate handling, and recovery. In progress: backend
+  aggregate counters and `/admin/reliability-status` added; client alarm
+  scheduling/firing/latency events remain pending.
 - [ ] Keep local/client diagnostics distinguishable from backend-visible events and
   define how (or whether) offline clients report them. Policy is documented
   (local-only by default; opt-in redacted export only).
 - [ ] Add dashboards, alert thresholds, and a response runbook for missed/late alarms,
-  sync failure spikes, and push delivery failures. Draft guidance exists in
-  `docs/OBSERVABILITY.md`; tested alert rules/instrumentation remain.
+  sync failure spikes, and push delivery failures. Draft guidance and new
+  reliability counters exist; tested alert rules/durable metrics remain.
 - [ ] Exclude alarm contents, tokens, and personal data; verify redaction.
-  Schema/privacy rules are documented; redaction tests for new telemetry remain.
+  Aggregate endpoint redaction is covered by
+  `owner_can_view_aggregate_reliability_metrics`; client telemetry redaction tests
+  remain when those events are added.
 
 **Acceptance:** metrics are visible in a test deployment, alerts are tested, the
 runbook is documented, and privacy review is complete.

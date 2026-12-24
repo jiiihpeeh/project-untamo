@@ -7,6 +7,7 @@ use crate::http::middleware::session_context;
 use crate::http::response::{data, message, ok_message, parse_body};
 use crate::models::{Device, DevicePayload};
 use crate::services::push::PushService;
+use crate::services::reliability;
 use crate::services::ws_hub::WsHub;
 use crate::support::token::new_ulid;
 
@@ -82,6 +83,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         }
     };
 
+    reliability::record_device_create();
     let out = device.to_out();
     ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "deviceAdd", &out);
     push.notify(&context.session.user_id, &context.session.id);
@@ -153,6 +155,7 @@ pub async fn update(
         }
     }
 
+    reliability::record_device_update();
     let out = crate::models::DeviceOut {
         id: device_id,
         device_name,
@@ -188,6 +191,7 @@ pub async fn destroy(
         }
     }
 
+    reliability::record_device_delete();
     ws_hub.broadcast(
         &context.session.user_id,
         &context.session.ws_token,

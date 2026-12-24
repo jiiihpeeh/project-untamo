@@ -2,6 +2,7 @@ use laravel::http::{Next, Request, Response, middleware};
 
 use crate::http::auth::{AdminContext, SessionContext, find_admin_for_user, find_session};
 use crate::http::response::message;
+use crate::services::reliability;
 use crate::support::{constant_time_eq, now_ms};
 
 pub fn session_context(request: &Request) -> Option<&SessionContext> {
@@ -15,6 +16,7 @@ pub fn admin_context(request: &Request) -> Option<&AdminContext> {
 async fn authenticate_session(request: &Request) -> Option<(SessionContext, bool)> {
     let token = request.header("token")?;
     if token.is_empty() {
+        reliability::record_auth_failure();
         return None;
     }
 
@@ -23,8 +25,12 @@ async fn authenticate_session(request: &Request) -> Option<(SessionContext, bool
             let is_owner = user.owner;
             Some((SessionContext { session, user }, is_owner))
         }
-        Ok(None) => None,
+        Ok(None) => {
+            reliability::record_auth_failure();
+            None
+        }
         Err(error) => {
+            reliability::record_auth_failure();
             tracing::error!(%error, "failed to look up session");
             None
         }

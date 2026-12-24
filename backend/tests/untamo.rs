@@ -1024,6 +1024,85 @@ async fn concurrent_sensitive_operations_are_atomic(app: Application) -> laravel
 }
 
 #[laravel::test]
+async fn owner_can_view_aggregate_reliability_metrics(app: Application) -> laravel::Result<()> {
+    let email = "metrics-owner@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "M", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login.assert_ok();
+    let token = login.json()["token"].as_str().unwrap().to_owned();
+
+    let device = app
+        .post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "Metrics Phone", "type": "Phone" }))
+        .await;
+    device.assert_ok();
+    let device_id = device.json()["id"].as_str().unwrap().to_owned();
+    let alarm = app
+        .post("/api/alarm")
+        .header("token", &token)
+        .json(json!({
+            "occurrence": "daily",
+            "time": [8, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Private alarm label",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "metrics-fp",
+            "closeTask": false
+        }))
+        .await;
+    alarm.assert_ok();
+    let alarm_id = alarm.json()["id"].as_str().unwrap().to_owned();
+    app.get("/api/update").header("token", &token).await.assert_ok();
+    app.get("/api/user")
+        .header("token", "invalid-token")
+        .await
+        .assert_unauthorized();
+
+    let admin = app
+        .post("/api/admin")
+        .header("token", &token)
+        .json(json!({ "password": password }))
+        .await;
+    admin.assert_ok();
+    let admin_token = admin.json()["adminToken"].as_str().unwrap().to_owned();
+    let status = app
+        .get("/admin/reliability-status")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await;
+    status.assert_ok();
+    let body = status.json();
+    assert!(body["authFailures"].as_u64().unwrap() >= 1);
+    assert!(body["syncRequests"].as_u64().unwrap() >= 1);
+    assert!(body["alarmCreates"].as_u64().unwrap() >= 1);
+    assert!(body["deviceCreates"].as_u64().unwrap() >= 1);
+    let raw = serde_json::to_string(&body).unwrap();
+    assert!(!raw.contains(email));
+    assert!(!raw.contains(password));
+    assert!(!raw.contains("Private alarm label"));
+    assert!(!raw.contains(&token));
+
+    app.delete(format!("/api/alarm/{alarm_id}"))
+        .header("token", &token)
+        .await
+        .assert_ok();
+    Ok(())
+}
+
+#[laravel::test]
 async fn owner_settings_secrets_are_masked_and_preserved(app: Application) -> laravel::Result<()> {
     let email = "owner-settings@example.com";
     let password = "Correct-Horse-Battery-Staple-77!";

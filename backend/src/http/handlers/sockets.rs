@@ -10,6 +10,7 @@ use crate::http::handlers::auth::RegisterRequest;
 use crate::http::response::message;
 use crate::http::wire::{CBOR_WS_SUBPROTOCOL, WireFormat, decode_cbor, encode_cbor};
 use crate::models::User;
+use crate::services::reliability;
 use crate::services::ws_hub::WsHub;
 use crate::support::is_valid_email;
 use crate::support::strength::{check_registration_password, estimate};
@@ -53,19 +54,23 @@ pub async fn action(
     }
     tokio::time::sleep(std::time::Duration::from_millis(15)).await;
     if param.token.len() < WS_TOKEN_STRING_LENGTH as usize {
+        reliability::record_ws_auth_failure();
         return StatusCode::BAD_REQUEST.into_response();
     }
 
     let found = match find_session_by_ws_token(&param.token).await {
         Ok(found) => found,
         Err(error) => {
+            reliability::record_ws_auth_failure();
             tracing::error!(%error, "failed to look up websocket session");
             return message(401, "Unauthorized");
         }
     };
     let Some((session, user)) = found else {
+        reliability::record_ws_auth_failure();
         return message(401, "Unauthorized");
     };
+    reliability::record_ws_connection();
 
     let hub = (*hub).clone();
     let token = session.ws_token;
