@@ -158,6 +158,8 @@ class BaselineSyncWorker(
                 val retryable = result.optBoolean("retryable", true)
                 val message = result.optString("message").ifEmpty { "Background sync failed" }
                 BaselineSync.recordResult(app, "error", message, 0)
+                AlarmScheduler.sync(app)
+                ReminderScheduler.sync(app)
                 if (retryable && runAttemptCount < 5) Result.retry() else Result.failure()
             }
         }

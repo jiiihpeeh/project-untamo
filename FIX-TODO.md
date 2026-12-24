@@ -430,6 +430,19 @@ logs, or CI run).
   resume; push workers recheck generation/enabled state and avoid stale cleanup
   clears; FCM sync queuing replaces instead of dropping wakes. Verified with
   `gradlew compileDebugKotlin` and `cargo ndk -t x86_64 check`.
+- [x] Android DST/offset validation: alarm snapshots now carry the alarm's
+  `modified` timestamp; fire/action validation accepts an offset-shifted due
+  timestamp when the alarm is unchanged while still rejecting edits, deletes,
+  device changes, and stale intents. Rust test:
+  `snapshot_validation_tolerates_offset_shift_but_rejects_edits`.
+- [x] Android timer reminders: due timers are completed and returned headlessly
+  before scheduling future reminders (covering reboot/time-change misses);
+  timer completion is local-first and baseline sync preserves/uploads the newer
+  finished timer; reminder receiver work runs off the main thread. Rust test:
+  `local_due_reminders_complete_and_report`.
+- [x] Desktop log rotation: detached app/scheduler logs now copy-truncate in
+  place on a background watcher (open append handle remains valid); test
+  `live_log_rotation_preserves_old_content_and_open_append_handle`.
 - [x] Backend hardening: register-check frame/message limits and idle timeout;
   edit-user password verification throttle (separate integration binary test to
   avoid shared-cache reset races); settings atomic writes now propagate errors
@@ -451,23 +464,12 @@ logs, or CI run).
   image; dev launcher rejects occupied fixed ports and no longer accepts the
   misleading `--no-ui` alias.
 - [x] Docs: QR debug-only manual entry, `UNTAMO_SERVER_URL` and trusted proxy
-  docs, test counts (`core` 83+8, backend 24 unit + 25 integration incl.
-  edit-user rate-limit, native 139, web 6), sync contract cleanup, and release
+  docs, test counts (`core` 84+8, backend 24 unit + 25 integration incl.
+  edit-user rate-limit, native 141, web 6), sync contract cleanup, and release
   bundle sizes refreshed.
 
 ### Still open after this pass
 
-- [ ] Android DST/offset-transition validation: snapshots do not yet store
-  sufficient occurrence metadata to accept legitimate offset-shifted broadcasts
-  without weakening edit/stale rejection; needs a dedicated snapshot metadata
-  change and device tests.
-- [ ] Countdown timers missed entirely across reboot/time change still need
-  headless due-timer completion before scheduling future reminders.
-- [ ] Reminder completion still performs a server PUT in the background worker
-  before posting the notification; split local completion/notification from
-  remote sync for offline/slow-server latency.
-- [ ] Native desktop log rotation still runs only on detached spawn; long-lived
-  tray/scheduler processes need periodic/write-time rotation.
 - [ ] Concurrent GUI full-snapshot saves vs WorkManager background sync still
   need revision/compare-and-swap or reload-merge protection.
 - [ ] Browser service-worker offline/update behavior, web offline alarm ring, and
@@ -475,5 +477,5 @@ logs, or CI run).
 - [ ] Physical Android device matrix, production observability pipeline,
   production/Turso DR drill, TLS proxy/Keystore audit, and release signing remain
   required for release sign-off.
-- [ ] Confirm CI green after push (formatting and Android SDK setup fixes could
-  not be exercised against GitHub Actions from this workspace).
+- [ ] Confirm CI green after push (the follow-up native clippy issue is fixed
+  locally; the pushed commit run failed only that step and all other jobs passed).

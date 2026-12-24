@@ -413,7 +413,7 @@ pub(crate) fn pose_with_ring_start(
                 BELL_RIGHT_MOUNT_ATTACH,
                 BELL_RIGHT_MOUNT_BASE,
             );
-            out.parts[LAYER_BELL_HOLDER].translate = (0.0, -1.0 * (env * w6).abs());
+            out.parts[LAYER_BELL_HOLDER].translate = (0.0, -(env * w6).abs());
             out.parts[LAYER_LEG_LEFT].rotate_deg = -5.5 * env * w4;
             out.parts[LAYER_LEG_RIGHT].rotate_deg = 5.5 * env * w4;
             let ease = 1.0 - (1.0 - u).powi(3);
@@ -551,6 +551,7 @@ fn build_rig(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockR
 ///
 /// `elapsed` is seconds since the mode started. In `Idle` mode the clock is
 /// drawn at rest with hands at `alarm_time` (or 12:00 when `None`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint(
     ctx: &Context,
     painter: &Painter,

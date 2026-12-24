@@ -575,6 +575,35 @@ mod android {
         }
     }
 
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeIsAlarmCurrentWithSnapshot(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_json: JString,
+        alarm_id: JString,
+        due_at: jlong,
+        scheduled_modified: jlong,
+    ) -> jboolean {
+        let Ok(state_json) = env.get_string(&state_json) else {
+            return 0;
+        };
+        let Ok(alarm_id) = env.get_string(&alarm_id) else {
+            return 0;
+        };
+        let state_json: String = state_json.into();
+        let alarm_id: String = alarm_id.into();
+        if crate::alarm_bridge::alarm_is_current_with_snapshot(
+            &state_json,
+            &alarm_id,
+            due_at,
+            scheduled_modified,
+        ) {
+            1
+        } else {
+            0
+        }
+    }
+
     fn request_repaint() {
         if let Ok(ctx) = EGUI_CONTEXT.lock()
             && let Some(ctx) = ctx.as_ref()

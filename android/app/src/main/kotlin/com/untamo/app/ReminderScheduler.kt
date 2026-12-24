@@ -32,6 +32,36 @@ object ReminderScheduler {
         val dueAt: Long,
     )
 
+    private data class DueReminder(
+        val id: String,
+        val title: String,
+    )
+
+    private fun takeDueReminders(context: Context): List<DueReminder> {
+        val raw = try {
+            takeDueRemindersNative(AppStateStore.statePath(context))
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        return try {
+            val array = JSONObject(raw).optJSONArray("reminders") ?: return emptyList()
+            (0 until array.length()).mapNotNull { index ->
+                val item = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optString("id")
+                if (id.isBlank()) {
+                    null
+                } else {
+                    DueReminder(
+                        id = id,
+                        title = item.optString("title").ifBlank { "Timer" },
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     private fun baseFireIntent(context: Context): Intent =
         Intent(context, ReminderReceiver::class.java).setAction(ACTION_FIRE_REMINDER)
 
@@ -74,8 +104,24 @@ object ReminderScheduler {
      * Recomputes the earliest live countdown timer for the current device from
      * the persisted snapshot and registers it with AlarmManager.
      */
+    @Synchronized
     fun sync(context: Context) {
         val appContext = context.applicationContext
+        if (!MainActivity.isInForeground()) {
+            val due = takeDueReminders(appContext)
+            for (reminder in due) {
+                AppNotifications.showReminder(
+                    appContext,
+                    "Timer",
+                    "${reminder.title} finished",
+                    route = "timers",
+                    reminderId = reminder.id,
+                )
+            }
+            if (due.isNotEmpty()) {
+                BaselineSync.scheduleNow(appContext)
+            }
+        }
         val next = computeNext(appContext)
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_SNAPSHOT, if (next == null) "" else JSONObject().apply {

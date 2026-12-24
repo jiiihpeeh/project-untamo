@@ -3655,6 +3655,7 @@ pub fn run_desktop() -> eframe::Result {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    crate::scheduler::spawn_log_rotation_watcher();
     crate::platform::ensure_desktop_integration();
     let state_path = state_path();
     let Some(gui_lock) = crate::scheduler::acquire_gui_lock(&state_path) else {

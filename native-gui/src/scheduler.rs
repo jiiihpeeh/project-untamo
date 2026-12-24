@@ -141,6 +141,52 @@ fn rotate_log_if_needed(log_path: &Path, max_bytes: u64) -> io::Result<()> {
     fs::rename(log_path, rotated)
 }
 
+/// Copy-and-truncate rotation for a log file that may already be held open by
+/// an append-mode stderr handle. Truncating in place keeps that handle valid
+/// while preserving the previous contents in `.1`.
+fn rotate_log_in_place_if_needed(log_path: &Path, max_bytes: u64) -> io::Result<()> {
+    let metadata = match fs::metadata(log_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.len() < max_bytes {
+        return Ok(());
+    }
+    let rotated = rotated_log_path(log_path);
+    if let Ok(mut source) = File::open(log_path)
+        && let Ok(mut destination) = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&rotated)
+    {
+        let _ = io::copy(&mut source, &mut destination);
+    }
+    OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(log_path)?;
+    Ok(())
+}
+
+/// Start a lightweight background watcher when this process's logs are
+/// redirected to a detached log file.
+pub(crate) fn spawn_log_rotation_watcher() {
+    let Ok(path) = std::env::var("UNTAMO_LOG_PATH") else {
+        return;
+    };
+    let path = PathBuf::from(path);
+    let _ = std::thread::Builder::new()
+        .name("untamo-log-rotate".to_owned())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(30));
+                let _ = rotate_log_in_place_if_needed(&path, LOG_ROTATE_BYTES);
+            }
+        });
+}
+
 #[allow(unsafe_code)]
 fn configure_detached(command: &mut Command, state_path: &Path, log_name: &str) {
     command.env("UNTAMO_EGUI_STATE", state_path);
@@ -150,6 +196,7 @@ fn configure_detached(command: &mut Command, state_path: &Path, log_name: &str) 
         let _ = fs::create_dir_all(parent);
     }
     let _ = rotate_log_if_needed(&log_path, LOG_ROTATE_BYTES);
+    command.env("UNTAMO_LOG_PATH", &log_path);
     let stderr = OpenOptions::new()
         .create(true)
         .append(true)
@@ -385,6 +432,7 @@ pub fn run() -> Result<(), String> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .try_init();
+    spawn_log_rotation_watcher();
 
     let state_path = crate::app::state_path();
     let scheduler_lock = try_acquire_lock(&scheduler_lock_path(&state_path))
@@ -570,6 +618,35 @@ mod tests {
         assert!(!log_path.exists());
         assert_eq!(fs::read(&rotated).unwrap(), b"new-rotation-content");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn live_log_rotation_preserves_old_content_and_open_append_handle() {
+        use std::io::Write as _;
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("untamo-live-log-{}-{unique}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("app.log");
+        let mut writer = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+            .unwrap();
+        writer.write_all(b"old-content-beyond-limit").unwrap();
+        rotate_log_in_place_if_needed(&log_path, 8).unwrap();
+        assert_eq!(fs::metadata(&log_path).unwrap().len(), 0);
+        assert_eq!(
+            fs::read(rotated_log_path(&log_path)).unwrap(),
+            b"old-content-beyond-limit"
+        );
+        writer.write_all(b"new-log-entry").unwrap();
+        drop(writer);
+        assert_eq!(fs::read(&log_path).unwrap(), b"new-log-entry");
         let _ = fs::remove_dir_all(dir);
     }
 

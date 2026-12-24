@@ -14,6 +14,13 @@ private external fun nativeComputeNextAlarmWithFired(
     stateJson: String,
     firedJson: String,
 ): String
+private external fun nativeIsAlarmCurrent(stateJson: String, alarmId: String, dueAt: Long): Boolean
+private external fun nativeIsAlarmCurrentWithSnapshot(
+    stateJson: String,
+    alarmId: String,
+    dueAt: Long,
+    scheduledModified: Long,
+): Boolean
 private external fun nativeComputeNextReminder(stateJson: String): String
 private external fun nativeReminderDue(stateJson: String, timerId: String): Boolean
 private external fun nativeOnAlarmAction(action: String, alarmId: String): Boolean
@@ -23,6 +30,7 @@ private external fun nativeApplyAlarmAction(
     alarmId: String,
 ): String
 private external fun nativeCompleteTimerReminder(statePath: String, timerId: String): String
+private external fun nativeTakeDueReminders(statePath: String): String
 
 internal fun computeNextAlarmJson(
     stateJson: String,
@@ -62,6 +70,20 @@ internal fun isAlarmCurrent(stateJson: String, alarmId: String, dueAt: Long): Bo
     }
 }
 
+internal fun isAlarmCurrentWithSnapshot(
+    stateJson: String,
+    alarmId: String,
+    dueAt: Long,
+    scheduledModified: Long,
+): Boolean {
+    NativeLibrary.ensureLoaded()
+    return try {
+        nativeIsAlarmCurrentWithSnapshot(stateJson, alarmId, dueAt, scheduledModified)
+    } catch (_: Throwable) {
+        false
+    }
+}
+
 /**
  * Forwards a notification Snooze/Stop action to a running egui UI.
  * Returns true when the UI is attached and will handle state updates itself;
@@ -90,4 +112,9 @@ internal fun applyAlarmActionNative(
 internal fun completeTimerReminderNative(statePath: String, timerId: String): String {
     NativeLibrary.ensureLoaded()
     return nativeCompleteTimerReminder(statePath, timerId)
+}
+
+internal fun takeDueRemindersNative(statePath: String): String {
+    NativeLibrary.ensureLoaded()
+    return nativeTakeDueReminders(statePath)
 }

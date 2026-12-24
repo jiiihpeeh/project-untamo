@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::api::ApiClient;
-use crate::domain::reminder::timer_reminder_due;
+use crate::domain::reminder::{TimerReminder, timer_reminder_due, timer_reminder_title};
 use crate::domain::sync::{merge_server_alarms, reconcile_offline_alarms_for_devices};
 use crate::models::{Timer, UpdateResponse, UserColors};
 use crate::state::{PersistedState, load_state, merge_web_colors, save_state};
@@ -282,6 +282,52 @@ pub fn apply_timer_reminder_completion_to_state(
     Ok(timer.clone())
 }
 
+/// Completes a due countdown timer locally without waiting for network I/O.
+/// Baseline sync preserves and uploads the newer finished timer state.
+pub fn complete_timer_reminder_local(state_path: &Path, timer_id: &str) -> TimerReminderOutcome {
+    let now_ms = chrono::Local::now().timestamp_millis();
+    let mut snapshot = load_state(state_path);
+    if let Err(outcome) = apply_timer_reminder_completion_to_state(&mut snapshot, timer_id, now_ms)
+    {
+        return outcome;
+    }
+    if let Err(error) = save_state(state_path, &snapshot) {
+        return TimerReminderOutcome::Error {
+            message: format!("Failed to save state: {error}"),
+        };
+    }
+    TimerReminderOutcome::Completed { offline: true }
+}
+
+/// Completes every countdown timer currently due for the current device and
+/// returns the reminders that should be posted by a headless caller.
+pub fn complete_due_timer_reminders_local(state_path: &Path, now_ms: i64) -> Vec<TimerReminder> {
+    let mut snapshot = load_state(state_path);
+    if snapshot.token.is_empty() && !snapshot.guest {
+        return Vec::new();
+    }
+    let current_device = snapshot.current_device.clone();
+    let due: Vec<(String, String, i64)> = snapshot
+        .timers
+        .iter()
+        .filter(|timer| timer_reminder_due(timer, current_device.as_deref(), now_ms))
+        .map(|timer| (timer.id.clone(), timer_reminder_title(timer), timer.ends_at))
+        .collect();
+    if due.is_empty() {
+        return Vec::new();
+    }
+    let mut reminders = Vec::with_capacity(due.len());
+    for (id, title, due_at) in due {
+        if apply_timer_reminder_completion_to_state(&mut snapshot, &id, now_ms).is_ok() {
+            reminders.push(TimerReminder { id, title, due_at });
+        }
+    }
+    if !reminders.is_empty() && save_state(state_path, &snapshot).is_err() {
+        return Vec::new();
+    }
+    reminders
+}
+
 /// Headless timer-reminder completion for a backgrounded/killed UI: validates
 /// the timer is still due, persists the finished state, and best-effort PUTs it
 /// to the server.
@@ -493,6 +539,7 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
         colors,
     );
     next.alarms = merged.alarms;
+    let mut pending_timers = Vec::new();
     next.timers = next
         .timers
         .into_iter()
@@ -507,6 +554,7 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
                 && server_timer.running
                 && local.updated > server_timer.updated
             {
+                pending_timers.push(local.clone());
                 local.clone()
             } else {
                 server_timer
@@ -523,6 +571,38 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
 
     let mut flushed = 0usize;
     let mut pending = 0usize;
+
+    for timer in pending_timers {
+        match api.update_timer(&timer).await {
+            Ok(updated) => {
+                flushed += 1;
+                let mut latest = load_state(state_path);
+                if latest.token == snapshot.token
+                    && let Some(existing) =
+                        latest.timers.iter_mut().find(|item| item.id == updated.id)
+                    && existing.updated == timer.updated
+                {
+                    *existing = updated;
+                    if let Err(error) = save_state(state_path, &latest) {
+                        return Err(SyncFailure::Error {
+                            message: format!("Failed to save state: {error}"),
+                            retryable: false,
+                        });
+                    }
+                }
+            }
+            Err(error) if error.is_unauthorized() => {
+                return Err(clear_session_for_sync(state_path, &snapshot.token));
+            }
+            Err(error) if !error_is_retryable(&error) => {
+                return Err(SyncFailure::Error {
+                    message: error.message,
+                    retryable: false,
+                });
+            }
+            Err(_) => pending += 1,
+        }
+    }
 
     for offline in merged.offline_edits {
         match api.update_alarm(&offline).await {
@@ -1371,6 +1451,36 @@ mod tests {
             devices: devices.into_iter().map(str::to_owned).collect(),
             ..Timer::default()
         }
+    }
+
+    #[test]
+    fn local_due_reminders_complete_and_report() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-local-due-reminders-{}.json",
+            std::process::id()
+        ));
+        let now = chrono::Local::now().timestamp_millis();
+        let state = PersistedState {
+            token: "session-token".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            timers: vec![
+                timer_reminder("due", now - 1_000, vec!["dev-1"]),
+                timer_reminder("future", now + 60_000, vec!["dev-1"]),
+                timer_reminder("foreign", now - 1_000, vec!["dev-2"]),
+            ],
+            ..Default::default()
+        };
+        save_state(&path, &state).unwrap();
+        let reminders = complete_due_timer_reminders_local(&path, now);
+        assert_eq!(reminders.len(), 1);
+        assert_eq!(reminders[0].id, "due");
+        assert_eq!(reminders[0].title, "Timer due");
+        let saved = load_state(&path);
+        let due = saved.timers.iter().find(|timer| timer.id == "due").unwrap();
+        assert!(!due.running);
+        assert_eq!(due.ends_at, 0);
+        assert!(complete_due_timer_reminders_local(&path, now).is_empty());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

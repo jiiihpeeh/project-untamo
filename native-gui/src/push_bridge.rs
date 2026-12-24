@@ -455,11 +455,37 @@ mod android {
                 error_json("input", "Invalid reminder input", false),
             );
         };
-        let outcome = runtime().block_on(sync_engine::complete_timer_reminder(
-            Path::new(&state_path),
-            &timer_id,
-        ));
+        let outcome = sync_engine::complete_timer_reminder_local(Path::new(&state_path), &timer_id);
         return_text(&mut env, outcome.to_json())
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeTakeDueReminders(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_path: JString,
+    ) -> jstring {
+        let Some(state_path) = jstring_to_string(&mut env, &state_path) else {
+            return return_json(
+                &mut env,
+                error_json("input", "Invalid reminder input", false),
+            );
+        };
+        let reminders = sync_engine::complete_due_timer_reminders_local(
+            Path::new(&state_path),
+            chrono::Local::now().timestamp_millis(),
+        );
+        let items: Vec<Value> = reminders
+            .into_iter()
+            .map(|reminder| {
+                json!({
+                    "id": reminder.id,
+                    "title": reminder.title,
+                    "dueAt": reminder.due_at,
+                })
+            })
+            .collect();
+        return_text(&mut env, json!({ "reminders": items }).to_string())
     }
 
     #[unsafe(no_mangle)]

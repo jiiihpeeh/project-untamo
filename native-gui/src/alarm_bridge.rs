@@ -89,6 +89,7 @@ fn next_alarm_json_with_catch_up_and_fired(
     serde_json::json!({
         "id": alarm.id,
         "dueAt": due_at,
+        "modified": alarm.modified,
         "label": alarm.label,
         "tune": alarm.tune,
         "volume": state.volume,
@@ -121,6 +122,40 @@ pub(crate) fn alarm_is_current(state_json: &str, alarm_id: &str, due_at: i64) ->
             && alarm.devices.iter().any(|device| device == current_device)
             && alarm.modified < due_at
             && alarm_occurs_at_ms(alarm, due_at)
+    })
+}
+
+/// Snapshot-based occurrence validation used for alarm fires scheduled with a
+/// known alarm `modified` timestamp. It still rejects edits/deletes/device
+/// changes, but tolerates an offset/DST shift between scheduling and firing.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn alarm_is_current_with_snapshot(
+    state_json: &str,
+    alarm_id: &str,
+    due_at: i64,
+    scheduled_modified: i64,
+) -> bool {
+    if scheduled_modified < 0 {
+        return alarm_is_current(state_json, alarm_id, due_at);
+    }
+    if alarm_id.is_empty() || due_at <= 0 {
+        return false;
+    }
+    let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
+        return false;
+    };
+    if state.token.is_empty() && !state.guest {
+        return false;
+    }
+    let Some(current_device) = state.current_device.as_deref() else {
+        return false;
+    };
+    state.alarms.iter().any(|alarm| {
+        alarm.id == alarm_id
+            && alarm.active
+            && alarm.devices.iter().any(|device| device == current_device)
+            && alarm.modified == scheduled_modified
+            && alarm.modified < due_at
     })
 }
 
@@ -264,6 +299,36 @@ mod tests {
         state.alarms[0].snooze = vec![due];
         let snooze_json = serde_json::to_string(&state).unwrap();
         assert!(alarm_is_current(&snooze_json, "alarm-1", due + 300_000));
+    }
+
+    #[test]
+    fn snapshot_validation_tolerates_offset_shift_but_rejects_edits() {
+        let mut state = state_with_alarm(true, vec!["dev-phone"]);
+        state.alarms[0].occurrence = AlarmCases::Daily;
+        state.alarms[0].time = [8, 0];
+        state.alarms[0].modified = 100;
+        let due_after_offset_shift = 1_000_000_000_i64;
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(alarm_is_current_with_snapshot(
+            &json,
+            "alarm-1",
+            due_after_offset_shift,
+            100
+        ));
+        assert!(!alarm_is_current_with_snapshot(
+            &json,
+            "alarm-1",
+            due_after_offset_shift,
+            101
+        ));
+        state.alarms[0].active = false;
+        let inactive_json = serde_json::to_string(&state).unwrap();
+        assert!(!alarm_is_current_with_snapshot(
+            &inactive_json,
+            "alarm-1",
+            due_after_offset_shift,
+            100
+        ));
     }
 
     #[test]

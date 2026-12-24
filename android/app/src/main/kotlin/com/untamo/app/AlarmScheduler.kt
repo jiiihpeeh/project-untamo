@@ -24,6 +24,7 @@ object AlarmScheduler {
     const val EXTRA_TUNE = "untamo_alarm_tune"
     const val EXTRA_VOLUME = "untamo_alarm_volume"
     const val EXTRA_DUE_AT = "untamo_alarm_due_at"
+    const val EXTRA_ALARM_MODIFIED = "untamo_alarm_modified"
     const val EXTRA_ACTION = "untamo_alarm_action"
     const val ACTION_SNOOZE = "snooze"
     const val ACTION_STOP = "stop"
@@ -39,6 +40,7 @@ object AlarmScheduler {
     private const val KEY_SNAPSHOT = "next_alarm"
     private const val KEY_FIRING_ALARM_ID = "firing_alarm_id"
     private const val KEY_FIRING_DUE_AT = "firing_due_at"
+    private const val KEY_FIRING_MODIFIED = "firing_modified"
     private const val KEY_DISMISSED_ALARM_ID = "dismissed_alarm_id"
     private const val KEY_DISMISSED_AT = "dismissed_at"
     private const val KEY_FIRED_OCCURRENCES = "fired_occurrences"
@@ -54,6 +56,7 @@ object AlarmScheduler {
         val volume: Float,
         val closeTask: Boolean,
         val snoozePressMs: Long,
+        val modified: Long,
     )
 
     fun firingAlarmId(context: Context): String? {
@@ -94,9 +97,18 @@ object AlarmScheduler {
             return
         }
         val appContext = context.applicationContext
+        val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val firingModified = if (
+            prefs.getString(KEY_FIRING_ALARM_ID, null) == alarmId &&
+            prefs.getLong(KEY_FIRING_DUE_AT, 0L) == dueAt
+        ) {
+            prefs.getLong(KEY_FIRING_MODIFIED, -1L)
+        } else {
+            -1L
+        }
         if (dueAt <= 0L
             || isRecentlyDismissed(appContext, alarmId)
-            || !isAlarmOccurrenceCurrent(appContext, alarmId, dueAt)
+            || !isAlarmOccurrenceCurrent(appContext, alarmId, dueAt, firingModified)
         ) {
             Log.i(
                 RELIABILITY_TAG,
@@ -160,6 +172,7 @@ object AlarmScheduler {
                 volume = obj.optDouble("volume", 0.9).toFloat(),
                 closeTask = obj.optBoolean("closeTask", false),
                 snoozePressMs = obj.optLong("snoozePressMs", 200),
+                modified = obj.optLong("modified", -1L),
             )
         } catch (_: Throwable) {
             null
@@ -176,21 +189,40 @@ object AlarmScheduler {
         }
     }
 
-    private fun pendingSnapshotMatches(context: Context, alarmId: String, dueAt: Long): Boolean {
+    private fun pendingSnapshotMatches(
+        context: Context,
+        alarmId: String,
+        dueAt: Long,
+        modified: Long,
+    ): Boolean {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY_SNAPSHOT, null) ?: return false
         return try {
             val snapshot = JSONObject(raw)
-            snapshot.optString("id") == alarmId && snapshot.optLong("dueAt") == dueAt
+            snapshot.optString("id") == alarmId &&
+                snapshot.optLong("dueAt") == dueAt &&
+                (modified < 0L || snapshot.optLong("modified", -1L) == modified)
         } catch (_: Throwable) {
             false
         }
     }
 
-    internal fun isAlarmOccurrenceCurrent(context: Context, alarmId: String, dueAt: Long): Boolean {
+    internal fun isAlarmOccurrenceCurrent(context: Context, alarmId: String, dueAt: Long): Boolean =
+        isAlarmOccurrenceCurrent(context, alarmId, dueAt, -1L)
+
+    private fun isAlarmOccurrenceCurrent(
+        context: Context,
+        alarmId: String,
+        dueAt: Long,
+        modified: Long,
+    ): Boolean {
         if (alarmId.isBlank() || dueAt <= 0L) return false
         val stateJson = stateJson(context.applicationContext) ?: return false
-        return isAlarmCurrent(stateJson, alarmId, dueAt)
+        return if (modified >= 0L) {
+            isAlarmCurrentWithSnapshot(stateJson, alarmId, dueAt, modified)
+        } else {
+            isAlarmCurrent(stateJson, alarmId, dueAt)
+        }
     }
 
     private fun computeNext(context: Context, catchUp: Boolean): ScheduledAlarm? {
@@ -253,6 +285,7 @@ object AlarmScheduler {
             put("volume", next.volume.toDouble())
             put("closeTask", next.closeTask)
             put("snoozePressMs", next.snoozePressMs)
+            put("modified", next.modified)
         }.toString()).apply()
 
         val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -273,6 +306,7 @@ object AlarmScheduler {
             putExtra(EXTRA_TUNE, next.tune)
             putExtra(EXTRA_VOLUME, next.volume)
             putExtra(EXTRA_DUE_AT, next.dueAt)
+            putExtra(EXTRA_ALARM_MODIFIED, next.modified)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -319,9 +353,10 @@ object AlarmScheduler {
     fun handleAlarmFired(context: Context, intent: Intent) {
         val alarmId = intent.getStringExtra(EXTRA_ALARM_ID) ?: return
         val dueAt = intent.getLongExtra(EXTRA_DUE_AT, 0L)
+        val scheduledModified = intent.getLongExtra(EXTRA_ALARM_MODIFIED, -1L)
         if (dueAt <= 0L
-            || !pendingSnapshotMatches(context, alarmId, dueAt)
-            || !isAlarmOccurrenceCurrent(context, alarmId, dueAt)
+            || !pendingSnapshotMatches(context, alarmId, dueAt, scheduledModified)
+            || !isAlarmOccurrenceCurrent(context, alarmId, dueAt, scheduledModified)
         ) {
             Log.i(
                 RELIABILITY_TAG,
@@ -342,6 +377,7 @@ object AlarmScheduler {
             .edit()
             .putString(KEY_FIRING_ALARM_ID, alarmId)
             .putLong(KEY_FIRING_DUE_AT, dueAt)
+            .putLong(KEY_FIRING_MODIFIED, scheduledModified)
             .apply()
         // Schedule the next occurrence immediately. Catch-up scheduling skips
         // the just-fired (id, dueAt) pair while preserving any other alarm that
@@ -475,6 +511,7 @@ object AlarmScheduler {
             .edit()
             .remove(KEY_FIRING_ALARM_ID)
             .remove(KEY_FIRING_DUE_AT)
+            .remove(KEY_FIRING_MODIFIED)
             .apply()
     }
 }
