@@ -289,8 +289,7 @@ impl UntamoApp {
             return;
         }
 
-        if (self.state.token.is_empty() && !self.state.guest)
-            || self.state.current_device.is_none()
+        if (self.state.token.is_empty() && !self.state.guest) || self.state.current_device.is_none()
         {
             self.scheduled_alarm = None;
             return;
@@ -424,10 +423,8 @@ impl UntamoApp {
                 }
                 // Cartoon SVG clock, fitted inside the button's circular face.
                 let clock_side = clock_size * 0.80;
-                let clock_rect = egui::Rect::from_center_size(
-                    center,
-                    egui::vec2(clock_side, clock_side),
-                );
+                let clock_rect =
+                    egui::Rect::from_center_size(center, egui::vec2(clock_side, clock_side));
                 let ring_elapsed = self
                     .ring_started_at
                     .map(|start| (now - start).max(0) as f32 / 1000.0)
@@ -581,9 +578,8 @@ mod tests {
             ..Default::default()
         };
         let mut rung = HashMap::new();
-        let selected =
-            next_scheduled_ui_alarm(std::slice::from_ref(&alarm), "dev-1", now, &rung)
-                .expect("due catch-up alarm");
+        let selected = next_scheduled_ui_alarm(std::slice::from_ref(&alarm), "dev-1", now, &rung)
+            .expect("due catch-up alarm");
         assert_eq!(selected, ("daily".to_owned(), target));
 
         rung.insert("daily".to_owned(), target);

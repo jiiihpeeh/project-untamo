@@ -10,6 +10,8 @@ fn default_email_port() -> u16 {
 
 #[derive(Debug, Clone, Section)]
 pub struct Untamo {
+    #[env("UNTAMO_TRUSTED_PROXIES", default = "")]
+    pub trusted_proxies: String,
     #[env("UNTAMO_ACTIVATE_AUTO", default = false)]
     pub activate_auto: bool,
     #[env("UNTAMO_ACTIVATE_EMAIL", default = false)]

@@ -275,8 +275,9 @@ re-verification.
 - **Device icons:** now use the imported Lucide SVGs via the shared icon helper.
 - **QR login camera:** live scanning uses the shared Rust `camera-rs` + `rqrr`
   worker and an egui preview texture instead of the browser `qr-scanner`
-  library; manual token/JSON entry remains as a camera-less fallback. Desktop
-  webcam scanning and Android runtime CAMERA permission + Camera2 preview are
+  library; manual token/JSON entry remains as a debug-only camera-less
+  fallback. Desktop webcam scanning and Android runtime CAMERA permission +
+  Camera2 preview are
   verified. Android prefers the back-facing camera with a default-selector
   fallback, bounds open/session/first-frame waits with timeouts and logs, and
   accepts YUV_420_888 chroma plane lengths that end at the last sample byte

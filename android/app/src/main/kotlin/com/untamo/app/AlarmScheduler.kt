@@ -120,7 +120,7 @@ object AlarmScheduler {
             AudioPlaybackService.stop(appContext)
         } catch (_: Throwable) {
         }
-        val uiAlive = notifyAlarmAction(action, alarmId)
+        val uiAlive = MainActivity.isInForeground() && notifyAlarmAction(action, alarmId)
         if (uiAlive) {
             pendingResult?.finish()
             return
@@ -196,7 +196,8 @@ object AlarmScheduler {
     private fun computeNext(context: Context, catchUp: Boolean): ScheduledAlarm? {
         val stateJson = stateJson(context) ?: return null
         val nextJson = try {
-            computeNextAlarmJson(stateJson, catchUp)
+            val firedJson = if (catchUp) firedOccurrences(context).toString() else ""
+            computeNextAlarmJson(stateJson, catchUp, firedJson)
         } catch (error: Throwable) {
             Log.w(
                 RELIABILITY_TAG,
@@ -217,9 +218,6 @@ object AlarmScheduler {
         }
     }
 
-    private fun wasAlreadyFired(context: Context, alarmId: String, dueAt: Long): Boolean =
-        firedOccurrences(context).optLong(alarmId, Long.MIN_VALUE) == dueAt
-
     private fun recordFired(context: Context, alarmId: String, dueAt: Long) {
         val fired = firedOccurrences(context)
         fired.put(alarmId, dueAt)
@@ -234,10 +232,7 @@ object AlarmScheduler {
      * persisted state snapshot and registers it with AlarmManager.
      */
     fun sync(context: Context, catchUp: Boolean = true) {
-        var next = computeNext(context, catchUp)
-        if (next != null && wasAlreadyFired(context, next.id, next.dueAt)) {
-            next = computeNext(context, catchUp = false)
-        }
+        val next = computeNext(context, catchUp)
         if (next == null) {
             Log.i(
                 RELIABILITY_TAG,
@@ -348,9 +343,10 @@ object AlarmScheduler {
             .putString(KEY_FIRING_ALARM_ID, alarmId)
             .putLong(KEY_FIRING_DUE_AT, dueAt)
             .apply()
-        // Schedule the next future occurrence immediately (weekly/daily/etc.),
-        // without catching this just-fired occurrence up again.
-        sync(context, catchUp = false)
+        // Schedule the next occurrence immediately. Catch-up scheduling skips
+        // the just-fired (id, dueAt) pair while preserving any other alarm that
+        // is also due at the same time.
+        sync(context, catchUp = true)
 
         val bytes = readCachedTune(context, tune)
         if (bytes != null) {

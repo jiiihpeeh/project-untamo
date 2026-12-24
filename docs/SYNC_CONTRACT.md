@@ -126,16 +126,14 @@ clients:
   lists, so non-pending alarms may keep stale device ids until edited.
 - WebSocket delivery is not durable; `/api/update` polling/reconnect remains
   required for eventual convergence. Live WebSocket tests cover concurrent
-  edits, delete/reconnect convergence, token rotation, and expired/revoked
-  session rejection (`backend/tests/ws_sync.rs`); dropped connection mid-sync
-  retry is covered in `core/src/sync_engine.rs`. Live server-restart mid-sync and
-  client reconnect-loop/network-switch coverage is tracked in `REVIEW_TODO.md`
-  P1.4.
-- Live multi-client WebSocket tests cover concurrent edits, delete/reconnect
-  convergence, out-of-order/duplicate event application, token rotation, and
-  expired/revoked session rejection (`backend/tests/ws_sync.rs`); dropped
-  connection mid-sync retry is covered in `core/src/sync_engine.rs`; real
-  network switching/manual evidence remains tracked in `REVIEW_TODO.md` P1.4.
+  edits, delete/reconnect convergence, out-of-order/duplicate event
+  application, token rotation, expired/revoked session rejection, and live
+  server restart/reconnect (`backend/tests/ws_sync.rs`); dropped connection
+  mid-sync retry is covered in `core/src/sync_engine.rs`; real
+  network-switching manual evidence remains tracked in `REVIEW_TODO.md` P1.4.
+- A `401` during sync whose used token no longer matches the persisted token is
+  treated as a retryable “session changed” error instead of logging out the
+  newer session.
 
 ## Verification
 

@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 /**
  * Dedicated non-alarm reminder scheduler for running countdown timers. It is
@@ -23,6 +24,7 @@ object ReminderScheduler {
     private const val REQUEST_CODE = 9010
     private const val PREFS = "untamo_reminder_scheduler"
     private const val KEY_SNAPSHOT = "next_reminder"
+    private val reminderExecutor = Executors.newSingleThreadExecutor()
 
     data class ScheduledReminder(
         val id: String,
@@ -125,6 +127,21 @@ object ReminderScheduler {
         }
     }
 
+    fun handleReminderFiredAsync(
+        context: Context,
+        intent: Intent,
+        pendingResult: BroadcastReceiver.PendingResult?,
+    ) {
+        reminderExecutor.execute {
+            try {
+                handleReminderFired(context, intent)
+            } catch (_: Throwable) {
+            } finally {
+                pendingResult?.finish()
+            }
+        }
+    }
+
     fun handleReminderFired(context: Context, intent: Intent) {
         val appContext = context.applicationContext
         val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: return
@@ -181,7 +198,11 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val safeIntent = intent ?: return
         if (safeIntent.action == ReminderScheduler.ACTION_FIRE_REMINDER) {
-            ReminderScheduler.handleReminderFired(context.applicationContext, safeIntent)
+            ReminderScheduler.handleReminderFiredAsync(
+                context.applicationContext,
+                safeIntent,
+                goAsync(),
+            )
         }
     }
 }

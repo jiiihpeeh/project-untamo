@@ -76,6 +76,14 @@ fn normalize_base(base: &str) -> String {
     base.trim().trim_end_matches('/').to_owned()
 }
 
+fn is_unauthenticated_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/login" | "/register" | "/qr-login" | "/reset-password"
+    ) || path.starts_with("/forgot-password/")
+        || path.starts_with("/resend-activation/")
+}
+
 fn mark_json_fallback(base: &str) {
     fallback_bases()
         .lock()
@@ -194,6 +202,7 @@ async fn fetch_raw(
     let init = RequestInit::new();
     init.set_method(method);
     init.set_mode(RequestMode::Cors);
+    init.set_redirect(web_sys::RequestRedirect::Error);
     init.set_headers_headers(&headers_obj);
     if let Some(body) = body {
         let array = Uint8Array::from(body.as_slice());
@@ -262,13 +271,20 @@ impl WebClient {
         }
     }
 
-    fn auth_headers(&self, format: WireFormat, has_body: bool) -> Vec<(&'static str, String)> {
+    fn auth_headers_for_path(
+        &self,
+        path: &str,
+        format: WireFormat,
+        has_body: bool,
+    ) -> Vec<(&'static str, String)> {
         let mut headers = Vec::new();
-        if !self.token.is_empty() {
-            headers.push(("token", self.token.clone()));
-        }
-        if !self.admin_token.is_empty() {
-            headers.push(("admintoken", self.admin_token.clone()));
+        if !is_unauthenticated_path(path) {
+            if !self.token.is_empty() {
+                headers.push(("token", self.token.clone()));
+            }
+            if !self.admin_token.is_empty() {
+                headers.push(("admintoken", self.admin_token.clone()));
+            }
         }
         headers.push((
             "accept",
@@ -333,7 +349,7 @@ impl WebClient {
                 encoding,
                 body_len
             ));
-            let mut headers = self.auth_headers(format, encoded.is_some());
+            let mut headers = self.auth_headers_for_path(path, format, encoded.is_some());
             if compressed {
                 headers.push(("content-encoding", encoding.to_owned()));
             }
@@ -406,7 +422,7 @@ impl WebClient {
         } else {
             WireFormat::Cbor
         };
-        let headers = self.auth_headers(format, false);
+        let headers = self.auth_headers_for_path(path, format, false);
         dev_log(format!(
             "HTTP GET {} wire={} body_bytes=0",
             path,
@@ -669,7 +685,7 @@ impl WebClient {
 
     pub async fn get_cbor_asset<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let headers = self.auth_headers(WireFormat::Cbor, false);
+        let headers = self.auth_headers_for_path(path, WireFormat::Cbor, false);
         dev_log(format!("HTTP GET {} wire=cbor body_bytes=0", path));
         let reply = fetch_raw(&url, "GET", &headers, None).await?;
         dev_log(format!(
@@ -703,7 +719,7 @@ impl WebClient {
 
     pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let headers = self.auth_headers(WireFormat::Json, false);
+        let headers = self.auth_headers_for_path(path, WireFormat::Json, false);
         dev_log(format!("HTTP GET {} wire=json body_bytes=0", path));
         let reply = fetch_raw(&url, "GET", &headers, None).await?;
         dev_log(format!(

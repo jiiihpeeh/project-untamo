@@ -9,6 +9,8 @@ set -eu
 #   UNTAMO_BACKUP_HOOK   shell command run after backup; receives
 #                        UNTAMO_BACKUP_DB and UNTAMO_BACKUP_SETTINGS paths.
 
+umask 077
+
 DATA_DIR="${1:-/var/lib/untamo/storage/app}"
 BACKUP_DIR="${2:-/var/backups/untamo}"
 KEEP="${3:-14}"
@@ -26,7 +28,18 @@ if [ -f "$SETTINGS" ]; then
     chmod 0600 "$SETTINGS_BACKUP"
 fi
 
-DB_BACKUP="$("$SCRIPT_DIR/backup.sh" "$DB" "$BACKUP_DIR" | tail -n 1)"
+DB_BACKUP_FILE="$BACKUP_DIR/.untamo-backup-output.$$"
+trap 'rm -f "$DB_BACKUP_FILE"' EXIT HUP INT TERM
+if ! "$SCRIPT_DIR/backup.sh" "$DB" "$BACKUP_DIR" > "$DB_BACKUP_FILE"; then
+    echo "database backup failed; skipping prune and hook" >&2
+    exit 1
+fi
+DB_BACKUP="$(tail -n 1 "$DB_BACKUP_FILE")"
+rm -f "$DB_BACKUP_FILE"
+if [ -z "$DB_BACKUP" ] || [ ! -f "$DB_BACKUP" ]; then
+    echo "database backup did not produce a backup file; skipping prune and hook" >&2
+    exit 1
+fi
 "$SCRIPT_DIR/prune-backups.sh" "$BACKUP_DIR" "$KEEP"
 
 if [ -n "${UNTAMO_BACKUP_HOOK:-}" ]; then

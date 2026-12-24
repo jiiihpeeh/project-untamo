@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::http::auth::delete_other_user_sessions_with_ws;
+use crate::http::auth::{delete_admin_for_user, delete_other_user_sessions_with_ws};
 use crate::http::handlers::auth::{EmailParam, RefreshTokenResponse};
 use crate::http::middleware::session_context;
 use crate::http::response::{data, message, ok_message, parse_body};
@@ -225,6 +225,17 @@ pub async fn edit_user(
         context.user.password.clone()
     };
 
+    let clear_password_reset = email_changed || changing_password;
+    let password_reset_token = if clear_password_reset {
+        String::new()
+    } else {
+        context.user.password_reset_token.clone()
+    };
+    let password_reset_request_time = if clear_password_reset {
+        0
+    } else {
+        context.user.password_reset_request_time
+    };
     let mut user = context.user.clone();
     if let Err(error) = update!(user {
         email: edit.email.clone(),
@@ -232,6 +243,8 @@ pub async fn edit_user(
         last_name: edit.last_name.clone(),
         screen_name: edit.screen_name.clone(),
         password: password_hash,
+        password_reset_token,
+        password_reset_request_time,
     })
     .await
     {
@@ -242,11 +255,15 @@ pub async fn edit_user(
         return message(500, "Failed to update user");
     }
 
-    if changing_password
-        && let Err(error) = delete_other_user_sessions_with_ws(&ws_hub, &user.id, &context.session.id).await
-    {
-        tracing::error!(%error, "failed to revoke other sessions after password change");
-        return message(500, "Failed to revoke other sessions");
+    if changing_password {
+        if let Err(error) = delete_other_user_sessions_with_ws(&ws_hub, &user.id, &context.session.id).await {
+            tracing::error!(%error, "failed to revoke other sessions after password change");
+            return message(500, "Failed to revoke other sessions");
+        }
+        if let Err(error) = delete_admin_for_user(&user.id).await {
+            tracing::error!(%error, "failed to revoke admin session after password change");
+            return message(500, "Failed to revoke admin session");
+        }
     }
 
     let out = user.to_out();
@@ -301,13 +318,6 @@ pub async fn set_web_colors(ws_hub: Inject<WsHub>, push: Inject<PushService>, re
         return message(400, "Too large map");
     }
 
-    ws_hub.broadcast(
-        &context.session.user_id,
-        &context.session.ws_token,
-        "webColors",
-        &colors,
-    );
-
     let colors_json = match serde_json::to_string(&colors) {
         Ok(json) => json,
         Err(_) => return message(500, "Failed to set web colors"),
@@ -324,6 +334,12 @@ pub async fn set_web_colors(ws_hub: Inject<WsHub>, push: Inject<PushService>, re
         tracing::error!(%error, "failed to save web colors");
         return message(500, "Failed to set web colors");
     }
+    ws_hub.broadcast(
+        &context.session.user_id,
+        &context.session.ws_token,
+        "webColors",
+        &colors,
+    );
     push.notify(&context.session.user_id, &context.session.id);
 
     ok_message("Web colors saved")

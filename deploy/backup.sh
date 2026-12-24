@@ -3,6 +3,9 @@ set -eu
 
 # Online backup of the local SQLite/libSQL database using the sqlite3 backup
 # API. Usage: ./backup.sh /var/lib/untamo/storage/app/untamo.db /backups
+
+umask 077
+
 DB="${1:-/var/lib/untamo/storage/app/untamo.db}"
 DEST_DIR="${2:-/var/backups/untamo}"
 

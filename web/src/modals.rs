@@ -2443,8 +2443,9 @@ fn ServerLocationModal() -> impl IntoView {
                 <div class="modal-action">
                     <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
                     <button class="btn btn-error btn-sm" on:click=move |_| {
-                        store.set_address(address.get());
-                        close();
+                        if store.set_address(address.get()) {
+                            close();
+                        }
                     }>"Apply"</button>
                 </div>
             </div>
@@ -2900,6 +2901,33 @@ fn QrLoginModal() -> impl IntoView {
                     return;
                 }
             };
+            let window_js: JsValue = win.clone().into();
+            let detector = Reflect::get(&window_js, &JsValue::from_str("BarcodeDetector"))
+                .ok()
+                .and_then(|value| value.dyn_into::<Function>().ok())
+                .and_then(|constructor| {
+                    let options = js_sys::Object::new();
+                    let formats = Array::of1(&JsValue::from_str("qr_code"));
+                    let _ = Reflect::set(
+                        options.as_ref(),
+                        &JsValue::from_str("formats"),
+                        formats.as_ref(),
+                    );
+                    Reflect::construct(&constructor, &Array::of1(options.as_ref())).ok()
+                });
+            let Some(detector) = detector else {
+                camera_error.set(qr_camera_unsupported_message().to_owned());
+                scanning.set(false);
+                return;
+            };
+            let detect_fn = Reflect::get(&detector, &JsValue::from_str("detect"))
+                .ok()
+                .and_then(|value| value.dyn_into::<Function>().ok());
+            let Some(detect_fn) = detect_fn else {
+                camera_error.set(qr_camera_unsupported_message().to_owned());
+                scanning.set(false);
+                return;
+            };
             let constraints = MediaStreamConstraints::new();
             constraints.set_video_bool(true);
             constraints.set_audio_bool(false);
@@ -2941,31 +2969,6 @@ fn QrLoginModal() -> impl IntoView {
             video.set_src_object(Some(&stream));
             let _ = video.play();
 
-            let window_js: JsValue = win.into();
-            let detector = Reflect::get(&window_js, &JsValue::from_str("BarcodeDetector"))
-                .ok()
-                .and_then(|value| value.dyn_into::<Function>().ok())
-                .and_then(|constructor| {
-                    let options = js_sys::Object::new();
-                    let formats = Array::of1(&JsValue::from_str("qr_code"));
-                    let _ = Reflect::set(
-                        options.as_ref(),
-                        &JsValue::from_str("formats"),
-                        formats.as_ref(),
-                    );
-                    Reflect::construct(&constructor, &Array::of1(options.as_ref())).ok()
-                });
-            let Some(detector) = detector else {
-                camera_error.set(qr_camera_unsupported_message().to_owned());
-                return;
-            };
-            let detect_fn = Reflect::get(&detector, &JsValue::from_str("detect"))
-                .ok()
-                .and_then(|value| value.dyn_into::<Function>().ok());
-            let Some(detect_fn) = detect_fn else {
-                camera_error.set(qr_camera_unsupported_message().to_owned());
-                return;
-            };
             while scanning.get_untracked() {
                 let Some(video) = window()
                     .and_then(|w| w.document())
@@ -2975,9 +2978,11 @@ fn QrLoginModal() -> impl IntoView {
                     break;
                 };
                 let Ok(result) = detect_fn.call1(&detector, video.as_ref()) else {
+                    camera_error.set("QR scanning failed.".to_owned());
                     break;
                 };
                 let Ok(promise) = result.dyn_into::<js_sys::Promise>() else {
+                    camera_error.set("QR scanning failed.".to_owned());
                     break;
                 };
                 if let Ok(value) = JsFuture::from(promise).await
@@ -2996,6 +3001,8 @@ fn QrLoginModal() -> impl IntoView {
                 }
                 TimeoutFuture::new(250).await;
             }
+            scanning.set(false);
+            stop_qr_stream();
         });
     };
 

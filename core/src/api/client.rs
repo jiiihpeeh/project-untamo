@@ -24,6 +24,7 @@ impl ApiClient {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .connect_timeout(Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent("Untamo/0.1 egui")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
@@ -56,7 +57,12 @@ impl ApiClient {
     }
 
     pub fn set_base(&mut self, base: impl Into<String>) {
-        self.base = normalize_base(base.into());
+        let next = normalize_base(base.into());
+        if next != self.base {
+            self.token.clear();
+            self.admin_token.clear();
+        }
+        self.base = next;
     }
 
     pub fn set_token(&mut self, token: impl Into<String>) {
@@ -96,6 +102,14 @@ impl ApiClient {
         headers
     }
 
+    fn auth_headers_for_path(&self, path: &str) -> HeaderMap {
+        if is_unauthenticated_path(path) {
+            HeaderMap::new()
+        } else {
+            self.auth_headers()
+        }
+    }
+
     async fn request<T: DeserializeOwned>(
         &self,
         method: Method,
@@ -110,7 +124,7 @@ impl ApiClient {
             let mut req = self
                 .http
                 .request(method.clone(), &url)
-                .headers(self.auth_headers())
+                .headers(self.auth_headers_for_path(path))
                 .header(
                     ACCEPT,
                     match format {
@@ -302,6 +316,7 @@ impl ApiClient {
     pub async fn ping(base: &str) -> Result<(), ApiError> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|err| ApiError::network(err.to_string()))?;
         let url = format!("{}/ping", normalize_base(base.to_owned()));
@@ -658,6 +673,14 @@ fn normalize_base(base: String) -> String {
     base.trim().trim_end_matches('/').to_owned()
 }
 
+fn is_unauthenticated_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/login" | "/register" | "/qr-login" | "/reset-password"
+    ) || path.starts_with("/forgot-password/")
+        || path.starts_with("/resend-activation/")
+}
+
 fn encode_segment(value: &str) -> String {
     // Emails and ULIDs are normally path-safe. Percent-encode bytes that could
     // change the path structure while keeping '@' readable.
@@ -675,4 +698,46 @@ fn encode_segment(value: &str) -> String {
 
 pub fn normalize_blob(data: &[u8]) -> Vec<u8> {
     data.to_vec()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unauthenticated_paths_do_not_send_tokens() {
+        let mut client = ApiClient::new("https://untamo.example");
+        client.set_token("session-token");
+        client.set_admin_token("admin-token");
+
+        for path in [
+            "/login",
+            "/register",
+            "/qr-login",
+            "/reset-password",
+            "/forgot-password/user@example.com",
+            "/resend-activation/user@example.com",
+        ] {
+            let headers = client.auth_headers_for_path(path);
+            assert!(headers.is_empty(), "path should be unauthenticated: {path}");
+        }
+
+        let headers = client.auth_headers_for_path("/api/update");
+        assert_eq!(headers.get("token").unwrap(), "session-token");
+        assert_eq!(headers.get("admintoken").unwrap(), "admin-token");
+    }
+
+    #[test]
+    fn changing_base_clears_credentials() {
+        let mut client = ApiClient::new("https://untamo.example");
+        client.set_token("session-token");
+        client.set_admin_token("admin-token");
+        client.set_base("https://untamo.example/");
+        assert_eq!(client.token(), "session-token");
+        assert_eq!(client.admin_token(), "admin-token");
+
+        client.set_base("https://other.example");
+        assert!(client.token().is_empty());
+        assert!(client.admin_token().is_empty());
+    }
 }

@@ -1,8 +1,8 @@
+use std::collections::VecDeque;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 static PUSH_STATUS_JSON: Mutex<Option<String>> = Mutex::new(None);
-static PUSH_SYNC_EVENT: AtomicU8 = AtomicU8::new(0);
+static PUSH_SYNC_EVENTS: Mutex<VecDeque<(PushSyncEvent, String)>> = Mutex::new(VecDeque::new());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PushSyncEvent {
@@ -14,12 +14,21 @@ pub fn latest_push_status() -> Option<String> {
     PUSH_STATUS_JSON.lock().ok().and_then(|slot| slot.clone())
 }
 
-pub fn take_push_sync_event() -> Option<PushSyncEvent> {
-    match PUSH_SYNC_EVENT.swap(0, Ordering::AcqRel) {
-        1 => Some(PushSyncEvent::Updated),
-        2 => Some(PushSyncEvent::Unauthorized),
-        _ => None,
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+fn push_sync_event(event: PushSyncEvent, token: String) {
+    if let Ok(mut queue) = PUSH_SYNC_EVENTS.lock() {
+        if queue.len() >= 16 {
+            queue.pop_front();
+        }
+        queue.push_back((event, token));
     }
+}
+
+pub fn take_push_sync_event() -> Option<(PushSyncEvent, String)> {
+    PUSH_SYNC_EVENTS
+        .lock()
+        .ok()
+        .and_then(|mut queue| queue.pop_front())
 }
 
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
@@ -44,7 +53,7 @@ mod android {
     use untamo_core::models::PushSubscriptionRequest;
     use untamo_core::{load_state, sync_engine};
 
-    use super::{PUSH_SYNC_EVENT, PushSyncEvent, store_push_status};
+    use super::{PushSyncEvent, push_sync_event, store_push_status};
 
     static PUSH_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
@@ -419,11 +428,11 @@ mod android {
         let Some(action) = sync_engine::AlarmActionKind::parse(&action) else {
             return return_json(&mut env, error_json("input", "Unknown alarm action", false));
         };
-        let outcome = runtime().block_on(sync_engine::apply_alarm_notification_action(
+        let outcome = sync_engine::apply_alarm_notification_action_local(
             Path::new(&state_path),
             action,
             &alarm_id,
-        ));
+        );
         return_text(&mut env, outcome.to_json())
     }
 
@@ -462,13 +471,15 @@ mod android {
         let Some(state_path) = jstring_to_string(&mut env, &state_path) else {
             return return_json(&mut env, error_json("input", "Invalid sync input", true));
         };
-        let outcome = runtime().block_on(sync_engine::sync_baseline(Path::new(&state_path)));
+        let path = Path::new(&state_path);
+        let used_token = load_state(path).token;
+        let outcome = runtime().block_on(sync_engine::sync_baseline(path));
         match &outcome {
             sync_engine::BaselineSyncOutcome::Updated { .. } => {
-                PUSH_SYNC_EVENT.store(1, std::sync::atomic::Ordering::Release);
+                push_sync_event(PushSyncEvent::Updated, used_token);
             }
             sync_engine::BaselineSyncOutcome::Unauthorized => {
-                PUSH_SYNC_EVENT.store(2, std::sync::atomic::Ordering::Release);
+                push_sync_event(PushSyncEvent::Unauthorized, used_token);
             }
             _ => {}
         }
@@ -484,13 +495,15 @@ mod android {
         let Some(state_path) = jstring_to_string(&mut env, &state_path) else {
             return return_json(&mut env, error_json("input", "Invalid sync input", true));
         };
-        let outcome = runtime().block_on(sync_engine::sync_from_push(Path::new(&state_path)));
+        let path = Path::new(&state_path);
+        let used_token = load_state(path).token;
+        let outcome = runtime().block_on(sync_engine::sync_from_push(path));
         match &outcome {
             sync_engine::SyncOutcome::Updated { .. } => {
-                PUSH_SYNC_EVENT.store(1, std::sync::atomic::Ordering::Release);
+                push_sync_event(PushSyncEvent::Updated, used_token);
             }
             sync_engine::SyncOutcome::Unauthorized => {
-                PUSH_SYNC_EVENT.store(2, std::sync::atomic::Ordering::Release);
+                push_sync_event(PushSyncEvent::Unauthorized, used_token);
             }
             sync_engine::SyncOutcome::Error { .. } => {}
         }

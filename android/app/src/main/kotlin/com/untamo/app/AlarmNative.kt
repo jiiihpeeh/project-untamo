@@ -10,6 +10,10 @@ private external fun nativeComputeNextAlarm(
     alarmId: String,
     dueAt: Long,
 ): String
+private external fun nativeComputeNextAlarmWithFired(
+    stateJson: String,
+    firedJson: String,
+): String
 private external fun nativeComputeNextReminder(stateJson: String): String
 private external fun nativeReminderDue(stateJson: String, timerId: String): Boolean
 private external fun nativeOnAlarmAction(action: String, alarmId: String): Boolean
@@ -20,10 +24,17 @@ private external fun nativeApplyAlarmAction(
 ): String
 private external fun nativeCompleteTimerReminder(statePath: String, timerId: String): String
 
-internal fun computeNextAlarmJson(stateJson: String, catchUp: Boolean = false): String {
+internal fun computeNextAlarmJson(
+    stateJson: String,
+    catchUp: Boolean = false,
+    firedJson: String = "",
+): String {
     // Ensure the cdylib is loaded even when this runs in a BroadcastReceiver
     // process that has not created MainActivity yet.
     NativeLibrary.ensureLoaded()
+    if (catchUp && firedJson.isNotBlank()) {
+        return nativeComputeNextAlarmWithFired(stateJson, firedJson)
+    }
     val mode = if (catchUp) ALARM_QUERY_NEXT_WITH_CATCH_UP else ALARM_QUERY_NEXT
     return nativeComputeNextAlarm(stateJson, mode, "", 0L)
 }

@@ -169,6 +169,10 @@ class MainActivity : GameActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        // Permissions (such as exact alarms) may have changed while in system
+        // settings; recompute the native schedules on every resume.
+        AlarmScheduler.sync(this)
+        ReminderScheduler.sync(this)
         PushManager.emitStatus(applicationContext)
         emitPermissionStatus()
     }

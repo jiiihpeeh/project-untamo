@@ -73,9 +73,18 @@ pub(crate) fn state_path() -> PathBuf {
 }
 
 pub enum AppEvent {
-    Login(Result<LoginResponse, untamo_core::ApiError>),
-    SessionChecked(Result<(), untamo_core::ApiError>),
-    Updated(Result<UpdateResponse, untamo_core::ApiError>),
+    Login {
+        generation: u64,
+        result: Result<LoginResponse, untamo_core::ApiError>,
+    },
+    SessionChecked {
+        generation: u64,
+        result: Result<(), untamo_core::ApiError>,
+    },
+    Updated {
+        generation: u64,
+        result: Result<UpdateResponse, untamo_core::ApiError>,
+    },
     WebColors(Result<UserColors, untamo_core::ApiError>),
     WebColorsSaved(Result<ApiMessage, untamo_core::ApiError>),
     RegisterCheck {
@@ -125,7 +134,10 @@ pub enum AppEvent {
         alarm: Alarm,
         result: Result<Alarm, untamo_core::ApiError>,
     },
-    Refresh(Result<RefreshTokenResponse, untamo_core::ApiError>),
+    Refresh {
+        generation: u64,
+        result: Result<RefreshTokenResponse, untamo_core::ApiError>,
+    },
     Action(ActionEvent),
     Forgot(Result<ApiMessage, untamo_core::ApiError>),
     ResetPassword(Result<ApiMessage, untamo_core::ApiError>),
@@ -149,7 +161,11 @@ pub enum AppEvent {
         result: Result<Alarm, untamo_core::ApiError>,
     },
     QrToken(Result<QrTokenResponse, untamo_core::ApiError>),
-    QrLogin(Result<LoginResponse, untamo_core::ApiError>),
+    QrLogin {
+        generation: u64,
+        server: Option<String>,
+        result: Result<LoginResponse, untamo_core::ApiError>,
+    },
     CameraPreview {
         generation: u64,
         width: usize,
@@ -208,6 +224,7 @@ pub struct UntamoApp {
     pub(crate) session: SessionStatus,
     /// The cached session remains usable while the server is unreachable.
     pub(crate) session_offline: bool,
+    pub(crate) auth_generation: u64,
     pub(crate) route: Route,
     pub(crate) history: Vec<Route>,
     pub(crate) events: EventSender,
@@ -325,6 +342,7 @@ impl UntamoApp {
             state_path,
             session: SessionStatus::NotValid,
             session_offline: false,
+            auth_generation: 0,
             route: Route::Login,
             history: Vec::new(),
             events,
@@ -678,8 +696,14 @@ impl UntamoApp {
     }
 
     pub(crate) fn handle_push_sync_event(&mut self, ctx: &Context) {
-        match crate::push_bridge::take_push_sync_event() {
-            Some(crate::push_bridge::PushSyncEvent::Updated) => {
+        let Some((event, token)) = crate::push_bridge::take_push_sync_event() else {
+            return;
+        };
+        if token != self.state.token || token.is_empty() {
+            return;
+        }
+        match event {
+            crate::push_bridge::PushSyncEvent::Updated => {
                 if self.session == SessionStatus::Valid && !self.state.token.is_empty() {
                     let persisted = untamo_core::load_state(&self.state_path);
                     if persisted.token == self.state.token {
@@ -692,9 +716,11 @@ impl UntamoApp {
                     }
                 }
             }
-            Some(crate::push_bridge::PushSyncEvent::Unauthorized)
+            crate::push_bridge::PushSyncEvent::Unauthorized
                 if self.session == SessionStatus::Valid || !self.state.token.is_empty() =>
             {
+                self.bump_auth_generation();
+                self.clear_client_auth();
                 self.stop_ws();
                 self.stop_audio();
                 let _ = fs::remove_dir_all(&self.audio_dir);
@@ -722,13 +748,14 @@ impl UntamoApp {
                 self.expanded_alarm = None;
                 self.notify(ToastKind::Error, "Session", "Session invalid.");
             }
-            Some(crate::push_bridge::PushSyncEvent::Unauthorized) => {}
-            None => {}
+            crate::push_bridge::PushSyncEvent::Unauthorized => {}
         }
         let _ = ctx;
     }
 
     pub(crate) fn logout_local(&mut self, ctx: &Context, notify_failure: bool) {
+        self.bump_auth_generation();
+        self.clear_client_auth();
         self.stop_ws();
         self.stop_audio();
         let _ = fs::remove_dir_all(&self.audio_dir);
@@ -793,21 +820,59 @@ impl UntamoApp {
         self.ws_stop = Some(stop_tx);
     }
 
+    pub(crate) fn bump_auth_generation(&mut self) -> u64 {
+        self.auth_generation = self.auth_generation.wrapping_add(1);
+        self.auth_generation
+    }
+
+    pub(crate) fn clear_client_auth(&mut self) {
+        self.api.set_token("");
+        self.api.set_admin_token("");
+        self.admin = AdminUi::default();
+        self.owner = OwnerUi::default();
+    }
+
+    pub(crate) fn set_server_address(&mut self, address: String) -> Result<(), String> {
+        let address = crate::ui::qr::validate_server_address(&address)?;
+        let current = self.state.address.trim().trim_end_matches('/').to_owned();
+        if current == address {
+            return Ok(());
+        }
+        self.bump_auth_generation();
+        self.clear_client_auth();
+        self.stop_ws();
+        self.stop_audio();
+        self.state.clear_session();
+        self.state.set_address(address.clone());
+        self.api.set_base(address);
+        self.api.set_token("");
+        self.session = SessionStatus::NotValid;
+        self.session_offline = false;
+        self.last_rung_alarms.clear();
+        self.finished_timers.clear();
+        self.ringing_alarm = None;
+        self.reset_push_on_session_end();
+        self.save();
+        Ok(())
+    }
+
     pub(crate) fn spawn_validate_session(&mut self) {
         let api = self.api.clone();
         let events = self.events.clone();
+        let generation = self.auth_generation;
         self.runtime.spawn(async move {
             let result = api.is_session_valid().await.map(|_| ());
-            events.send(AppEvent::SessionChecked(result));
+            events.send(AppEvent::SessionChecked { generation, result });
         });
     }
 
     pub(crate) fn spawn_update(&mut self) {
         let api = self.api.clone();
         let events = self.events.clone();
+        let generation = self.auth_generation;
         self.runtime.spawn(async move {
             let result = api.update().await;
-            events.send(AppEvent::Updated(result));
+            events.send(AppEvent::Updated { generation, result });
         });
     }
 
@@ -928,7 +993,12 @@ impl UntamoApp {
         };
         self.state.guest = true;
         self.state.guest_device_id = device_id.clone();
-        if !self.state.devices.iter().any(|device| device.id == device_id) {
+        if !self
+            .state
+            .devices
+            .iter()
+            .any(|device| device.id == device_id)
+        {
             self.state.devices.insert(
                 0,
                 Device {
@@ -982,7 +1052,11 @@ impl UntamoApp {
         alarm.offline = offline;
         if let Some(id) = editing_id {
             alarm.id = id;
-            if let Some(existing) = self.state.alarms.iter_mut().find(|item| item.id == alarm.id)
+            if let Some(existing) = self
+                .state
+                .alarms
+                .iter_mut()
+                .find(|item| item.id == alarm.id)
             {
                 *existing = alarm;
             } else {
@@ -1029,11 +1103,12 @@ impl UntamoApp {
         let events = self.events.clone();
         let email = self.login.email.trim().to_owned();
         let password = self.login.password.clone();
+        let generation = self.bump_auth_generation();
         self.session = SessionStatus::Validating;
         self.session_offline = false;
         self.runtime.spawn(async move {
             let result = api.login(&email, &password).await;
-            events.send(AppEvent::Login(result));
+            events.send(AppEvent::Login { generation, result });
         });
     }
 
@@ -1178,9 +1253,10 @@ impl UntamoApp {
     pub(crate) fn spawn_refresh(&mut self) {
         let api = self.api.clone();
         let events = self.events.clone();
+        let generation = self.auth_generation;
         self.runtime.spawn(async move {
             let result = api.refresh_token().await;
-            events.send(AppEvent::Refresh(result));
+            events.send(AppEvent::Refresh { generation, result });
         });
     }
 
@@ -1216,6 +1292,8 @@ impl UntamoApp {
     }
 
     fn invalidate_session(&mut self) {
+        self.bump_auth_generation();
+        self.clear_client_auth();
         self.session = SessionStatus::NotValid;
         self.session_offline = false;
         self.state.clear_session();
@@ -1368,122 +1446,163 @@ impl UntamoApp {
 
     fn handle_event(&mut self, ctx: &Context, event: AppEvent) {
         match event {
-            AppEvent::Login(result) => match result {
-                Ok(response) => self.apply_login_response(response),
-                Err(_) => {
-                    self.session = SessionStatus::NotValid;
-                    self.session_offline = false;
-                    self.notify(ToastKind::Error, "Log In", "Log In Failed");
+            AppEvent::Login { generation, result } => {
+                if generation != self.auth_generation {
+                    return;
                 }
-            },
-            AppEvent::SessionChecked(result) => match result {
-                Ok(()) => {
-                    let was_offline = self.session_offline;
-                    self.session = SessionStatus::Valid;
-                    self.session_offline = false;
-                    self.last_background_sync_ms = Local::now().timestamp_millis();
-                    crate::platform::android_ensure_baseline_sync();
-                    self.notify(
-                        ToastKind::Info,
-                        "Session",
-                        if was_offline {
-                            "Connection restored. Synced cached data."
-                        } else {
-                            "Continuing session."
-                        },
-                    );
-                    if self.ringing_alarm.is_none() && self.route != Route::PlayAlarm {
-                        self.redirect(if self.state.current_device.is_some() {
-                            Route::Alarms
-                        } else {
-                            Route::Welcome
-                        });
-                    }
-                    self.start_ws();
-                    self.spawn_update();
-                    self.spawn_web_colors();
-                    self.spawn_audio_list();
-                }
-                Err(err) if err.is_unauthorized() => {
-                    self.invalidate_session();
-                }
-                Err(_) => {
-                    if !self.state.token.is_empty() {
-                        // Keep the persisted session usable offline. Only an
-                        // explicit 401 (above) may invalidate it.
-                        self.session = SessionStatus::Valid;
-                        self.mark_session_offline(true);
-                        if matches!(self.route, Route::Login | Route::Register) {
-                            self.redirect(cached_session_route(&self.state));
-                        }
-                    } else {
-                        let already_unknown = self.session == SessionStatus::Unknown;
-                        self.session = SessionStatus::Unknown;
+                match result {
+                    Ok(response) => self.apply_login_response(response),
+                    Err(_) => {
+                        self.session = SessionStatus::NotValid;
                         self.session_offline = false;
-                        if !already_unknown {
-                            self.redirect(Route::Login);
-                            self.notify(
-                                ToastKind::Warning,
-                                "Session",
-                                "Can not contact server.",
-                            );
-                        }
+                        self.notify(ToastKind::Error, "Log In", "Log In Failed");
                     }
                 }
-            },
-            AppEvent::Updated(result) => match result {
-                Ok(update) => {
-                    self.session_offline = false;
-                    let old_devices = self.state.devices.clone();
-                    self.state.user = update.user;
-                    let local_alarms = std::mem::take(&mut self.state.alarms);
-                    let merged = merge_server_alarms(local_alarms, update.alarms);
-                    let offline_inserts = merged.offline_inserts;
-                    let offline_edits = merged.offline_edits;
-                    self.state.alarms = merged.alarms;
-                    self.state.devices = PersistedState::unique_devices(update.devices);
-                    self.state.timers = update.timers;
-                    if old_devices.is_empty() {
-                        self.state.viewable_devices = self
-                            .state
-                            .devices
-                            .iter()
-                            .map(|device| device.id.clone())
-                            .collect();
-                    }
-                    if self.session == SessionStatus::Valid {
-                        if self.route == Route::Welcome && self.state.current_device.is_some() {
-                            self.redirect(Route::Alarms);
-                        } else if self.route == Route::Alarms && self.state.current_device.is_none()
-                        {
-                            self.redirect(Route::Welcome);
-                        } else if self.route == Route::Login || self.route == Route::Register {
+            }
+            AppEvent::SessionChecked { generation, result } => {
+                if generation != self.auth_generation {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        let was_offline = self.session_offline;
+                        self.session = SessionStatus::Valid;
+                        self.session_offline = false;
+                        self.last_background_sync_ms = Local::now().timestamp_millis();
+                        crate::platform::android_ensure_baseline_sync();
+                        self.notify(
+                            ToastKind::Info,
+                            "Session",
+                            if was_offline {
+                                "Connection restored. Synced cached data."
+                            } else {
+                                "Continuing session."
+                            },
+                        );
+                        if self.ringing_alarm.is_none() && self.route != Route::PlayAlarm {
                             self.redirect(if self.state.current_device.is_some() {
                                 Route::Alarms
                             } else {
                                 Route::Welcome
                             });
                         }
+                        self.start_ws();
+                        self.spawn_update();
+                        self.spawn_web_colors();
+                        self.spawn_audio_list();
                     }
-                    self.save();
-                    for offline in offline_inserts {
-                        let local_id = offline.id.clone();
-                        self.spawn_offline_alarm_insert(local_id, offline);
+                    Err(err) if err.is_unauthorized() => {
+                        self.invalidate_session();
                     }
-                    for offline in offline_edits {
-                        self.spawn_offline_alarm_edit(offline);
+                    Err(_) => {
+                        if !self.state.token.is_empty() {
+                            // Keep the persisted session usable offline. Only an
+                            // explicit 401 (above) may invalidate it.
+                            self.session = SessionStatus::Valid;
+                            self.mark_session_offline(true);
+                            if matches!(self.route, Route::Login | Route::Register) {
+                                self.redirect(cached_session_route(&self.state));
+                            }
+                        } else {
+                            let already_unknown = self.session == SessionStatus::Unknown;
+                            self.session = SessionStatus::Unknown;
+                            self.session_offline = false;
+                            if !already_unknown {
+                                self.redirect(Route::Login);
+                                self.notify(
+                                    ToastKind::Warning,
+                                    "Session",
+                                    "Can not contact server.",
+                                );
+                            }
+                        }
                     }
                 }
-                Err(err) if err.is_unauthorized() => {
-                    self.invalidate_session();
+            }
+            AppEvent::Updated { generation, result } => {
+                if generation != self.auth_generation {
+                    return;
                 }
-                Err(err) if err.status.is_none() && !self.state.token.is_empty() => {
-                    self.mark_session_offline(true);
+                match result {
+                    Ok(update) => {
+                        self.session_offline = false;
+                        let old_devices = self.state.devices.clone();
+                        self.state.user = update.user;
+                        let local_alarms = std::mem::take(&mut self.state.alarms);
+                        let merged = merge_server_alarms(local_alarms, update.alarms);
+                        let offline_inserts = merged.offline_inserts;
+                        let offline_edits = merged.offline_edits;
+                        self.state.alarms = merged.alarms;
+                        self.state.devices = PersistedState::unique_devices(update.devices);
+                        let local_timers = std::mem::take(&mut self.state.timers);
+                        let mut retry_timers = Vec::new();
+                        self.state.timers = update
+                            .timers
+                            .into_iter()
+                            .map(|server_timer| {
+                                if let Some(local) = local_timers
+                                    .iter()
+                                    .find(|timer| timer.id == server_timer.id)
+                                    && local.is_countdown()
+                                    && !local.running
+                                    && local.ends_at == 0
+                                    && local.remaining_ms == 0
+                                    && server_timer.running
+                                    && local.updated > server_timer.updated
+                                {
+                                    retry_timers.push(local.clone());
+                                    local.clone()
+                                } else {
+                                    server_timer
+                                }
+                            })
+                            .collect();
+                        if old_devices.is_empty() {
+                            self.state.viewable_devices = self
+                                .state
+                                .devices
+                                .iter()
+                                .map(|device| device.id.clone())
+                                .collect();
+                        }
+                        if self.session == SessionStatus::Valid {
+                            if self.route == Route::Welcome && self.state.current_device.is_some() {
+                                self.redirect(Route::Alarms);
+                            } else if self.route == Route::Alarms
+                                && self.state.current_device.is_none()
+                            {
+                                self.redirect(Route::Welcome);
+                            } else if self.route == Route::Login || self.route == Route::Register {
+                                self.redirect(if self.state.current_device.is_some() {
+                                    Route::Alarms
+                                } else {
+                                    Route::Welcome
+                                });
+                            }
+                        }
+                        self.save();
+                        for timer in retry_timers {
+                            self.spawn_update_timer(timer);
+                        }
+                        for offline in offline_inserts {
+                            let local_id = offline.id.clone();
+                            self.spawn_offline_alarm_insert(local_id, offline);
+                        }
+                        for offline in offline_edits {
+                            self.spawn_offline_alarm_edit(offline);
+                        }
+                    }
+                    Err(err) if err.is_unauthorized() => {
+                        self.invalidate_session();
+                    }
+                    Err(err) if err.status.is_none() && !self.state.token.is_empty() => {
+                        self.mark_session_offline(true);
+                    }
+                    Err(_) => {
+                        self.notify(ToastKind::Error, "Update", "Update failed");
+                    }
                 }
-                Err(_) => {
-                    self.notify(ToastKind::Error, "Update", "Update failed");
-                }
-            },
+            }
             AppEvent::WebColors(result) => match result {
                 Ok(colors) => {
                     self.state.web_colors = untamo_core::merge_web_colors(colors);
@@ -1793,26 +1912,31 @@ impl UntamoApp {
                 }
                 Err(_) => self.notify(ToastKind::Error, "Timer", "Could not delete timer"),
             },
-            AppEvent::Refresh(result) => match result {
-                Ok(response) => {
-                    self.state.token = response.token;
-                    self.state.expire = response.time;
-                    self.state.ws_token = response.ws_token;
-                    self.state.ws_pair = response.ws_pair;
-                    self.state.token_time = Local::now().timestamp_millis();
-                    self.api.set_token(self.state.token.clone());
-                    self.save();
-                    self.start_ws();
-                    self.spawn_update();
+            AppEvent::Refresh { generation, result } => {
+                if generation != self.auth_generation {
+                    return;
                 }
-                Err(err) if err.is_unauthorized() => {
-                    self.invalidate_session();
+                match result {
+                    Ok(response) => {
+                        self.state.token = response.token;
+                        self.state.expire = response.time;
+                        self.state.ws_token = response.ws_token;
+                        self.state.ws_pair = response.ws_pair;
+                        self.state.token_time = Local::now().timestamp_millis();
+                        self.api.set_token(self.state.token.clone());
+                        self.save();
+                        self.start_ws();
+                        self.spawn_update();
+                    }
+                    Err(err) if err.is_unauthorized() => {
+                        self.invalidate_session();
+                    }
+                    Err(_) if self.session == SessionStatus::Valid => {
+                        self.notify(ToastKind::Error, "Session", "Failed to update token.");
+                    }
+                    Err(_) => {}
                 }
-                Err(_) if self.session == SessionStatus::Valid => {
-                    self.notify(ToastKind::Error, "Session", "Failed to update token.");
-                }
-                Err(_) => {}
-            },
+            }
             AppEvent::Action(action) => self.handle_action(action),
             AppEvent::Forgot(result) => match result {
                 Ok(_) => self.notify(
@@ -1954,14 +2078,29 @@ impl UntamoApp {
                     }
                 }
             }
-            AppEvent::QrLogin(result) => match result {
-                Ok(response) => self.apply_login_response(response),
-                Err(_) => {
-                    self.session = SessionStatus::NotValid;
-                    self.session_offline = false;
-                    self.notify(ToastKind::Error, "Log In", "Log In Failed");
+            AppEvent::QrLogin {
+                generation,
+                server,
+                result,
+            } => {
+                if generation != self.auth_generation {
+                    return;
                 }
-            },
+                match result {
+                    Ok(response) => {
+                        if let Some(server) = server
+                            && let Err(error) = self.set_server_address(server)
+                        {
+                            self.notify(ToastKind::Error, "Log In", error);
+                            return;
+                        }
+                        self.apply_login_response(response);
+                    }
+                    Err(_) => {
+                        self.notify(ToastKind::Error, "Log In", "Log In Failed");
+                    }
+                }
+            }
             AppEvent::CameraPreview {
                 generation,
                 width,
@@ -2399,10 +2538,8 @@ impl UntamoApp {
                     brand_rect.left() + brand_border + brand_pad_x + logo_width / 2.0,
                     brand_rect.center().y,
                 );
-                let logo_rect = egui::Rect::from_center_size(
-                    logo_center,
-                    egui::vec2(logo_width, logo_height),
-                );
+                let logo_rect =
+                    egui::Rect::from_center_size(logo_center, egui::vec2(logo_width, logo_height));
                 if ui.is_rect_visible(logo_rect) {
                     crate::ui::alarm_clock::paint(
                         ui.ctx(),
@@ -2919,6 +3056,7 @@ impl UntamoApp {
             state_path,
             session: SessionStatus::NotValid,
             session_offline: false,
+            auth_generation: 0,
             route: Route::Login,
             history: Vec::new(),
             events,
@@ -3046,9 +3184,9 @@ impl UntamoApp {
         if crate::platform::take_back_request() && !self.go_back() {
             crate::platform::move_task_to_back();
         }
-        if let Some(granted) = crate::platform::take_camera_permission_result()
-            && self.qr.login_open
+        if self.qr.login_open
             && self.qr.camera_waiting_permission
+            && let Some(granted) = crate::platform::take_camera_permission_result()
         {
             self.qr.camera_waiting_permission = false;
             self.qr.camera_starting = false;
@@ -3519,7 +3657,10 @@ pub fn run_desktop() -> eframe::Result {
         .init();
     crate::platform::ensure_desktop_integration();
     let state_path = state_path();
-    let mut gui_lock = crate::scheduler::acquire_gui_lock(&state_path);
+    let Some(gui_lock) = crate::scheduler::acquire_gui_lock(&state_path) else {
+        eprintln!("Untamo is already running.");
+        return Ok(());
+    };
     let ring_alarm = ring_alarm_from_args();
     let start_hidden = std::env::args()
         .skip(1)
@@ -3595,11 +3736,13 @@ pub fn run_desktop() -> eframe::Result {
             (guard.desktop_hidden, guard.desktop_quit_requested)
         };
         if quit_requested {
-            drop(gui_lock.take());
+            drop(gui_lock);
             crate::scheduler::spawn_after_quit(&state_path);
             return Ok(());
         }
         if !should_hide {
+            drop(gui_lock);
+            crate::scheduler::spawn_after_quit(&state_path);
             return Ok(());
         }
 
@@ -3623,7 +3766,7 @@ pub fn run_desktop() -> eframe::Result {
                 )
             };
             if quit_requested {
-                drop(gui_lock.take());
+                drop(gui_lock);
                 crate::scheduler::spawn_after_quit(&state_path);
                 return Ok(());
             }
@@ -3769,6 +3912,55 @@ mod tests {
     }
 
     #[test]
+    fn stale_auth_event_after_transition_is_ignored() {
+        let ctx = Context::default();
+        let state = PersistedState {
+            token: "session-b".to_owned(),
+            ..Default::default()
+        };
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.session = SessionStatus::Valid;
+        let stale_generation = app.auth_generation;
+        app.bump_auth_generation();
+        app.handle_event(
+            &ctx,
+            AppEvent::Updated {
+                generation: stale_generation,
+                result: Ok(UpdateResponse {
+                    user: UserInfo {
+                        email: "old@example.com".to_owned(),
+                        ..Default::default()
+                    },
+                    alarms: vec![test_alarm("stale", 1, false)],
+                    devices: vec![],
+                    timers: vec![],
+                }),
+            },
+        );
+        assert!(app.state.alarms.is_empty());
+        assert_ne!(app.state.user.email, "old@example.com");
+        assert_eq!(app.session, SessionStatus::Valid);
+    }
+
+    #[test]
+    fn logout_clears_client_tokens_and_admin_state() {
+        let ctx = Context::default();
+        let state = PersistedState {
+            token: "session-token".to_owned(),
+            ..Default::default()
+        };
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.session = SessionStatus::Valid;
+        app.api.set_admin_token("admin-token");
+        app.admin.token = "admin-token".to_owned();
+        app.logout_local(&ctx, false);
+        assert!(app.api.token().is_empty());
+        assert!(app.api.admin_token().is_empty());
+        assert!(app.admin.token.is_empty());
+        assert_eq!(app.session, SessionStatus::NotValid);
+    }
+
+    #[test]
     fn unreachable_server_keeps_cached_session_usable_offline() {
         let ctx = Context::default();
         let mut state = PersistedState {
@@ -3787,9 +3979,13 @@ mod tests {
         let mut app = UntamoApp::new_for_test(&ctx, state);
         app.session = SessionStatus::Valid;
         app.route = Route::Alarms;
+        let generation = app.auth_generation;
         app.handle_event(
             &ctx,
-            AppEvent::SessionChecked(Err(untamo_core::ApiError::network("offline"))),
+            AppEvent::SessionChecked {
+                generation,
+                result: Err(untamo_core::ApiError::network("offline")),
+            },
         );
         assert_eq!(app.session, SessionStatus::Valid);
         assert!(app.session_offline);
@@ -3802,7 +3998,10 @@ mod tests {
         let toasts = app.toasts.len();
         app.handle_event(
             &ctx,
-            AppEvent::SessionChecked(Err(untamo_core::ApiError::network("offline"))),
+            AppEvent::SessionChecked {
+                generation,
+                result: Err(untamo_core::ApiError::network("offline")),
+            },
         );
         assert_eq!(app.session, SessionStatus::Valid);
         assert_eq!(app.route, Route::Alarms);
@@ -3825,9 +4024,13 @@ mod tests {
         let mut app = UntamoApp::new_for_test(&ctx, state);
         app.session = SessionStatus::Valid;
         app.route = Route::Alarms;
+        let generation = app.auth_generation;
         app.handle_event(
             &ctx,
-            AppEvent::SessionChecked(Err(untamo_core::ApiError::status(401, "Unauthorized"))),
+            AppEvent::SessionChecked {
+                generation,
+                result: Err(untamo_core::ApiError::status(401, "Unauthorized")),
+            },
         );
         assert_eq!(app.session, SessionStatus::NotValid);
         assert!(!app.session_offline);
@@ -3848,9 +4051,13 @@ mod tests {
         let mut app = UntamoApp::new_for_test(&ctx, state);
         app.session = SessionStatus::Valid;
         app.route = Route::Alarms;
+        let generation = app.auth_generation;
         app.handle_event(
             &ctx,
-            AppEvent::Refresh(Err(untamo_core::ApiError::network("offline"))),
+            AppEvent::Refresh {
+                generation,
+                result: Err(untamo_core::ApiError::network("offline")),
+            },
         );
         assert_eq!(app.session, SessionStatus::Valid);
         assert_eq!(app.state.token, "persisted-session");
@@ -3870,9 +4077,13 @@ mod tests {
         let mut app = UntamoApp::new_for_test(&ctx, state);
         app.session = SessionStatus::Valid;
         app.route = Route::Alarms;
+        let generation = app.auth_generation;
         app.handle_event(
             &ctx,
-            AppEvent::Refresh(Err(untamo_core::ApiError::status(401, "Unauthorized"))),
+            AppEvent::Refresh {
+                generation,
+                result: Err(untamo_core::ApiError::status(401, "Unauthorized")),
+            },
         );
         assert_eq!(app.session, SessionStatus::NotValid);
         assert!(app.state.token.is_empty());

@@ -3,7 +3,7 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::http::auth::delete_user_sessions_with_ws;
+use crate::http::auth::{delete_admin_for_user, delete_user_sessions_with_ws};
 use crate::http::middleware::{admin_context, session_context};
 use crate::http::response::{data, message, parse_body};
 use crate::models::{Admin, Device, User};
@@ -144,6 +144,13 @@ pub async fn edit_user_state(
     let out = target.to_out();
     ws_hub.broadcast_all(&target.id, "userEdit", &out);
 
+    if (!body.admin || !body.active)
+        && let Err(error) = delete_admin_for_user(&target.id).await
+    {
+        tracing::error!(%error, "failed to revoke admin session");
+        return message(500, "Failed to revoke admin session");
+    }
+
     if !body.active {
         if delete_user_sessions_with_ws(&ws_hub, &target.id).await.is_err() {
             return message(500, "Failed to delete user sessions");
@@ -182,6 +189,10 @@ pub async fn remove_user(ws_hub: Inject<WsHub>, Params(param): Params<IdParam>, 
     }
 
     let user_id = target.id.clone();
+    if let Err(error) = delete_admin_for_user(&user_id).await {
+        tracing::error!(%error, "failed to revoke admin session");
+        return message(500, "Failed to delete user");
+    }
     if let Err(error) = User::query().filter(User::id.eq(&user_id)).delete().await {
         tracing::error!(%error, "failed to delete user");
         return message(500, "Failed to delete user");
@@ -286,7 +297,13 @@ pub async fn set_owner_settings(settings: Inject<Settings>, request: Request) ->
     if next.password.is_empty() {
         next.password = current.password;
     }
-    let mut updated = settings.update(next);
+    let mut updated = match settings.update(next) {
+        Ok(updated) => updated,
+        Err(error) => {
+            tracing::error!(%error, "failed to save owner settings");
+            return message(500, "Failed to save owner settings");
+        }
+    };
     updated.password.clear();
     data(updated)
 }

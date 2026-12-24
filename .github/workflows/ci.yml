@@ -111,10 +111,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
-      - run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Set up Android SDK
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
@@ -124,7 +128,7 @@ jobs:
       - run: cargo install cargo-ndk --locked
       - run: cp android/app/google-services.json.example android/app/google-services.json
       - run: ./android/build.sh x86_64
-      - run: PROFILE=release ./android/build.sh x86_64
+      - run: PROFILE=release ./android/build.sh arm64-v8a x86_64
 
   deploy-config:
     runs-on: ubuntu-latest
@@ -133,3 +137,4 @@ jobs:
       - run: sh -n build.sh && sh -n deploy/backup.sh && sh -n deploy/restore.sh && sh -n deploy/prune-backups.sh && sh -n deploy/scheduled-backup.sh
       - run: python3 -m unittest discover -s deploy -p 'test_*.py'
       - run: cp deploy/.env.example deploy/.env && docker compose -f deploy/docker-compose.yml config --quiet
+      - run: cp deploy/.env.example deploy/.env && docker compose -f deploy/docker-compose.yml build

@@ -700,7 +700,10 @@ fn guest_login_enters_local_workspace() {
         assert!(app.state.guest);
         assert_eq!(app.state.devices.len(), 1);
         assert_eq!(app.state.devices[0].device_name, "This device");
-        assert_eq!(app.state.current_device.as_deref(), Some(app.state.guest_device_id.as_str()));
+        assert_eq!(
+            app.state.current_device.as_deref(),
+            Some(app.state.guest_device_id.as_str())
+        );
     }
     let _ = harness.get_by_label("Timers");
     let _ = harness.get_by_label("Stopwatch");

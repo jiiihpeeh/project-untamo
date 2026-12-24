@@ -18,6 +18,7 @@ pub fn configure() -> ApplicationBuilder {
             ("OTEL_SDK_DISABLED", "true"),
             ("QUEUE_CONNECTION", "sync"),
             ("SESSION_DRIVER", "memory"),
+            ("UNTAMO_TRUSTED_PROXIES", "127.0.0.1,::1"),
         ])
         .with_env("DATABASE_URL", "sqlite://storage/app/untamo_test.sqlite?mode=rwc")
         .refresh_database()

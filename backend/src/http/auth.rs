@@ -78,9 +78,15 @@ pub async fn find_admin_for_user(user: &User) -> laravel::Result<Option<AdminSes
 
 use crate::models::Admin;
 
+pub async fn delete_admin_for_user(user_id: &str) -> laravel::Result<()> {
+    Admin::query().filter(Admin::user_id.eq(user_id)).delete().await?;
+    Ok(())
+}
+
 pub async fn delete_session_by_token(token: &str) -> laravel::Result<()> {
     if let Some(session) = Session::query().filter(Session::token.eq(token)).first().await? {
         crate::services::push::delete_session_subscriptions(&session.id).await?;
+        delete_admin_for_user(&session.user_id).await?;
     }
     Session::query().filter(Session::token.eq(token)).delete().await?;
     Ok(())
@@ -88,6 +94,7 @@ pub async fn delete_session_by_token(token: &str) -> laravel::Result<()> {
 
 pub async fn delete_user_sessions(user_id: &str) -> laravel::Result<()> {
     crate::services::push::delete_user_subscriptions(user_id).await?;
+    delete_admin_for_user(user_id).await?;
     Session::query().filter(Session::user_id.eq(user_id)).delete().await?;
     Ok(())
 }

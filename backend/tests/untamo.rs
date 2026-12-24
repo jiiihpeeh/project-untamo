@@ -1424,3 +1424,264 @@ async fn forgot_password_is_rate_limited(app: Application) -> laravel::Result<()
     app.put("/forgot-password/nobody@example.com").await.assert_status(429);
     Ok(())
 }
+
+#[laravel::test]
+async fn trusted_proxy_headers_isolate_clients_and_rewrite_forwarded_origin(app: Application) -> laravel::Result<()> {
+    for _ in 0..5 {
+        app.put("/forgot-password/trusted-a@example.com")
+            .with_ip([127, 0, 0, 1])
+            .header("x-forwarded-for", "203.0.113.7")
+            .await
+            .assert_ok();
+    }
+    app.put("/forgot-password/trusted-a@example.com")
+        .with_ip([127, 0, 0, 1])
+        .header("x-forwarded-for", "203.0.113.7")
+        .await
+        .assert_status(429);
+    app.put("/forgot-password/trusted-b@example.com")
+        .with_ip([127, 0, 0, 1])
+        .header("x-forwarded-for", "203.0.113.8")
+        .await
+        .assert_ok();
+
+    // Untrusted peers cannot escape their own bucket by spoofing the header.
+    for _ in 0..5 {
+        app.put("/forgot-password/untrusted@example.com")
+            .with_ip([198, 51, 100, 10])
+            .header("x-forwarded-for", "203.0.113.7")
+            .await
+            .assert_ok();
+    }
+    app.put("/forgot-password/untrusted@example.com")
+        .with_ip([198, 51, 100, 10])
+        .header("x-forwarded-for", "203.0.113.8")
+        .await
+        .assert_status(429);
+
+    let trusted_html = app
+        .get("/")
+        .with_ip([127, 0, 0, 1])
+        .header("x-forwarded-host", "alarm.example.com")
+        .header("x-forwarded-proto", "https")
+        .await
+        .text();
+    assert!(
+        trusted_html.contains("address=\"https://alarm.example.com\""),
+        "{trusted_html}"
+    );
+    let untrusted_html = app
+        .get("/")
+        .with_ip([198, 51, 100, 10])
+        .header("x-forwarded-host", "alarm.example.com")
+        .header("x-forwarded-proto", "https")
+        .await
+        .text();
+    assert!(
+        !untrusted_html.contains("address=\"https://alarm.example.com\""),
+        "{untrusted_html}"
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn scheduled_cleanup_preserves_shared_alarms_and_removes_orphans(app: Application) -> laravel::Result<()> {
+    let email = "cleanup-alarms@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "C", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let token = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let first = app
+        .post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "Phone", "type": "Phone" }))
+        .await;
+    first.assert_ok();
+    let first_id = first.json()["id"].as_str().unwrap().to_owned();
+    let second = app
+        .post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "Tablet", "type": "Tablet" }))
+        .await;
+    second.assert_ok();
+    let second_id = second.json()["id"].as_str().unwrap().to_owned();
+
+    let make_alarm = |label: &str, devices: Vec<String>| {
+        json!({
+            "occurrence": "daily",
+            "time": [8, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": label,
+            "devices": devices,
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "cleanup-test",
+            "closeTask": false
+        })
+    };
+    app.post("/api/alarm")
+        .header("token", &token)
+        .json(make_alarm("Shared", vec![first_id.clone(), second_id.clone()]))
+        .await
+        .assert_ok();
+    app.post("/api/alarm")
+        .header("token", &token)
+        .json(make_alarm("Orphan", vec![first_id.clone()]))
+        .await
+        .assert_ok();
+    app.delete(format!("/api/device/{first_id}"))
+        .header("token", &token)
+        .await
+        .assert_ok();
+
+    let hub = app.resolve::<app::services::ws_hub::WsHub>().await;
+    app::tasks::cleanup_alarms_with_no_devices(&hub).await?;
+
+    let update = app.get("/api/update").header("token", &token).await;
+    update.assert_ok();
+    let alarms = update.json()["alarms"].as_array().unwrap().clone();
+    assert_eq!(alarms.len(), 1);
+    assert_eq!(alarms[0]["label"], "Shared");
+    assert_eq!(alarms[0]["devices"], json!([first_id, second_id]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn admin_tokens_are_revoked_on_logout_and_password_change(app: Application) -> laravel::Result<()> {
+    let email = "admin-revoke@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    let next_password = "Fresh-Battery-Staple-Password-88!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "A", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let token = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let admin_token = app
+        .post("/api/admin")
+        .header("token", &token)
+        .json(json!({ "password": password }))
+        .await
+        .json()["adminToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    app.post("/logout").header("token", &token).await.assert_ok();
+    let token = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.get("/admin/users")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await
+        .assert_unauthorized();
+
+    let admin_token = app
+        .post("/api/admin")
+        .header("token", &token)
+        .json(json!({ "password": password }))
+        .await
+        .json()["adminToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.put(format!("/api/edit-user/{email}"))
+        .header("token", &token)
+        .json(json!({
+            "email": email,
+            "firstName": "A",
+            "lastName": "U",
+            "screenName": "A U",
+            "password": password,
+            "changePassword": next_password
+        }))
+        .await
+        .assert_ok();
+    app.get("/admin/users")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await
+        .assert_unauthorized();
+    app.post("/login")
+        .json(json!({ "email": email, "password": next_password }))
+        .await
+        .assert_ok();
+    Ok(())
+}
+
+#[laravel::test]
+async fn password_change_invalidates_outstanding_reset_token(app: Application) -> laravel::Result<()> {
+    let email = "reset-change@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    let next_password = "Fresh-Battery-Staple-Password-88!";
+    let reset_password = "Reset-Battery-Staple-Password-99!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "R", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let token = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.put(format!("/forgot-password/{email}")).await.assert_ok();
+    let row = db::query!("SELECT PasswordResetToken FROM users WHERE Email = {email}")
+        .select_one()
+        .await?
+        .unwrap();
+    let old_reset_token: String = row.try_get("PasswordResetToken")?;
+    app.put(format!("/api/edit-user/{email}"))
+        .header("token", &token)
+        .json(json!({
+            "email": email,
+            "firstName": "R",
+            "lastName": "U",
+            "screenName": "R U",
+            "password": password,
+            "changePassword": next_password
+        }))
+        .await
+        .assert_ok();
+    app.post("/reset-password")
+        .json(json!({
+            "email": email,
+            "passwordResetToken": old_reset_token,
+            "password": reset_password,
+            "confirmPassword": reset_password
+        }))
+        .await
+        .assert_bad_request();
+    app.post("/login")
+        .json(json!({ "email": email, "password": next_password }))
+        .await
+        .assert_ok();
+    Ok(())
+}

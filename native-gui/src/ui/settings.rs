@@ -7,7 +7,7 @@ use untamo_core::models::{
 
 use crate::app::{AppEvent, UntamoApp};
 use crate::ui::icons::Icon;
-use crate::ui::state::Route;
+use crate::ui::state::{AdminUi, OwnerUi, Route, ToastKind};
 use crate::ui::theme::{self, Palette, hex_color};
 use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
 use crate::ui::{color_picker, icons};
@@ -191,14 +191,8 @@ impl UntamoApp {
                                 .font(theme::regular_font(12.0))
                                 .color(p.muted_text()),
                         );
-                        if widgets::button(
-                            ui,
-                            p,
-                            "Sign in",
-                            ButtonVariant::Primary,
-                            ButtonSize::Sm,
-                        )
-                        .clicked()
+                        if widgets::button(ui, p, "Sign in", ButtonVariant::Primary, ButtonSize::Sm)
+                            .clicked()
                         {
                             self.settings.show = false;
                             self.user_menu.show_guest_login_confirm = true;
@@ -1190,45 +1184,46 @@ impl UntamoApp {
                         self.user_menu.show_about = true;
                     }
                 } else {
-                if btn(ui, p, "Edit Profile", ButtonVariant::Default, logged_in).clicked() {
-                    self.profile.open = true;
-                    self.profile.screen_name = self.state.user.screen_name.clone();
-                    self.profile.first_name = self.state.user.first_name.clone();
-                    self.profile.last_name = self.state.user.last_name.clone();
-                    self.profile.email = self.state.user.email.clone();
-                    self.profile.password.clear();
-                    self.profile.change_password.clear();
-                    self.profile.confirm_password.clear();
-                    self.profile.change_password_enabled = false;
-                    self.user_menu.show = false;
-                }
-                if is_admin && btn(ui, p, "Admin Log In", ButtonVariant::Error, logged_in).clicked()
-                {
-                    self.user_menu.show = false;
-                    self.reset_admin_login();
-                    self.user_menu.show_admin_login = true;
-                    self.user_menu.admin_focus = true;
-                }
-                if btn(ui, p, "Log Out", ButtonVariant::ErrorOutline, true).clicked() {
-                    self.user_menu.show = false;
-                    self.user_menu.show_logout = true;
-                }
-                if btn(
-                    ui,
-                    p,
-                    "Check & Refresh Session",
-                    ButtonVariant::Default,
-                    true,
-                )
-                .clicked()
-                {
-                    self.spawn_refresh();
-                    close = true;
-                }
-                if btn(ui, p, "About Untamo", ButtonVariant::Default, true).clicked() {
-                    self.user_menu.show = false;
-                    self.user_menu.show_about = true;
-                }
+                    if btn(ui, p, "Edit Profile", ButtonVariant::Default, logged_in).clicked() {
+                        self.profile.open = true;
+                        self.profile.screen_name = self.state.user.screen_name.clone();
+                        self.profile.first_name = self.state.user.first_name.clone();
+                        self.profile.last_name = self.state.user.last_name.clone();
+                        self.profile.email = self.state.user.email.clone();
+                        self.profile.password.clear();
+                        self.profile.change_password.clear();
+                        self.profile.confirm_password.clear();
+                        self.profile.change_password_enabled = false;
+                        self.user_menu.show = false;
+                    }
+                    if is_admin
+                        && btn(ui, p, "Admin Log In", ButtonVariant::Error, logged_in).clicked()
+                    {
+                        self.user_menu.show = false;
+                        self.reset_admin_login();
+                        self.user_menu.show_admin_login = true;
+                        self.user_menu.admin_focus = true;
+                    }
+                    if btn(ui, p, "Log Out", ButtonVariant::ErrorOutline, true).clicked() {
+                        self.user_menu.show = false;
+                        self.user_menu.show_logout = true;
+                    }
+                    if btn(
+                        ui,
+                        p,
+                        "Check & Refresh Session",
+                        ButtonVariant::Default,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.spawn_refresh();
+                        close = true;
+                    }
+                    if btn(ui, p, "About Untamo", ButtonVariant::Default, true).clicked() {
+                        self.user_menu.show = false;
+                        self.user_menu.show_about = true;
+                    }
                 }
             });
             close
@@ -1238,11 +1233,7 @@ impl UntamoApp {
         }
     }
 
-    pub(crate) fn show_guest_login_confirm_modal(
-        &mut self,
-        ctx: &egui::Context,
-        p: &Palette,
-    ) {
+    pub(crate) fn show_guest_login_confirm_modal(&mut self, ctx: &egui::Context, p: &Palette) {
         if !self.user_menu.show_guest_login_confirm {
             return;
         }
@@ -1474,13 +1465,8 @@ impl UntamoApp {
                         .clicked()
                     {
                         let address = self.server.address.trim().trim_end_matches('/').to_owned();
-                        if !address.is_empty() {
-                            self.state.set_address(address.clone());
-                            self.api.set_base(address);
-                            if self.state.token.is_empty() {
-                                self.session = SessionStatus::NotValid;
-                            }
-                            self.save();
+                        if let Err(error) = self.set_server_address(address) {
+                            self.notify(ToastKind::Error, "Server", error);
                         }
                         close = true;
                     }
@@ -1599,8 +1585,12 @@ impl UntamoApp {
                         }
                         self.stop_ws();
                         self.reset_push_on_session_end();
+                        self.bump_auth_generation();
+                        self.clear_client_auth();
                         self.state = untamo_core::PersistedState::default();
                         self.api = untamo_core::ApiClient::new(self.state.address.clone());
+                        self.admin = AdminUi::default();
+                        self.owner = OwnerUi::default();
                         self.session = SessionStatus::NotValid;
                         self.session_offline = false;
                         self.settings.show = false;

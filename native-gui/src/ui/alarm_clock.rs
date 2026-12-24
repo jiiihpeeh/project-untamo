@@ -10,12 +10,14 @@ use std::collections::HashMap;
 use chrono::{Local, Timelike};
 
 use eframe::egui::epaint::{Mesh, Vertex};
-use eframe::egui::{self, Color32, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions};
+use eframe::egui::{
+    self, Color32, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureOptions,
+};
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
-use untamo_core::domain::{hand_angles_at, ring_hand_angles};
 #[cfg(test)]
 use untamo_core::domain::HAND_SEEK_SECS;
+use untamo_core::domain::{hand_angles_at, ring_hand_angles};
 
 pub(crate) const CLOCK_SVG: &str = include_str!("../../assets/icons/alarm-clock.svg");
 
@@ -174,7 +176,6 @@ pub(crate) enum ClockMode {
     Hello,
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PartPose {
     pub rotate_deg: f32,
@@ -277,11 +278,7 @@ fn mount_pose(
 
 /// Test helper: analytic pose with no live wall-clock hand target.
 #[cfg(test)]
-pub(crate) fn pose(
-    mode: ClockMode,
-    elapsed: f32,
-    alarm_time: Option<(u8, u8)>,
-) -> ClockPose {
+pub(crate) fn pose(mode: ClockMode, elapsed: f32, alarm_time: Option<(u8, u8)>) -> ClockPose {
     pose_with_ring_start(mode, elapsed, alarm_time, None, None)
 }
 
@@ -312,7 +309,11 @@ pub(crate) fn pose_with_ring_start(
     wall_angles: Option<(f32, f32)>,
     ring_start: Option<(f32, f32)>,
 ) -> ClockPose {
-    let elapsed = if elapsed.is_finite() { elapsed.max(0.0) } else { 0.0 };
+    let elapsed = if elapsed.is_finite() {
+        elapsed.max(0.0)
+    } else {
+        0.0
+    };
     let mut out = ClockPose::rest(alarm_time);
     if !crate::app::animations_enabled() {
         return out;
@@ -332,8 +333,7 @@ pub(crate) fn pose_with_ring_start(
             };
             // 18 deg stays well short of the bell collision boundary (~25.5 deg);
             // the holder arc only recoils upward so it stays above the bells.
-            let clang_wave =
-                two_sin + RING_CLANG_ASYMMETRY * (two_phase * 2.0).sin();
+            let clang_wave = two_sin + RING_CLANG_ASYMMETRY * (two_phase * 2.0).sin();
             out.parts[LAYER_CLANG].rotate_deg = -18.0 * clang_wave;
             // Both bells tilt with the striker direction: the struck bell
             // opens outward while the opposite one tilts inward, so the clang
@@ -413,8 +413,7 @@ pub(crate) fn pose_with_ring_start(
                 BELL_RIGHT_MOUNT_ATTACH,
                 BELL_RIGHT_MOUNT_BASE,
             );
-            out.parts[LAYER_BELL_HOLDER].translate =
-                (0.0, -1.0 * (env * w6).abs());
+            out.parts[LAYER_BELL_HOLDER].translate = (0.0, -1.0 * (env * w6).abs());
             out.parts[LAYER_LEG_LEFT].rotate_deg = -5.5 * env * w4;
             out.parts[LAYER_LEG_RIGHT].rotate_deg = 5.5 * env * w4;
             let ease = 1.0 - (1.0 - u).powi(3);
@@ -478,7 +477,12 @@ fn build_rig(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockR
         for id in def.ids {
             let node = full_tree.node_by_id(id)?;
             let rect = node.abs_layer_bounding_box()?;
-            let (x0, y0, x1, y1) = (rect.x(), rect.y(), rect.x() + rect.width(), rect.y() + rect.height());
+            let (x0, y0, x1, y1) = (
+                rect.x(),
+                rect.y(),
+                rect.x() + rect.width(),
+                rect.y() + rect.height(),
+            );
             bounds = Some(match bounds {
                 Some((bx0, by0, bx1, by1)) => (bx0.min(x0), by0.min(y0), bx1.max(x1), by1.max(y1)),
                 None => (x0, y0, x1, y1),
@@ -502,19 +506,11 @@ fn build_rig(ctx: &Context, slot: ClockSlot, pixel_height: u32) -> Option<ClockR
         );
         let tree = usvg::Tree::from_str(&doc, &options).ok()?;
         let mut pixmap = Pixmap::new(pw, ph)?;
-        let transform = Transform::from_row(
-            scale,
-            0.0,
-            0.0,
-            scale,
-            -(px_x0 as f32),
-            -(px_y0 as f32),
-        );
+        let transform =
+            Transform::from_row(scale, 0.0, 0.0, scale, -(px_x0 as f32), -(px_y0 as f32));
         resvg::render(&tree, transform, &mut pixmap.as_mut());
-        let image = egui::ColorImage::from_rgba_premultiplied(
-            [pw as usize, ph as usize],
-            pixmap.data(),
-        );
+        let image =
+            egui::ColorImage::from_rgba_premultiplied([pw as usize, ph as usize], pixmap.data());
         let texture = ctx.load_texture(
             format!("alarm-clock:{slot:?}:{}:{pixel_height}", def.name),
             image,
@@ -569,10 +565,7 @@ pub(crate) fn paint(
     if !rect.is_positive() {
         return;
     }
-    let fit_height_pts = rect
-        .height()
-        .min(rect.width() * SVG_H / SVG_W)
-        .max(1.0);
+    let fit_height_pts = rect.height().min(rect.width() * SVG_H / SVG_W).max(1.0);
     let ppp = ctx.pixels_per_point().max(1.0);
     let target_px = (fit_height_pts * ppp).round().clamp(16.0, 1024.0);
     let pixel_height = ((target_px / 4.0).round() * 4.0).max(8.0) as u32;
@@ -585,13 +578,7 @@ pub(crate) fn paint(
     } else {
         ClockMode::Idle
     };
-    let pose = pose_with_ring_start(
-        effective_mode,
-        elapsed,
-        alarm_time,
-        wall_angles,
-        ring_start,
-    );
+    let pose = pose_with_ring_start(effective_mode, elapsed, alarm_time, wall_angles, ring_start);
     let svg_scale = fit_height_pts / SVG_H;
     let screen_center = rect.center();
     let svg_center = (SVG_W / 2.0, SVG_H / 2.0);
@@ -921,15 +908,24 @@ mod tests {
             peak.part(LAYER_BELL_LEFT).rotate_deg,
             peak.part(LAYER_BELL_RIGHT).rotate_deg
         ));
-        assert!(clang > bell * 2.0, "clang {clang} should swing more than bell {bell}");
+        assert!(
+            clang > bell * 2.0,
+            "clang {clang} should swing more than bell {bell}"
+        );
         assert!(bell <= 7.0, "bell amplitude {bell} should stay subtle");
-        assert!(clang <= 24.0, "clang amplitude {clang} must clear the bells");
+        assert!(
+            clang <= 24.0,
+            "clang amplitude {clang} must clear the bells"
+        );
         let holder = peak.part(LAYER_BELL_HOLDER);
         assert!(
             (holder.rotate_deg - 0.0).abs() < 1e-6,
             "holder arc must not tilt down into the bells"
         );
-        assert!(holder.translate.1 <= -0.5, "arc should recoil upward on the beat");
+        assert!(
+            holder.translate.1 <= -0.5,
+            "arc should recoil upward on the beat"
+        );
     }
 
     #[test]
@@ -966,8 +962,14 @@ mod tests {
                 attach.0 + (bell_point.0 - attach.0) * MOUNT_FLEX,
                 attach.1 + (bell_point.1 - attach.1) * MOUNT_FLEX,
             );
-            assert!(close(top_after.0, expected.0), "{top_after:?} vs {expected:?}");
-            assert!(close(top_after.1, expected.1), "{top_after:?} vs {expected:?}");
+            assert!(
+                close(top_after.0, expected.0),
+                "{top_after:?} vs {expected:?}"
+            );
+            assert!(
+                close(top_after.1, expected.1),
+                "{top_after:?} vs {expected:?}"
+            );
             assert!(
                 mount.skew_x_deg.abs() < 10.0,
                 "mount twist should stay subtle: {:?}",
@@ -1021,7 +1023,12 @@ mod tests {
     fn mount_pose_guards_degenerate_geometry() {
         let zero_height = mount_pose(30.0, (0.0, 0.0), (0.0, 0.0), (0.0, 0.0));
         assert_eq!(zero_height, PartPose::IDENTITY);
-        let nan = mount_pose(f32::NAN, BELL_LEFT_PIVOT, BELL_LEFT_MOUNT_ATTACH, BELL_LEFT_MOUNT_BASE);
+        let nan = mount_pose(
+            f32::NAN,
+            BELL_LEFT_PIVOT,
+            BELL_LEFT_MOUNT_ATTACH,
+            BELL_LEFT_MOUNT_BASE,
+        );
         assert_eq!(nan, PartPose::IDENTITY);
         let extreme = mount_pose(
             170.0,
@@ -1038,7 +1045,13 @@ mod tests {
         assert_eq!(p.root, PartPose::IDENTITY);
         assert!(close(p.part(LAYER_HOUR_HAND).rotate_deg, 105.0));
         assert!(close(p.part(LAYER_MINUTE_HAND).rotate_deg, 180.0));
-        for i in [LAYER_CLANG, LAYER_BELL_LEFT, LAYER_BELL_RIGHT, LAYER_LEG_LEFT, LAYER_LEG_RIGHT] {
+        for i in [
+            LAYER_CLANG,
+            LAYER_BELL_LEFT,
+            LAYER_BELL_RIGHT,
+            LAYER_LEG_LEFT,
+            LAYER_LEG_RIGHT,
+        ] {
             assert_eq!(p.part(i), PartPose::IDENTITY);
         }
     }
@@ -1050,18 +1063,33 @@ mod tests {
         assert!(close(start.root.rotate_deg, period.root.rotate_deg));
         assert!(close(start.root.translate.1, period.root.translate.1));
         assert!(close(start.root.scale.0, period.root.scale.0));
-        assert!(close(start.part(LAYER_BELL_LEFT).rotate_deg, period.part(LAYER_BELL_LEFT).rotate_deg));
+        assert!(close(
+            start.part(LAYER_BELL_LEFT).rotate_deg,
+            period.part(LAYER_BELL_LEFT).rotate_deg
+        ));
         // Hands advance at normal clock speed, not with the ring loop.
-        assert!(close(period.part(LAYER_HOUR_HAND).rotate_deg - start.part(LAYER_HOUR_HAND).rotate_deg, 0.5 * RING_PERIOD / 60.0));
-        assert!(close(period.part(LAYER_MINUTE_HAND).rotate_deg - start.part(LAYER_MINUTE_HAND).rotate_deg, 6.0 * RING_PERIOD / 60.0));
+        assert!(close(
+            period.part(LAYER_HOUR_HAND).rotate_deg - start.part(LAYER_HOUR_HAND).rotate_deg,
+            0.5 * RING_PERIOD / 60.0
+        ));
+        assert!(close(
+            period.part(LAYER_MINUTE_HAND).rotate_deg - start.part(LAYER_MINUTE_HAND).rotate_deg,
+            6.0 * RING_PERIOD / 60.0
+        ));
         // Boundary continuity.
         let eps = 1e-6;
         let before = pose(ClockMode::Ring, RING_PERIOD - eps, None);
         let after = pose(ClockMode::Ring, RING_PERIOD + eps, None);
         assert!(close(before.root.translate.1, after.root.translate.1));
         assert!(close(before.root.scale.1, after.root.scale.1));
-        assert!(close(before.part(LAYER_CLANG).rotate_deg, after.part(LAYER_CLANG).rotate_deg));
-        assert!(close(before.part(LAYER_MINUTE_HAND).rotate_deg, after.part(LAYER_MINUTE_HAND).rotate_deg));
+        assert!(close(
+            before.part(LAYER_CLANG).rotate_deg,
+            after.part(LAYER_CLANG).rotate_deg
+        ));
+        assert!(close(
+            before.part(LAYER_MINUTE_HAND).rotate_deg,
+            after.part(LAYER_MINUTE_HAND).rotate_deg
+        ));
     }
 
     #[test]
@@ -1071,10 +1099,16 @@ mod tests {
         assert!(close(start.part(LAYER_MINUTE_HAND).rotate_deg, 180.0));
         let after_minute = pose(ClockMode::Ring, 60.0, Some((7, 30)));
         assert!(close(after_minute.part(LAYER_HOUR_HAND).rotate_deg, 225.5));
-        assert!(close(after_minute.part(LAYER_MINUTE_HAND).rotate_deg, 186.0));
+        assert!(close(
+            after_minute.part(LAYER_MINUTE_HAND).rotate_deg,
+            186.0
+        ));
         let after_hour = pose(ClockMode::Ring, 3600.0, Some((7, 30)));
         assert!(close(after_hour.part(LAYER_HOUR_HAND).rotate_deg, 255.0));
-        assert!(close_angle(after_hour.part(LAYER_MINUTE_HAND).rotate_deg, 180.0));
+        assert!(close_angle(
+            after_hour.part(LAYER_MINUTE_HAND).rotate_deg,
+            180.0
+        ));
     }
 
     #[test]
@@ -1086,8 +1120,9 @@ mod tests {
         assert!(close(start.part(LAYER_MINUTE_HAND).rotate_deg, 180.0));
         let dash = pose_with_wall(ClockMode::Ring, 2.7, alarm, Some(wall));
         let hesitant = pose_with_wall(ClockMode::Ring, 3.9, alarm, Some(wall));
-        assert!(hesitant.part(LAYER_MINUTE_HAND).rotate_deg
-            < dash.part(LAYER_MINUTE_HAND).rotate_deg);
+        assert!(
+            hesitant.part(LAYER_MINUTE_HAND).rotate_deg < dash.part(LAYER_MINUTE_HAND).rotate_deg
+        );
         let overshoot = pose_with_wall(ClockMode::Ring, 8.8, alarm, Some(wall));
         assert!(
             overshoot.part(LAYER_MINUTE_HAND).rotate_deg > wall.1 + 12.0,
@@ -1104,7 +1139,10 @@ mod tests {
         let later_wall = (232.0, 189.0);
         let later = pose_with_wall(ClockMode::Ring, 42.0, alarm, Some(later_wall));
         assert!(close(later.part(LAYER_HOUR_HAND).rotate_deg, later_wall.0));
-        assert!(close(later.part(LAYER_MINUTE_HAND).rotate_deg, later_wall.1));
+        assert!(close(
+            later.part(LAYER_MINUTE_HAND).rotate_deg,
+            later_wall.1
+        ));
     }
 
     #[test]
@@ -1112,22 +1150,10 @@ mod tests {
         let alarm = Some((7, 30));
         let wall = (231.0, 188.0);
         let start = (40.0, 310.0);
-        let pose = pose_with_ring_start(
-            ClockMode::Ring,
-            0.0,
-            alarm,
-            Some(wall),
-            Some(start),
-        );
+        let pose = pose_with_ring_start(ClockMode::Ring, 0.0, alarm, Some(wall), Some(start));
         assert!(close(pose.part(LAYER_HOUR_HAND).rotate_deg, start.0));
         assert!(close(pose.part(LAYER_MINUTE_HAND).rotate_deg, start.1));
-        let overshoot = pose_with_ring_start(
-            ClockMode::Ring,
-            8.8,
-            alarm,
-            Some(wall),
-            Some(start),
-        );
+        let overshoot = pose_with_ring_start(ClockMode::Ring, 8.8, alarm, Some(wall), Some(start));
         assert!(
             overshoot.part(LAYER_MINUTE_HAND).rotate_deg > wall.1 + 12.0,
             "random start should still settle through the overshoot choreography"

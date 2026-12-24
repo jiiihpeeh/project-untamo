@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Local};
 use untamo_core::PersistedState;
 use untamo_core::domain::alarm_time::{
@@ -20,10 +22,31 @@ pub(crate) fn next_alarm_json(state_json: &str, now: DateTime<Local>) -> String 
 /// is scheduled immediately, while an occurrence already rung is skipped.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn next_alarm_catch_up_json(state_json: &str, now: DateTime<Local>) -> String {
-    next_alarm_json_with_catch_up(state_json, now, true)
+    next_alarm_json_with_catch_up_and_fired(state_json, now, true, &HashMap::new())
+}
+
+/// Catch-up scheduling that skips already-fired `(alarm_id, due_at)` pairs so
+/// another alarm that was due at the same time is still scheduled.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn next_alarm_catch_up_json_with_fired(
+    state_json: &str,
+    now: DateTime<Local>,
+    fired_json: &str,
+) -> String {
+    let fired: HashMap<String, i64> = serde_json::from_str(fired_json).unwrap_or_default();
+    next_alarm_json_with_catch_up_and_fired(state_json, now, true, &fired)
 }
 
 fn next_alarm_json_with_catch_up(state_json: &str, now: DateTime<Local>, catch_up: bool) -> String {
+    next_alarm_json_with_catch_up_and_fired(state_json, now, catch_up, &HashMap::new())
+}
+
+fn next_alarm_json_with_catch_up_and_fired(
+    state_json: &str,
+    now: DateTime<Local>,
+    catch_up: bool,
+    fired: &HashMap<String, i64>,
+) -> String {
     let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
         return String::new();
     };
@@ -39,8 +62,14 @@ fn next_alarm_json_with_catch_up(state_json: &str, now: DateTime<Local>, catch_u
             continue;
         }
         let due_at = if catch_up {
-            next_alarm_due_ms(alarm, now, ALARM_CATCH_UP_MS)
+            match next_alarm_due_ms(alarm, now, ALARM_CATCH_UP_MS)
                 .or_else(|| next_alarm_timestamp_at(alarm, now))
+            {
+                Some(due) if fired.get(&alarm.id) == Some(&due) => {
+                    next_alarm_timestamp_at(alarm, now)
+                }
+                other => other,
+            }
         } else {
             next_alarm_timestamp_at(alarm, now)
         };
@@ -312,13 +341,35 @@ mod tests {
             .unwrap()
             .timestamp_millis();
 
-        let future: serde_json::Value =
-            serde_json::from_str(&next_alarm_json(&json, now)).unwrap();
+        let future: serde_json::Value = serde_json::from_str(&next_alarm_json(&json, now)).unwrap();
         assert_eq!(future["dueAt"], next_day);
         let caught_up: serde_json::Value =
             serde_json::from_str(&next_alarm_catch_up_json(&json, now)).unwrap();
         assert_eq!(caught_up["id"], "alarm-1");
         assert_eq!(caught_up["dueAt"], target);
+    }
+
+    #[test]
+    fn catch_up_with_fired_map_preserves_other_due_alarm() {
+        let mut state = state_with_alarm(true, vec!["dev-phone"]);
+        state.alarms[0].id = "alarm-a".to_owned();
+        state.alarms[0].occurrence = AlarmCases::Daily;
+        state.alarms[0].time = [8, 0];
+        state.alarms[0].snooze = vec![0];
+        let mut other = state.alarms[0].clone();
+        other.id = "alarm-b".to_owned();
+        state.alarms.push(other);
+        let json = serde_json::to_string(&state).unwrap();
+        let now = Local.with_ymd_and_hms(2026, 7, 15, 8, 0, 30).unwrap();
+        let due = Local
+            .with_ymd_and_hms(2026, 7, 15, 8, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let fired = serde_json::json!({ "alarm-a": due }).to_string();
+        let result = next_alarm_catch_up_json_with_fired(&json, now, &fired);
+        let parsed: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(parsed["id"], "alarm-b");
+        assert_eq!(parsed["dueAt"], due);
     }
 
     #[test]

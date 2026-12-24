@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use futures_util::{SinkExt, StreamExt};
 use laravel::http::{Response, StatusCode};
@@ -15,6 +17,34 @@ use crate::services::ws_hub::WsHub;
 use crate::support::is_valid_email;
 use crate::support::strength::{check_registration_password, estimate};
 use crate::support::token::WS_TOKEN_STRING_LENGTH;
+
+const MAX_REGISTER_FRAME_BYTES: usize = 4 * 1024;
+const MAX_REGISTER_PASSWORD_CHARS: usize = 1024;
+const MAX_REGISTER_EMAIL_CHARS: usize = 254;
+const MAX_REGISTER_NAME_CHARS: usize = 128;
+const MAX_REGISTER_MESSAGES_PER_MINUTE: u32 = 30;
+const REGISTER_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn allow_register_message(window_start: &mut Instant, window_count: &mut u32) -> bool {
+    let now = Instant::now();
+    if now.duration_since(*window_start) >= Duration::from_secs(60) {
+        *window_start = now;
+        *window_count = 0;
+    }
+    if *window_count >= MAX_REGISTER_MESSAGES_PER_MINUTE {
+        return false;
+    }
+    *window_count += 1;
+    true
+}
+
+fn registration_request_too_large(request: &RegisterRequest) -> bool {
+    request.password.chars().count() > MAX_REGISTER_PASSWORD_CHARS
+        || request.email.chars().count() > MAX_REGISTER_EMAIL_CHARS
+        || request.first_name.chars().count() > MAX_REGISTER_NAME_CHARS
+        || request.last_name.chars().count() > MAX_REGISTER_NAME_CHARS
+        || request.question.chars().count() > MAX_REGISTER_NAME_CHARS
+}
 
 #[derive(Debug, Deserialize)]
 pub struct ActionParams {
@@ -133,10 +163,22 @@ pub async fn register_check(ws: WebSocketUpgrade, request: Request) -> Response 
 
 async fn serve_register(socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
+    let mut window_start = Instant::now();
+    let mut window_count = 0u32;
 
-    while let Some(message) = stream.next().await {
+    loop {
+        let next = tokio::time::timeout(REGISTER_IDLE_TIMEOUT, stream.next()).await;
+        let Ok(Some(message)) = next else {
+            break;
+        };
         match message {
             Ok(Message::Text(text)) => {
+                if text.len() > MAX_REGISTER_FRAME_BYTES
+                    || !allow_register_message(&mut window_start, &mut window_count)
+                {
+                    let _ = sink.send(Message::Close(None)).await;
+                    break;
+                }
                 let mut request: RegisterRequest = serde_json::from_str(text.as_str()).unwrap_or_default();
                 request.email = request.email.trim().to_owned();
                 request.first_name = request.first_name.trim().to_owned();
@@ -157,6 +199,12 @@ async fn serve_register(socket: WebSocket) {
                 }
             }
             Ok(Message::Binary(bytes)) => {
+                if bytes.len() > MAX_REGISTER_FRAME_BYTES
+                    || !allow_register_message(&mut window_start, &mut window_count)
+                {
+                    let _ = sink.send(Message::Close(None)).await;
+                    break;
+                }
                 let mut request: RegisterRequest = decode_cbor(bytes.as_ref()).unwrap_or_default();
                 request.email = request.email.trim().to_owned();
                 request.first_name = request.first_name.trim().to_owned();
@@ -188,6 +236,15 @@ async fn serve_register(socket: WebSocket) {
 }
 
 async fn handle_register_request(request: &RegisterRequest) -> RegisterWsResponse {
+    if registration_request_too_large(request) {
+        return RegisterWsResponse {
+            form_pass: false,
+            server_minimum: 1_000_000_000.0,
+            guesses: 0.0,
+            score: 0,
+            feed_back: vec!["Registration data is too long".to_owned()],
+        };
+    }
     let mut response = handle_register_message(request).await;
 
     if !is_valid_email(&request.email) {
@@ -242,4 +299,33 @@ async fn handle_register_message(request: &RegisterRequest) -> RegisterWsRespons
     }
 
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn register_message_rate_window_is_bounded() {
+        let mut start = Instant::now() - Duration::from_secs(61);
+        let mut count = 0;
+        for _ in 0..MAX_REGISTER_MESSAGES_PER_MINUTE {
+            assert!(allow_register_message(&mut start, &mut count));
+        }
+        assert!(!allow_register_message(&mut start, &mut count));
+    }
+
+    #[tokio::test]
+    async fn oversized_register_request_is_rejected_before_strength_check() {
+        let request = RegisterRequest {
+            email: "user@example.com".to_owned(),
+            password: "a".repeat(MAX_REGISTER_PASSWORD_CHARS + 1),
+            first_name: String::new(),
+            last_name: String::new(),
+            question: String::new(),
+        };
+        let response = handle_register_request(&request).await;
+        assert!(!response.form_pass);
+        assert_eq!(response.feed_back, vec!["Registration data is too long"]);
+    }
 }

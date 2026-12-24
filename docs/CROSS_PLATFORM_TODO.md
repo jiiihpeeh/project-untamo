@@ -118,11 +118,10 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
 - [ ] Web: final mobile/touch layout visual review and alarm-card popover
       parity signoff.
 - [x] Web: improve QR camera fallback messaging for browsers without
-      `BarcodeDetector` (inline manual-payload notice retained); move the audio
-      tune cache from localStorage to IndexedDB (`untamo-audio` database) with
-      legacy localStorage fallback and clear-on-logout.
-      QR scanning still requires `BarcodeDetector` (Chrome/Android); other
-      browsers use manual payload entry.
+      `BarcodeDetector`; move the audio tune cache from localStorage to
+      IndexedDB (`untamo-audio` database) with legacy localStorage fallback and
+      clear-on-logout. Manual token/payload entry is debug-only; release builds
+      require a camera-capable browser or email/password login.
 - [ ] Web: complete the reference screenshot comparison against the archived TS
       frontend and retire `old_experiments/front/` after signoff.
 - [ ] Desktop: complete the manual/pixel comparison pass against the TS

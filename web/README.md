@@ -55,11 +55,11 @@ frontend and its `.br`/`.zst` sidecars at compile time and no longer needs a
 Release builds use `opt-level = "z"`, fat LTO, `codegen-units = 1`, and
 `panic = "abort"`; `wasm-bindgen` strips name/producer sections and
 `wasm-opt -Oz` runs over the output when available (falling back to
-`wasm-strip`). This reduced the release WASM from ~7.6 MB to ~1.37 MB.
+`wasm-strip`). This reduced the release WASM from ~7.6 MB to ~1.93 MB raw.
 `untamo_web.js` is minified by the bundled Rust tool in `tools/js-minifier`
 (`tola-minify`/Oxc, no Node dependency); `esbuild`, `terser`, and `uglifyjs`
-remain fallbacks if the Rust tool is unavailable. The minified glue is ~27 KB
-(~6.7 KB Brotli).
+remain fallbacks if the Rust tool is unavailable. The minified glue is ~30 KB
+(~7.3 KB Brotli).
 
 When `brotli` is installed, release builds also emit precompressed `.br`
 sidecars (`brotli -q 11 -w 24`) for the WASM, JS, CSS, CBOR/JSON emoji assets,
@@ -86,7 +86,8 @@ release builds omit them. `web/src/state.rs` persists state under the same
 The Leptos SPA now includes CBOR-first emoji data (`/assets/emoji-data.cbor`
 with JSON fallback), lucide SVG icons, QR pairing image generation with the app
 logo embedded (error-correction level Q), camera QR
-login scanning where `BarcodeDetector` is available (manual payload fallback),
+login scanning where `BarcodeDetector` is available (manual payload entry is
+debug-only),
 emoji picker, alarm editor time/tune pickers, browser notifications, task
 modal, admin/owner settings, color scheme management, dark input contrast,
 session refresh, a stopwatch with saved sessions plus frontend-generated CSV and

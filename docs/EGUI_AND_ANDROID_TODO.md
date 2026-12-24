@@ -11,7 +11,7 @@ Date: 2026-12-19
 - [x] Desktop flows verified against `backend`: login/session restore, register screen, activation/password reset UI, Welcome/devices, device CRUD, alarm list/editor/CRUD/toggle, settings/colors, user menu/profile, admin/owner screens.
 - [x] Alarm execution: watcher, PlayAlarm screen, press-hold snooze, turn-off, Close Task modal, 5-minute auto-snooze, audio cache/playback and tune preview/refresh.
 - [x] React SVG icon system: imported Lucide + inline SVGs, cached tinted rasterization helper, icon buttons and device icons throughout the UI.
-- [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and manual fallback; emoji picker with categories/search using backend emoji data.
+- [x] QR pairing dialog with generated QR and 15s refresh; QR login modal with live camera preview/scanning (shared Rust `camera-rs` + `rqrr` worker with egui texture preview), stop/cancel camera release, JSON payload handling and debug-only manual fallback; emoji picker with categories/search using backend emoji data.
 - [x] Android host bring-up (`android/` + `android/build.sh`): Gradle 9.3.1 / AGP 9.1.0 built-in Kotlin, GameActivity `MainActivity`, wgpu/Vulkan `android_main`, launcher icons, manifest/themes, edge-to-edge insets bridge, IME text/selection/password bridge (works around winit 0.30.13 dropping GameActivity `TextEvent`s), Back handling/backgrounding, runtime CAMERA permission + shared `camera-rs` Camera2 scanner, internal-files state path and `10.0.2.2:3001` emulator default server. Verified on API 35 x86_64 emulator: login/IME entry/password masking, device selection, alarm create/list, Camera2 preview + release, Back closing modal/backgrounding, state restore, wgpu Vulkan logs.
 - [x] TypeScript frontend reference baseline: `native-gui/tests/reference/` now
       contains a reproducible Puppeteer capture script (`capture.mjs`), 13
@@ -115,8 +115,8 @@ Date: 2026-12-19
 - [!] Known simplifications are recorded in `docs/PARITY.md` (date field is
       text input rather than native calendar popup, desktop audio uses backend
       WAV while Android/web use Opus, browser QR scanning needs
-      `BarcodeDetector` with manual fallback; Android audio is implemented via
-      Media3 ExoPlayer).
+      `BarcodeDetector` with debug-only manual fallback; Android audio is
+      implemented via Media3 ExoPlayer).
 - [x] **CBOR native wire transport:** `backend` negotiates CBOR
       (`application/cbor`) on **every REST endpoint** (JSON APIs, `/v1/fcm/*`,
       error bodies, 404 fallback, binary captcha/audio as CBOR byte strings, and

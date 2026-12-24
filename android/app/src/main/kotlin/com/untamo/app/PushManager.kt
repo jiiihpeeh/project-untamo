@@ -72,8 +72,14 @@ object PushManager {
     fun getPendingCleanup(context: Context): PushRegistration? =
         synchronized(lock) { readPendingCleanup(prefs(context)) }
 
-    fun clearPendingCleanup(context: Context) {
-        prefs(context).edit().remove(KEY_PENDING_CLEANUP).apply()
+    fun clearPendingCleanup(context: Context, expected: PushRegistration? = null) {
+        synchronized(lock) {
+            val prefs = prefs(context)
+            if (expected != null && readPendingCleanup(prefs) != expected) {
+                return
+            }
+            prefs.edit().remove(KEY_PENDING_CLEANUP).apply()
+        }
     }
 
     fun isEnabled(context: Context): Boolean {
@@ -265,6 +271,13 @@ object PushManager {
 
     internal fun registerWithToken(context: Context, token: String): Pair<Boolean, String> {
         val app = context.applicationContext
+        val generation = synchronized(lock) {
+            val prefs = prefs(app)
+            if (!enabling.get() && !prefs.getBoolean(KEY_ENABLED, false)) {
+                return Pair(false, "Background sync is disabled")
+            }
+            enablingGeneration
+        }
         val resultJson = try {
             registerPushNative(AppStateStore.statePath(app), token)
         } catch (error: Throwable) {
@@ -279,14 +292,21 @@ object PushManager {
         if (result.optString("status") != "ok") return Pair(false, message)
         val registration = registrationFromResult(result, token)
             ?: return Pair(false, "Push registration response was incomplete")
-        synchronized(lock) {
+        val committed = synchronized(lock) {
             val prefs = prefs(app)
+            if (generation != enablingGeneration ||
+                (!enabling.get() && !prefs.getBoolean(KEY_ENABLED, false))
+            ) {
+                return Pair(false, "Background sync was disabled while registering")
+            }
             writeRegistration(prefs, registration)
             prefs.edit()
                 .putBoolean(KEY_ENABLED, true)
                 .putString(KEY_LAST_ERROR, "")
                 .apply()
+            true
         }
+        if (!committed) return Pair(false, "Background sync was disabled while registering")
         PushScheduler.scheduleKeepalive(app)
         emitStatus(app)
         return Pair(true, "")

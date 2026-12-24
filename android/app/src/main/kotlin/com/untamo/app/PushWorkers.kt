@@ -211,14 +211,14 @@ class PushCleanupWorker(
         }
         return when (result.optString("status")) {
             "ok" -> {
-                PushManager.clearPendingCleanup(app)
+                PushManager.clearPendingCleanup(app, pending)
                 Result.success()
             }
             "retry" -> {
                 if (runAttemptCount < 20) Result.retry() else Result.failure()
             }
             else -> {
-                PushManager.clearPendingCleanup(app)
+                PushManager.clearPendingCleanup(app, pending)
                 Result.success()
             }
         }

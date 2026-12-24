@@ -1,4 +1,4 @@
-const CACHE_NAME = "untamo-shell-v2";
+const CACHE_NAME = "untamo-shell-v3";
 const RUNTIME_CACHE = "untamo-runtime-v1";
 const AUTH_CACHE_KEY = "/__untamo_auth";
 const UPDATE_CACHE_KEY = "/__untamo_update";
@@ -10,6 +10,23 @@ async function clearCachedAuth() {
     cache.delete(UPDATE_CACHE_KEY),
   ]);
 }
+
+function isPublicStaticAsset(pathname) {
+  return (
+    pathname === "/style.css" ||
+    pathname === "/extra.css" ||
+    pathname === "/favicon.svg" ||
+    pathname === "/logo.svg" ||
+    pathname === "/icon-128.png" ||
+    pathname === "/icon-192.png" ||
+    pathname === "/icon-512.png" ||
+    pathname === "/manifest.webmanifest" ||
+    pathname.startsWith("/pkg/") ||
+    pathname.startsWith("/fonts/") ||
+    pathname.startsWith("/assets/")
+  );
+}
+
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -41,7 +58,11 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key)))
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith("untamo-shell-") && key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
       )
       .then(() => self.clients.claim())
   );
@@ -58,10 +79,12 @@ self.addEventListener("fetch", (event) => {
   }
   if (
     url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/admin/") ||
     url.pathname.startsWith("/action/") ||
     url.pathname.startsWith("/audio-resources/") ||
     url.pathname.startsWith("/v1/fcm/") ||
     url.pathname === "/ping" ||
+    url.pathname === "/up" ||
     url.pathname === "/sw.js"
   ) {
     return;
@@ -69,27 +92,45 @@ self.addEventListener("fetch", (event) => {
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put("/index.html", copy));
+      (async () => {
+        try {
+          const response = await fetch(request);
+          const contentType = response.headers.get("content-type") || "";
+          if (response.ok && contentType.toLowerCase().includes("text/html")) {
+            const copy = response.clone();
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put("/index.html", copy);
+          }
           return response;
-        })
-        .catch(() => caches.match("/index.html").then((cached) => cached || caches.match("/")))
+        } catch (_) {
+          const cached =
+            (await caches.match("/index.html")) || (await caches.match("/"));
+          return cached || Response.error();
+        }
+      })()
     );
     return;
   }
 
+  if (!isPublicStaticAsset(url.pathname)) {
+    return;
+  }
+
   event.respondWith(
-    fetch(request)
-      .then((response) => {
+    (async () => {
+      try {
+        const response = await fetch(request);
         if (response.ok) {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, copy);
         }
         return response;
-      })
-      .catch(() => caches.match(request))
+      } catch (_) {
+        const cached = await caches.match(request);
+        return cached || Response.error();
+      }
+    })()
   );
 });
 
@@ -130,6 +171,17 @@ self.addEventListener("message", (event) => {
   } else if (message.type === "untamo-signout") {
     event.waitUntil(clearCachedAuth());
   }
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of clients) {
+        client.postMessage({ type: "untamo-push-subscription-change" });
+      }
+    })()
+  );
 });
 
 self.addEventListener("push", (event) => {

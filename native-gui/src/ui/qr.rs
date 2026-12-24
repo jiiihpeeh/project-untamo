@@ -10,6 +10,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::state::ToastKind;
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
+use untamo_core::api::ApiClient;
 
 #[derive(Clone, Debug, Deserialize)]
 struct QrLoginPayload {
@@ -175,6 +176,7 @@ impl UntamoApp {
         self.qr.camera_pinch_distance = None;
         crate::platform::android_qr_scan_stop();
         crate::platform::reset_android_qr_state();
+        crate::platform::clear_camera_permission_result();
     }
 
     pub(crate) fn start_qr_camera(&mut self) {
@@ -245,19 +247,20 @@ impl UntamoApp {
 
     pub(crate) fn submit_qr_login(&mut self, input: &str) -> Result<(), String> {
         let (token, server) = parse_qr_login(input.trim())?;
-        if let Some(server) = server {
-            self.state.set_address(server.clone());
-            self.api.set_base(server);
-            self.save();
-        }
+        let base = server.clone().unwrap_or_else(|| self.api.base().to_owned());
         self.stop_qr_camera();
         self.qr.login_open = false;
         self.qr.login_error = None;
-        let api = self.api.clone();
+        let generation = self.bump_auth_generation();
+        let api = ApiClient::new(base);
         let events = self.events.clone();
         self.runtime.spawn(async move {
             let result = api.qr_login(&token).await;
-            events.send(AppEvent::QrLogin(result));
+            events.send(AppEvent::QrLogin {
+                generation,
+                server,
+                result,
+            });
         });
         Ok(())
     }
@@ -265,6 +268,13 @@ impl UntamoApp {
     pub(crate) fn apply_login_response(&mut self, response: untamo_core::models::LoginResponse) {
         self.stop_qr_camera();
         self.discard_guest_workspace_for_login();
+        self.bump_auth_generation();
+        self.clear_client_auth();
+        self.state.clear_session();
+        self.last_rung_alarms.clear();
+        self.finished_timers.clear();
+        self.ringing_alarm = None;
+        self.stop_audio();
         self.session_offline = false;
         let active = response.active;
         self.state.token = response.token.clone();
@@ -722,6 +732,31 @@ impl UntamoApp {
     }
 }
 
+pub(crate) fn validate_server_address(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Server address is empty".to_owned());
+    }
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("Server address must start with http:// or https://".to_owned());
+    }
+    if trimmed.chars().any(|character| {
+        character.is_whitespace()
+            || character.is_control()
+            || matches!(character, '"' | '\'' | '\\')
+    }) {
+        return Err("Server address contains invalid characters".to_owned());
+    }
+    let Some((_, rest)) = trimmed.split_once("://") else {
+        return Err("Invalid server address".to_owned());
+    };
+    let host = rest.split('/').next().unwrap_or_default();
+    if host.is_empty() || host.starts_with(':') {
+        return Err("Server address has no host".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
 fn parse_qr_login(input: &str) -> Result<(String, Option<String>), String> {
     if input.is_empty() {
         return Err("Enter a QR token or payload".to_owned());
@@ -735,7 +770,7 @@ fn parse_qr_login(input: &str) -> Result<(String, Option<String>), String> {
         let server = if payload.server.trim().is_empty() {
             None
         } else {
-            Some(payload.server.trim().trim_end_matches('/').to_owned())
+            Some(validate_server_address(&payload.server)?)
         };
         Ok((payload.token, server))
     } else {
@@ -756,6 +791,23 @@ mod tests {
         assert_eq!(server.as_deref(), Some("https://untamo.example"));
         assert!(parse_qr_login("{not-json").is_err());
         assert!(parse_qr_login(r#"{"token":""}"#).is_err());
+    }
+
+    #[test]
+    fn qr_login_parser_rejects_invalid_servers() {
+        assert!(parse_qr_login(r#"{"token":"qrx","server":"javascript:alert(1)"}"#).is_err());
+        assert!(parse_qr_login(r#"{"token":"qrx","server":"http://"}"#).is_err());
+        assert!(
+            parse_qr_login(
+                r#"{"token":"qrx","server":"https://exa
+mple.com"}"#
+            )
+            .is_err()
+        );
+        assert_eq!(
+            parse_qr_login(r#"{"token":"qrx","server":""}"#).unwrap(),
+            ("qrx".to_owned(), None)
+        );
     }
 
     #[test]

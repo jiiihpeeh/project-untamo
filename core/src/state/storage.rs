@@ -151,7 +151,7 @@ pub fn save_state(path: &Path, state: &PersistedState) -> io::Result<()> {
         let _ = fs::remove_file(&tmp_path);
         return Err(error);
     }
-    if path.exists() {
+    if path.exists() && decode_file(path).is_ok() {
         let backup = backup_path(path);
         if let Err(error) = fs::copy(path, &backup).and_then(|_| set_private_permissions(&backup)) {
             let _ = fs::remove_file(&tmp_path);
@@ -304,6 +304,17 @@ mod tests {
 
         let recovered = load_state(&path);
         assert_eq!(recovered.token, "first-token");
+
+        let third = PersistedState {
+            token: "third-token".to_owned(),
+            ..PersistedState::default()
+        };
+        save_state(&path, &third).expect("save after recovery");
+        let backup_raw = fs::read_to_string(backup_path(&path)).expect("read backup");
+        let backup: PersistedState =
+            serde_json::from_str(&backup_raw).expect("backup remains valid");
+        assert_eq!(backup.token, "first-token");
+        assert_eq!(load_state(&path).token, "third-token");
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(backup_path(&path));
         let _ = fs::remove_file(lock_path(&path));

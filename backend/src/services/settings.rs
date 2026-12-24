@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -113,30 +114,54 @@ impl Settings {
             .clone()
     }
 
-    fn write_atomic(path: &Path, settings: &OwnerSettings) {
+    fn write_atomic(path: &Path, settings: &OwnerSettings) -> io::Result<()> {
         if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+            fs::create_dir_all(parent)?;
         }
-        let Ok(json) = serde_json::to_string_pretty(settings) else {
-            return;
-        };
+        let json = serde_json::to_string_pretty(settings)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(format!(".tmp.{}", std::process::id()));
         let tmp = PathBuf::from(tmp);
-        if fs::write(&tmp, json).is_err() {
-            return;
+        let write_result = (|| -> io::Result<()> {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                use std::os::unix::fs::PermissionsExt as _;
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp)?;
+                file.write_all(json.as_bytes())?;
+                file.sync_all()?;
+                fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+            }
+            #[cfg(not(unix))]
+            {
+                fs::write(&tmp, json.as_bytes())?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = write_result {
+            let _ = fs::remove_file(&tmp);
+            return Err(error);
+        }
+        if let Err(error) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(error);
         }
         #[cfg(unix)]
+        if let Some(parent) = path.parent()
+            && let Ok(directory) = fs::File::open(parent)
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+            let _ = directory.sync_all();
         }
-        if fs::rename(&tmp, path).is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
+        Ok(())
     }
 
-    pub fn update(&self, mut next: OwnerSettings) -> OwnerSettings {
+    pub fn update(&self, mut next: OwnerSettings) -> Result<OwnerSettings, String> {
         let mut state = self.state.write().unwrap_or_else(|poisoned| poisoned.into_inner());
         let current = state.clone();
         next.database_path = current.database_path;
@@ -150,11 +175,11 @@ impl Settings {
             next.email_port = current.email_port;
         }
 
-        *state = next.clone();
         if let Some(path) = &self.path {
-            Self::write_atomic(path, &next);
+            Self::write_atomic(path, &next).map_err(|error| error.to_string())?;
         }
-        next
+        *state = next.clone();
+        Ok(next)
     }
 
     pub fn set_owner_id(&self, owner_id: &str) {
@@ -162,10 +187,15 @@ impl Settings {
         if state.owner_id == owner_id {
             return;
         }
-        state.owner_id = owner_id.to_owned();
-        if let Some(path) = &self.path {
-            Self::write_atomic(path, &state);
+        let mut next = state.clone();
+        next.owner_id = owner_id.to_owned();
+        if let Some(path) = &self.path
+            && let Err(error) = Self::write_atomic(path, &next)
+        {
+            tracing::warn!(%error, "failed to persist owner id");
+            return;
         }
+        *state = next;
     }
 }
 
@@ -250,5 +280,18 @@ mod tests {
         assert_eq!(location, "libsql://demo.turso.io");
         assert!(auth);
         assert!(!location.contains("secret"));
+    }
+
+    #[test]
+    fn write_atomic_reports_io_errors() {
+        let temp = std::env::temp_dir().join(format!("untamo-settings-write-error-{}", std::process::id()));
+        let _ = fs::remove_file(&temp);
+        let _ = fs::remove_dir_all(&temp);
+        fs::write(&temp, b"not a directory").expect("create blocker file");
+        let path = temp.join("settings.json");
+        let error = Settings::write_atomic(&path, &OwnerSettings::default())
+            .expect_err("writing under a regular file must fail");
+        assert!(error.kind() == io::ErrorKind::AlreadyExists || error.kind() == io::ErrorKind::NotADirectory);
+        let _ = fs::remove_file(&temp);
     }
 }

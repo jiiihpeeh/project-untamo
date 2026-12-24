@@ -1,6 +1,7 @@
 FROM rust:1-bookworm AS builder
 
 WORKDIR /app/backend
+COPY core/ /app/core/
 COPY backend/ /app/backend/
 RUN cargo build --release
 

@@ -8,6 +8,8 @@ set -eu
 #   ./restore.sh <backup-db> <target-db>
 #   ./restore.sh <backup-db> <target-db> <backup-settings.json> <target-settings.json>
 
+umask 077
+
 if [ "$#" -ne 2 ] && [ "$#" -ne 4 ]; then
     echo "usage: $0 <backup-db> <target-db> [<backup-settings.json> <target-settings.json>]" >&2
     exit 2
@@ -56,16 +58,28 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 TARGET_DIR="$(dirname "$TARGET_DB")"
 mkdir -p "$TARGET_DIR"
 
-# Keep a timestamped copy of the current target before replacement.
+# Keep a timestamped copy of the current target before replacement, including
+# any SQLite WAL/SHM/journal sidecars so the pre-restore state is complete.
 if [ -f "$TARGET_DB" ]; then
-    cp -p "$TARGET_DB" "$TARGET_DB.pre-restore-$STAMP"
-    chmod 0600 "$TARGET_DB.pre-restore-$STAMP"
+    PRE_RESTORE="$TARGET_DB.pre-restore-$STAMP"
+    cp -p "$TARGET_DB" "$PRE_RESTORE"
+    chmod 0600 "$PRE_RESTORE"
+    for suffix in -wal -shm -journal; do
+        if [ -f "$TARGET_DB$suffix" ]; then
+            cp -p "$TARGET_DB$suffix" "$PRE_RESTORE$suffix"
+            chmod 0600 "$PRE_RESTORE$suffix"
+        fi
+    done
 fi
 
 TMP_DB="$TARGET_DB.restore-$STAMP.tmp"
 cp "$BACKUP_DB" "$TMP_DB"
 chmod 0600 "$TMP_DB"
 mv "$TMP_DB" "$TARGET_DB"
+# A stale WAL from the old database can replay over the restored file.
+for suffix in -wal -shm -journal; do
+    rm -f "$TARGET_DB$suffix"
+done
 
 if [ -n "$SETTINGS_BACKUP" ]; then
     SETTINGS_DIR="$(dirname "$SETTINGS_TARGET")"

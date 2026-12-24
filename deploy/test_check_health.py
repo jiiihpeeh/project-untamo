@@ -58,6 +58,11 @@ class CheckHealthTests(unittest.TestCase):
         self.assertIn("authFailures", text)
         self.assertIn("wsAuthFailures", text)
 
+    def test_absolute_sync_failures_are_enforced_above_min_requests(self):
+        reliability = {"syncRequests": 1_000, "syncFailures": 30}
+        findings = evaluate({}, reliability, Thresholds(), 1_700_000_000)
+        self.assertTrue(any("syncFailures=30 exceeds 20" in item for item in findings), findings)
+
 
 if __name__ == "__main__":
     unittest.main()

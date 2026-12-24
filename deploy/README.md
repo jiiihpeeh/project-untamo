@@ -35,6 +35,17 @@ Never commit the real `.env`, FCM service-account JSON, or VAPID private key.
 For remote Turso, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`; for local
 storage keep `DATABASE_URL=sqlite://...`.
 
+Set `UNTAMO_SERVER_URL=https://your-domain` so QR pairing payloads embed the
+public DNS address even when the backend only sees loopback requests from a
+reverse proxy.
+
+Set `UNTAMO_TRUSTED_PROXIES` to the reverse proxy addresses/networks
+(comma-separated IPs/CIDRs). For Caddy or nginx on the same host use
+`127.0.0.1,::1`; for Docker Compose use your bridge network (for example
+`172.16.0.0/12`). Without this, forwarded headers are discarded and all clients
+share a single IP for rate limiting. Leave it empty when the backend is exposed
+directly.
+
 The backend applies pending migrations automatically on startup.
 
 ## Docker Compose
@@ -193,16 +204,28 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now untamo-backup.timer
 ```
 
-For cron, run the same wrapper daily as the service user, for example:
+The service uses `StateDirectory=untamo/backups` and stores backups under
+`/var/lib/untamo/backups`.
+
+For cron, create a writable backup directory first, then run the same wrapper
+daily as the service user, for example:
+
+```sh
+sudo install -d -o untamo -g untamo -m 0700 /var/backups/untamo
+```
 
 ```cron
 15 3 * * * untamo /usr/local/lib/untamo/scheduled-backup.sh /var/lib/untamo/storage/app /var/backups/untamo 14 >> /var/log/untamo-backup.log 2>&1
 ```
 
 The Docker image includes the backup/restore/prune/scheduled scripts under
-`/usr/local/lib/untamo/` plus `sqlite3`. Mount a backup directory when using a
-container job, for example:
-`docker compose run --rm -v /var/backups/untamo:/backups untamo /usr/local/lib/untamo/scheduled-backup.sh /var/lib/untamo/storage/app /backups 14`.
+`/usr/local/lib/untamo/` plus `sqlite3`. Mount a backup directory writable by
+container uid/gid 10001 when using a container job, for example:
+
+```sh
+sudo install -d -o 10001 -g 10001 -m 0700 /var/backups/untamo
+docker compose run --rm -v /var/backups/untamo:/backups untamo /usr/local/lib/untamo/scheduled-backup.sh /var/lib/untamo/storage/app /backups 14
+```
 
 Keep backups off-host, restrict permissions (`0600`), encrypt backups (via the
 hook or storage layer), and test restores periodically. Back up both the

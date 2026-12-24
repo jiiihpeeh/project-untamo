@@ -97,7 +97,9 @@ pub fn routes(route: &mut Router) {
         route.get("/api/push/config", push::get_config);
         route.post("/api/push/subscription", push::subscribe);
         route.delete("/api/push/subscription", push::unsubscribe);
-        route.put("/api/edit-user/{email}", users::edit_user);
+        route
+            .put("/api/edit-user/{email}", users::edit_user)
+            .middleware(Throttle::per_minute(10).bucket("edit-user"));
         route.get("/audio-resources/resource_list.json", assets::audio_resource_list);
         route.get("/audio-resources/{filename}", assets::audio_resource);
         route

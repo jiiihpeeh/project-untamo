@@ -160,13 +160,7 @@ fn NavBar() -> impl IntoView {
         })
         .forget();
     };
-    let logo_clock_mode = Signal::derive(move || {
-        if logo_animate.get() {
-            "hello"
-        } else {
-            "idle"
-        }
-    });
+    let logo_clock_mode = Signal::derive(move || if logo_animate.get() { "hello" } else { "idle" });
 
     view! {
         <header id="NavBar" class="navbar px-2" style=header_style on:mousedown=move |ev| ev.prevent_default()>
@@ -352,7 +346,7 @@ fn AlarmPop() -> impl IntoView {
             let current = data.state.current_device.as_ref()?;
             let mut best: Option<(Alarm, i64)> = None;
             for alarm in &data.state.alarms {
-                if !alarm.active || alarm.id.ends_with("OFFLINE") {
+                if !alarm.active {
                     continue;
                 }
                 if !alarm.devices.iter().any(|device| device == current) {

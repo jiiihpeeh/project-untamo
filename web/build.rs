@@ -23,7 +23,10 @@ fn main() {
     println!("cargo:rerun-if-changed={}", source.display());
     let svg = fs::read_to_string(&source).expect("failed to read canonical alarm-clock.svg");
 
-    for (prefix, file_name) in [("nav", "alarm_clock_nav.svg"), ("alarm", "alarm_clock_alarm.svg")] {
+    for (prefix, file_name) in [
+        ("nav", "alarm_clock_nav.svg"),
+        ("alarm", "alarm_clock_alarm.svg"),
+    ] {
         let generated = build_variant(&svg, prefix);
         let out_path = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join(file_name);
         fs::write(out_path, generated).expect("failed to write generated alarm clock SVG");
@@ -32,7 +35,8 @@ fn main() {
 
 fn build_variant(svg: &str, prefix: &str) -> String {
     let prepared = hoist_bell_mounts(svg).expect("failed to hoist bell mounts");
-    let (defs, elements) = split_top_level(&prepared).expect("unexpected alarm clock SVG structure");
+    let (defs, elements) =
+        split_top_level(&prepared).expect("unexpected alarm clock SVG structure");
 
     let mut ids: Vec<&str> = defs_and_ids(&prepared).into_iter().collect();
     ids.sort_by_key(|id| std::cmp::Reverse(id.len()));
@@ -57,18 +61,9 @@ fn build_variant(svg: &str, prefix: &str) -> String {
     let mut combined = format!("{defs}{body}");
     for id in ids {
         let prefixed = format!("{prefix}-{id}");
-        combined = combined.replace(
-            &format!("id=\"{id}\""),
-            &format!("id=\"{prefixed}\""),
-        );
-        combined = combined.replace(
-            &format!("url(#{id})"),
-            &format!("url(#{prefixed})"),
-        );
-        combined = combined.replace(
-            &format!("href=\"#{id}\""),
-            &format!("href=\"#{prefixed}\""),
-        );
+        combined = combined.replace(&format!("id=\"{id}\""), &format!("id=\"{prefixed}\""));
+        combined = combined.replace(&format!("url(#{id})"), &format!("url(#{prefixed})"));
+        combined = combined.replace(&format!("href=\"#{id}\""), &format!("href=\"#{prefixed}\""));
     }
     // Collapse whitespace between tags; the clock SVG contains no text nodes.
     let combined = collapse_tag_whitespace(&combined);
@@ -129,8 +124,8 @@ fn collapse_tag_whitespace(markup: &str) -> String {
         }
         if matches!(c, b' ' | b'\n' | b'\r' | b'\t') {
             // Outside quotes, keep a single space only between attributes.
-            let next_is_space = i + 1 < bytes.len()
-                && matches!(bytes[i + 1], b' ' | b'\n' | b'\r' | b'\t');
+            let next_is_space =
+                i + 1 < bytes.len() && matches!(bytes[i + 1], b' ' | b'\n' | b'\r' | b'\t');
             if !last_was_space && !next_is_space {
                 out.push(' ');
                 last_was_space = true;

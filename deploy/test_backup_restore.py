@@ -414,6 +414,61 @@ class BackupRestoreTests(unittest.TestCase):
         })
         self.assertEqual(_mode(pathlib.Path(hook_lines[1])), 0o600)
 
+    def test_scheduled_backup_failure_skips_prune_and_hook(self) -> None:
+        data = self.root / "data"
+        backups = self.root / "backups"
+        data.mkdir()
+        backups.mkdir()
+        old_backup = backups / "untamo-20240101T000000Z.db"
+        old_backup.write_bytes(b"old")
+        hook_output = self.root / "hook.txt"
+        hook = f'echo ran > "{hook_output}"'
+        result = self._run(
+            _SCHEDULED,
+            data,
+            backups,
+            "1",
+            env={"UNTAMO_BACKUP_HOOK": hook},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(old_backup.is_file(), "failed backup must not prune old backups")
+        self.assertFalse(hook_output.exists(), "failed backup must not run the hook")
+        self.assertEqual(list(backups.glob("untamo-2024*.db")), [old_backup])
+
+    def test_restore_removes_stale_wal_sidecars(self) -> None:
+        data = self.root / "data"
+        backups = self.root / "backups"
+        data.mkdir()
+        backups.mkdir()
+        base = self.root / "base.db"
+        _seed_data(base)
+        backup_db = self._backup(base, backups)
+
+        wal_source = self.root / "wal-source.db"
+        _seed_data(wal_source)
+        conn = sqlite3.connect(wal_source)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        _insert_alarm(conn, "alarm-wal-only", "WAL only")
+        conn.commit()
+
+        target = data / "untamo.db"
+        shutil.copy2(wal_source, target)
+        for suffix in ("-wal", "-shm"):
+            sidecar = pathlib.Path(str(wal_source) + suffix)
+            if sidecar.exists():
+                shutil.copy2(sidecar, pathlib.Path(str(target) + suffix))
+        conn.close()
+
+        result = self._run(_RESTORE, backup_db, target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(_row_counts(target)["alarms"], 1)
+        for suffix in ("-wal", "-shm", "-journal"):
+            self.assertFalse(
+                pathlib.Path(str(target) + suffix).exists(),
+                f"stale {suffix} sidecar survived restore",
+            )
+
     def test_prune_rejects_invalid_keep_count(self) -> None:
         backups = self.root / "backups"
         backups.mkdir()

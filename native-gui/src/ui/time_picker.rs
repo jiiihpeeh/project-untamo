@@ -882,7 +882,6 @@ impl UntamoApp {
     }
 }
 
-
 /// Shows the shared Set Time modal (circular hour/minute sliders plus spin
 /// controls). Returns `Some(accepted)` once closed, or `None` while open;
 /// `hours`/`minutes` are updated in place on every frame so callers can read

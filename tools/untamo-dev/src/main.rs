@@ -120,7 +120,13 @@ fn run() -> Result<(), String> {
     }
 
     let port = match options.port {
-        Some(port) => port,
+        Some(port) => {
+            let host = if options.lan { "0.0.0.0" } else { "127.0.0.1" };
+            TcpListener::bind((host, port)).map_err(|error| {
+                format!("port {port} is already in use or cannot be bound: {error}")
+            })?;
+            port
+        }
         None => free_local_port(options.lan)?,
     };
     let db_path = env_dir.join("untamo.sqlite");
@@ -215,7 +221,7 @@ fn parse_args() -> Result<Options, String> {
             "--release" => options.release = true,
             "--debug" => options.release = false,
             "--reset" => options.reset = true,
-            "--test-session" | "--no-ui" => options.test_session = true,
+            "--test-session" => options.test_session = true,
             "--lan" => options.lan = true,
             "--port" => {
                 let value = args

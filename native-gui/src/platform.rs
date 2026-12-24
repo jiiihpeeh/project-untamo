@@ -549,6 +549,32 @@ mod android {
         }
     }
 
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeComputeNextAlarmWithFired(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_json: JString,
+        fired_json: JString,
+    ) -> jstring {
+        let Ok(state_json) = env.get_string(&state_json) else {
+            return std::ptr::null_mut();
+        };
+        let Ok(fired_json) = env.get_string(&fired_json) else {
+            return std::ptr::null_mut();
+        };
+        let state_json: String = state_json.into();
+        let fired_json: String = fired_json.into();
+        let result = crate::alarm_bridge::next_alarm_catch_up_json_with_fired(
+            &state_json,
+            chrono::Local::now(),
+            &fired_json,
+        );
+        match env.new_string(result) {
+            Ok(value) => value.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+
     fn request_repaint() {
         if let Ok(ctx) = EGUI_CONTEXT.lock()
             && let Some(ctx) = ctx.as_ref()
@@ -829,6 +855,10 @@ mod android {
             2 => Some(false),
             _ => None,
         }
+    }
+
+    pub(super) fn clear_camera_permission_result() {
+        CAMERA_PERMISSION_RESULT.store(0, Ordering::Relaxed);
     }
 
     pub(super) fn take_back_request() -> bool {
@@ -1400,6 +1430,11 @@ pub fn take_camera_permission_result() -> Option<bool> {
     {
         None
     }
+}
+
+pub fn clear_camera_permission_result() {
+    #[cfg(target_os = "android")]
+    android::clear_camera_permission_result();
 }
 
 pub fn take_back_request() -> bool {

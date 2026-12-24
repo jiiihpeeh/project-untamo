@@ -672,12 +672,14 @@ fn merge_web_colors(colors: UserColors) -> UserColors {
 
 thread_local! {
     static ACTION_SOCKET: RefCell<Option<WebSocket>> = const { RefCell::new(None) };
+    static ACTION_SOCKET_GENERATION: Cell<u64> = const { Cell::new(0) };
     static AUDIO: RefCell<Option<HtmlAudioElement>> = const { RefCell::new(None) };
     static REFRESHING: RefCell<bool> = const { RefCell::new(false) };
     static ACTION_JSON_FALLBACK: RefCell<bool> = const { RefCell::new(false) };
     static BACKGROUND_REFRESHING: Cell<bool> = const { Cell::new(false) };
     static LAST_BACKGROUND_REFRESH_MS: Cell<i64> = const { Cell::new(0) };
     static LAST_SESSION_RETRY_MS: Cell<i64> = const { Cell::new(0) };
+    static LAST_REFRESH_ATTEMPT_MS: Cell<i64> = const { Cell::new(0) };
     static LAST_RUNG_DUE: RefCell<HashMap<String, i64>> = RefCell::new(HashMap::new());
 }
 
@@ -693,6 +695,71 @@ fn mark_rung(alarm_id: &str, due_ms: i64) {
 
 fn clear_rung_history() {
     LAST_RUNG_DUE.with(|last| last.borrow_mut().clear());
+}
+
+fn clear_session_fields(data: &mut AppData) {
+    data.state.user = UserInfo::default();
+    data.state.token.clear();
+    data.state.ws_token.clear();
+    data.state.ws_pair.clear();
+    data.state.signed_in = -1;
+    data.state.expire = -1;
+    data.state.token_time = -1;
+    data.state.alarms.clear();
+    data.state.devices.clear();
+    data.state.timers.clear();
+    data.stopwatch.reset();
+    data.timer_editor = TimerEditorState::default();
+    data.state.viewable_devices.clear();
+    data.state.current_device = None;
+    data.session_status = SessionStatus::NotValid;
+    data.admin_token.clear();
+    data.admin_expire = 0;
+    data.admin_users.clear();
+    data.owner_config = None;
+    data.audio_tracks.clear();
+    data.ringing_alarm = None;
+    data.finished_timers.clear();
+    data.state.web_colors = default_web_colors();
+    data.web_push_state = WebPushState::Unknown;
+}
+
+fn validate_server_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err("Server address is empty".to_owned());
+    }
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("Server address must start with http:// or https://".to_owned());
+    }
+    if trimmed.chars().any(|character| {
+        character.is_whitespace()
+            || character.is_control()
+            || matches!(character, '"' | '\'' | '\\')
+    }) {
+        return Err("Server address contains invalid characters".to_owned());
+    }
+    let Some((_, rest)) = trimmed.split_once("://") else {
+        return Err("Invalid server address".to_owned());
+    };
+    let host = rest.split('/').next().unwrap_or_default();
+    if host.is_empty() || host.starts_with(':') {
+        return Err("Server address has no host".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn route_requires_session(route: Route) -> bool {
+    matches!(
+        route,
+        Route::Welcome
+            | Route::Alarms
+            | Route::Stopwatch
+            | Route::Timers
+            | Route::Admin
+            | Route::Owner
+            | Route::PlayAlarm
+    )
 }
 
 fn service_worker_container() -> Option<web_sys::ServiceWorkerContainer> {
@@ -933,6 +1000,22 @@ mod wasm_tests {
     }
 
     #[wasm_bindgen_test]
+    fn validates_server_urls_and_guards_authenticated_routes() {
+        assert_eq!(
+            validate_server_url(" https://untamo.example/ ").unwrap(),
+            "https://untamo.example"
+        );
+        assert!(validate_server_url("").is_err());
+        assert!(validate_server_url("ftp://untamo.example").is_err());
+        assert!(validate_server_url("https://untamo.example/\"bad").is_err());
+        assert!(validate_server_url("http://").is_err());
+        assert!(route_requires_session(Route::Alarms));
+        assert!(route_requires_session(Route::PlayAlarm));
+        assert!(!route_requires_session(Route::Login));
+        assert!(!route_requires_session(Route::Register));
+    }
+
+    #[wasm_bindgen_test]
     async fn audio_cache_roundtrips_in_indexeddb() {
         let _ = audio_db_clear().await;
         assert!(cached_audio_bytes("wasm-test-tune").await.is_none());
@@ -1044,12 +1127,24 @@ impl Store {
                             .and_then(|value| value.as_string());
                         if kind.as_deref() == Some("untamo-push-sync") {
                             listener_store.background_refresh_force();
+                        } else if kind.as_deref() == Some("untamo-push-subscription-change") {
+                            listener_store.check_web_push_status();
                         }
                     },
                 );
                 let _ = container
                     .add_event_listener_with_callback("message", listener.as_ref().unchecked_ref());
                 listener.forget();
+                let controller_store = *self;
+                let controller_change = Closure::<dyn FnMut()>::new(move || {
+                    controller_store.update_web_push_auth();
+                    controller_store.check_web_push_status();
+                });
+                let _ = container.add_event_listener_with_callback(
+                    "controllerchange",
+                    controller_change.as_ref().unchecked_ref(),
+                );
+                controller_change.forget();
             }
             for event_name in ["online", "focus"] {
                 let refresh_store = *self;
@@ -1152,7 +1247,7 @@ impl Store {
         }
         self.route.set(route);
         if let Some(window) = window() {
-            let _ = window.scroll_to_with_x_and_y(0.0, 0.0);
+            window.scroll_to_with_x_and_y(0.0, 0.0);
         }
     }
 
@@ -1214,10 +1309,27 @@ impl Store {
             .update(|data| data.toasts.retain(|toast| toast.id != id));
     }
 
-    pub fn set_address(&self, address: String) {
-        let address = address.trim().trim_end_matches('/').to_owned();
-        let ws = websocket_base(&address);
+    fn reset_account_state(&self) {
+        self.disconnect_action_socket();
         ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
+        clear_rung_history();
+        worker_message("untamo-signout", None, None);
+        stop_audio();
+        spawn_local(async {
+            let _ = audio_db_clear().await;
+        });
+        self.data.update(clear_session_fields);
+        persist(*self);
+    }
+
+    fn apply_server_address(&self, address: String) -> Result<(), String> {
+        let address = validate_server_url(&address)?;
+        let current = self.data.with_untracked(|data| data.state.address.clone());
+        if current == address {
+            return Ok(());
+        }
+        self.reset_account_state();
+        let ws = websocket_base(&address);
         self.data.update(|data| {
             data.state.address = address.clone();
             data.state.ws_address = ws.clone();
@@ -1226,18 +1338,79 @@ impl Store {
         });
         persist(*self);
         self.update_web_push_auth();
+        if route_requires_session(self.route.get_untracked()) {
+            self.navigate(Route::Login);
+        }
+        Ok(())
+    }
+
+    pub fn set_address(&self, address: String) -> bool {
+        match self.apply_server_address(address) {
+            Ok(()) => true,
+            Err(error) => {
+                self.toast(ToastKind::Error, "Server", error);
+                false
+            }
+        }
+    }
+
+    fn prefetch_alarm_audio(&self) {
+        let tunes: Vec<String> = self.data.with_untracked(|data| {
+            data.state
+                .alarms
+                .iter()
+                .filter(|alarm| alarm.active)
+                .map(|alarm| alarm.tune.clone())
+                .collect()
+        });
+        if tunes.is_empty() || self.data.with_untracked(|data| data.state.token.is_empty()) {
+            return;
+        }
+        let store = *self;
+        spawn_local(async move {
+            let client = store.client();
+            let mut seen = std::collections::HashSet::new();
+            for tune in tunes {
+                if tune.is_empty() || !seen.insert(tune.clone()) {
+                    continue;
+                }
+                let _ = load_audio_bytes(&client, &tune).await;
+            }
+        });
     }
 
     pub fn update_state(&self, update: UpdateResponse) {
         let previous_devices_empty = self
             .data
             .with_untracked(|data| data.state.devices.is_empty());
+        let local_timers = self.data.with_untracked(|data| data.state.timers.clone());
+        let mut retry_timers = Vec::new();
         self.data.update(|data| {
             data.state.user = update.user;
             let local_alarms = std::mem::take(&mut data.state.alarms);
             data.state.alarms = merge_server_alarms(local_alarms, update.alarms).alarms;
             data.state.devices = update.devices;
-            data.state.timers = update.timers;
+            data.state.timers = update
+                .timers
+                .into_iter()
+                .map(|server_timer| {
+                    if let Some(local) = local_timers
+                        .iter()
+                        .find(|timer| timer.id == server_timer.id)
+                        && local.is_countdown()
+                        && !local.running
+                        && local.ends_at == 0
+                        && local.remaining_ms == 0
+                        && server_timer.running
+                        && local.updated > server_timer.updated
+                    {
+                        retry_timers.push(local.clone());
+                        local.clone()
+                    } else {
+                        server_timer
+                    }
+                })
+                .collect();
             if previous_devices_empty {
                 data.state.viewable_devices =
                     data.state.devices.iter().map(|d| d.id.clone()).collect();
@@ -1253,6 +1426,10 @@ impl Store {
                 .init_devices(data.state.current_device.as_deref());
         });
         persist(*self);
+        self.prefetch_alarm_audio();
+        for timer in retry_timers {
+            self.update_timer(timer);
+        }
     }
 
     pub async fn refresh_data(&self) {
@@ -1416,6 +1593,15 @@ impl Store {
         ) {
             return;
         }
+        if store
+            .data
+            .with_untracked(|data| data.state.token.is_empty())
+        {
+            store
+                .data
+                .update(|data| data.web_push_state = WebPushState::Unknown);
+            return;
+        }
         spawn_local(async move {
             if !web_push_supported() {
                 store
@@ -1466,15 +1652,29 @@ impl Store {
                 return;
             };
             let has_subscription = !existing.is_null() && !existing.is_undefined();
-            store.data.update(|data| {
-                data.web_push_state = if has_subscription {
-                    WebPushState::On
-                } else {
-                    WebPushState::Off
-                };
-            });
-            if has_subscription {
-                store.update_web_push_auth();
+            if !has_subscription {
+                store
+                    .data
+                    .update(|data| data.web_push_state = WebPushState::Off);
+                return;
+            }
+            store.update_web_push_auth();
+            match register_existing_push_subscription(store, existing).await {
+                Ok(()) => {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::On);
+                }
+                Err(WebPushEnableError::Unavailable) => {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unavailable);
+                }
+                Err(WebPushEnableError::Message(message)) => {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Error(message));
+                }
             }
         });
     }
@@ -1492,8 +1692,15 @@ impl Store {
         store
             .data
             .update(|data| data.web_push_state = WebPushState::Enabling);
+        let permission_promise = if web_push_supported()
+            && web_sys::Notification::permission() == web_sys::NotificationPermission::Default
+        {
+            web_sys::Notification::request_permission().ok()
+        } else {
+            None
+        };
         spawn_local(async move {
-            match enable_web_push_async(store).await {
+            match enable_web_push_async(store, permission_promise).await {
                 Ok(()) => {
                     store
                         .data
@@ -1570,38 +1777,7 @@ impl Store {
     }
 
     pub fn clear_session(&self) {
-        self.disconnect_action_socket();
-        ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
-        clear_rung_history();
-        worker_message("untamo-signout", None, None);
-        spawn_local(async {
-            let _ = audio_db_clear().await;
-        });
-        self.data.update(|data| {
-            data.state.user = UserInfo::default();
-            data.state.token.clear();
-            data.state.ws_token.clear();
-            data.state.ws_pair.clear();
-            data.state.signed_in = -1;
-            data.state.expire = -1;
-            data.state.token_time = -1;
-            data.state.alarms.clear();
-            data.state.devices.clear();
-            data.state.timers.clear();
-            data.stopwatch.reset();
-            data.timer_editor = TimerEditorState::default();
-            data.state.viewable_devices.clear();
-            data.state.current_device = None;
-            data.session_status = SessionStatus::NotValid;
-            data.admin_token.clear();
-            data.admin_expire = 0;
-            data.admin_users.clear();
-            data.audio_tracks.clear();
-            data.ringing_alarm = None;
-            data.finished_timers.clear();
-        });
-        stop_audio();
-        persist(*self);
+        self.reset_account_state();
     }
 
     pub fn login(&self, email: String, password: String) {
@@ -1614,6 +1790,7 @@ impl Store {
             let client = store.client();
             match client.login(&email, &password).await {
                 Ok(response) => {
+                    store.reset_account_state();
                     let now = now_ms();
                     store.data.update(|data| {
                         data.state.user = UserInfo {
@@ -1656,6 +1833,7 @@ impl Store {
                     });
                     store.connect_action_socket();
                     store.update_web_push_auth();
+                    store.check_web_push_status();
                 }
                 Err(_) => {
                     store
@@ -1671,16 +1849,27 @@ impl Store {
         let token = token.trim().to_owned();
         let store = *self;
         spawn_local(async move {
-            if !server.is_empty() {
-                store.set_address(server.clone());
-            }
-            let base = if server.is_empty() {
+            let requested_server = server.trim().trim_end_matches('/').to_owned();
+            let base = if requested_server.is_empty() {
                 store.data.with_untracked(|data| data.state.address.clone())
             } else {
-                server
+                match validate_server_url(&requested_server) {
+                    Ok(address) => address,
+                    Err(error) => {
+                        store.toast(ToastKind::Error, "QR Login", error);
+                        return;
+                    }
+                }
             };
             match WebClient::new(&base).qr_login(&token).await {
                 Ok(response) => {
+                    if !requested_server.is_empty()
+                        && let Err(error) = store.apply_server_address(base)
+                    {
+                        store.toast(ToastKind::Error, "QR Login", error);
+                        return;
+                    }
+                    store.reset_account_state();
                     let now = now_ms();
                     store.data.update(|data| {
                         data.state.user = response.user_info();
@@ -1715,6 +1904,7 @@ impl Store {
                     });
                     store.connect_action_socket();
                     store.update_web_push_auth();
+                    store.check_web_push_status();
                 }
                 Err(error) => {
                     store.toast(ToastKind::Error, "QR Login", error.message);
@@ -1744,19 +1934,15 @@ impl Store {
                 let _ = storage.remove_item("ui-theme");
             }
             store.data.update(|data| {
-                let fingerprint = data.state.fingerprint.clone();
                 let address = data.state.address.clone();
+                clear_session_fields(data);
+                let fingerprint = data.state.fingerprint.clone();
                 data.state = WebState::default();
-                data.stopwatch.reset();
-                data.timer_editor = TimerEditorState::default();
                 data.state.fingerprint = fingerprint;
                 data.state.address = address.clone();
                 data.state.ws_address = websocket_base(&address);
                 data.state.ws_action = format!("{}/action", data.state.ws_address);
                 data.state.ws_register = format!("{}/register-check", data.state.ws_address);
-                data.session_status = SessionStatus::NotValid;
-                data.ringing_alarm = None;
-                data.finished_timers.clear();
             });
             store.modal.set(None);
             store.disconnect_action_socket();
@@ -2273,6 +2459,7 @@ impl Store {
                 }
             }
             persist(store);
+            store.prefetch_alarm_audio();
             store.close_modal();
         });
     }
@@ -2511,7 +2698,20 @@ impl Store {
                 alarm.fingerprint = store
                     .data
                     .with_untracked(|data| data.state.fingerprint.clone());
-                if !alarm.id.ends_with("OFFLINE") {
+                if alarm.id.ends_with("OFFLINE") {
+                    alarm.offline = true;
+                    store.data.update(|data| {
+                        if let Some(existing) = data
+                            .state
+                            .alarms
+                            .iter_mut()
+                            .find(|item| item.id == alarm.id)
+                        {
+                            *existing = alarm.clone();
+                        }
+                    });
+                    persist(store);
+                } else {
                     match store.client().update_alarm(&alarm).await {
                         Ok(saved) => {
                             store.data.update(|data| {
@@ -2652,6 +2852,7 @@ impl Store {
 
     fn connect_action_socket(&self) {
         self.disconnect_action_socket();
+        let generation = ACTION_SOCKET_GENERATION.get();
         let (base, ws_token, ws_pair, token) = self.data.with_untracked(|data| {
             (
                 data.state.address.clone(),
@@ -2682,6 +2883,9 @@ impl Store {
         let pair = ws_pair.clone();
         let opened_open = opened.clone();
         let on_open = Closure::<dyn FnMut()>::new(move || {
+            if ACTION_SOCKET_GENERATION.get() != generation {
+                return;
+            }
             opened_open.set(true);
             let use_cbor = ws_open.protocol() == CBOR_WS_SUBPROTOCOL;
             if cfg!(debug_assertions) {
@@ -2701,6 +2905,9 @@ impl Store {
             let ws_send = ws_open.clone();
             let pair = pair.clone();
             Timeout::new(1000, move || {
+                if ACTION_SOCKET_GENERATION.get() != generation {
+                    return;
+                }
                 if cfg!(debug_assertions) {
                     web_sys::console::log_1(
                         &format!("[wire] WS /action send=pair bytes={}", pair.len()).into(),
@@ -2716,6 +2923,9 @@ impl Store {
 
         let ws_msg = ws.clone();
         let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+            if ACTION_SOCKET_GENERATION.get() != generation {
+                return;
+            }
             let data = event.data();
             let envelope = if let Some(text) = data.as_string() {
                 if cfg!(debug_assertions) {
@@ -2766,6 +2976,9 @@ impl Store {
         let opened_close = opened.clone();
         let on_close = Closure::<dyn FnMut()>::new(move || {
             let _ = ws_close;
+            if ACTION_SOCKET_GENERATION.get() != generation {
+                return;
+            }
             ACTION_SOCKET.with(|slot| {
                 *slot.borrow_mut() = None;
             });
@@ -2786,9 +2999,10 @@ impl Store {
                     ));
                 }
                 Timeout::new(100, move || {
-                    if !store_close
-                        .data
-                        .with_untracked(|data| data.state.token.is_empty())
+                    if ACTION_SOCKET_GENERATION.get() == generation
+                        && !store_close
+                            .data
+                            .with_untracked(|data| data.state.token.is_empty())
                     {
                         store_close.connect_action_socket();
                     }
@@ -2797,9 +3011,10 @@ impl Store {
                 return;
             }
             Timeout::new(15000, move || {
-                if !store_close
-                    .data
-                    .with_untracked(|data| data.state.token.is_empty())
+                if ACTION_SOCKET_GENERATION.get() == generation
+                    && !store_close
+                        .data
+                        .with_untracked(|data| data.state.token.is_empty())
                 {
                     store_close.connect_action_socket();
                 }
@@ -2822,6 +3037,7 @@ impl Store {
     }
 
     fn disconnect_action_socket(&self) {
+        ACTION_SOCKET_GENERATION.set(ACTION_SOCKET_GENERATION.get().wrapping_add(1));
         ACTION_SOCKET.with(|slot| {
             if let Some(ws) = slot.borrow_mut().take() {
                 let _ = ws.close();
@@ -3217,7 +3433,7 @@ impl Store {
                 && !data.state.token.is_empty()
                 && data.state.token_time > 0
                 && now - data.state.token_time >= 2 * 60 * 60 * 1000
-        });
+        }) && now - LAST_REFRESH_ATTEMPT_MS.with(|last| last.get()) >= 60_000;
         if needs_refresh {
             self.refresh_session(false);
         }
@@ -3241,7 +3457,6 @@ impl Store {
         }) {
             let now = now_ms();
             if now - LAST_SESSION_RETRY_MS.with(|last| last.get()) >= 30_000 {
-                LAST_SESSION_RETRY_MS.with(|last| last.set(now));
                 self.background_refresh_now();
             }
         }
@@ -3262,7 +3477,7 @@ impl Store {
             data.state
                 .alarms
                 .iter()
-                .filter(|alarm| alarm.active && !alarm.id.ends_with("OFFLINE"))
+                .filter(|alarm| alarm.active)
                 .filter(|alarm| {
                     if let Some(current) = current {
                         alarm.devices.contains(&current.to_owned())
@@ -3288,6 +3503,12 @@ impl Store {
                 let bytes = load_audio_bytes(&client, &tune).await;
                 if !bytes.is_empty() {
                     play_audio(&bytes, volume);
+                } else {
+                    store.toast(
+                        ToastKind::Error,
+                        "Alarm audio",
+                        "Alarm sound is not available offline",
+                    );
                 }
             });
         }
@@ -3332,6 +3553,7 @@ impl Store {
             return;
         }
         REFRESHING.with(|flag| *flag.borrow_mut() = true);
+        LAST_REFRESH_ATTEMPT_MS.with(|last| last.set(now_ms()));
         let store = *self;
         spawn_local(async move {
             let result = store.client().refresh_token().await;
@@ -3448,12 +3670,64 @@ impl From<String> for WebPushEnableError {
     }
 }
 
-async fn enable_web_push_async(store: Store) -> Result<(), WebPushEnableError> {
+fn push_subscription_request(
+    subscription: &web_sys::PushSubscription,
+) -> Result<PushSubscriptionRequest, WebPushEnableError> {
+    let endpoint = subscription.endpoint();
+    if endpoint.is_empty() {
+        return Err("Browser returned an empty push endpoint".to_owned().into());
+    }
+    Ok(PushSubscriptionRequest {
+        provider: "webpush".to_owned(),
+        transport: "webpush".to_owned(),
+        endpoint,
+        uaid: String::new(),
+        channel_id: String::new(),
+    })
+}
+
+async fn register_existing_push_subscription(
+    store: Store,
+    existing: JsValue,
+) -> Result<(), WebPushEnableError> {
+    let client = store.client();
+    if client.token.is_empty() {
+        return Err("Not signed in".to_owned().into());
+    }
+    let config = client.push_config().await.map_err(|error| error.message)?;
+    if !config.enabled {
+        return Err(WebPushEnableError::Unavailable);
+    }
+    let subscription = existing
+        .dyn_into::<web_sys::PushSubscription>()
+        .map_err(|_| "Browser returned an invalid push subscription".to_owned())?;
+    let request = push_subscription_request(&subscription)?;
+    client
+        .register_push_subscription(&request)
+        .await
+        .map_err(|error| error.message)?;
+    Ok(())
+}
+
+async fn enable_web_push_async(
+    store: Store,
+    permission_promise: Option<js_sys::Promise>,
+) -> Result<(), WebPushEnableError> {
     use base64::Engine as _;
 
     if !web_push_supported() {
         return Err("Push is not supported in this browser".to_owned().into());
     }
+    if let Some(promise) = permission_promise {
+        JsFuture::from(promise)
+            .await
+            .map_err(|error| crate::api::js_error(&error))?;
+    }
+    let permission = web_sys::Notification::permission();
+    if permission != web_sys::NotificationPermission::Granted {
+        return Err("Notification permission was denied".to_owned().into());
+    }
+
     let client = store.client();
     let config = client.push_config().await.map_err(|error| error.message)?;
     if !config.enabled {
@@ -3462,19 +3736,6 @@ async fn enable_web_push_async(store: Store) -> Result<(), WebPushEnableError> {
     let Some(vapid_public_key) = config.vapid_public_key else {
         return Err("Server push has no VAPID public key".to_owned().into());
     };
-
-    let mut permission = web_sys::Notification::permission();
-    if permission == web_sys::NotificationPermission::Default {
-        let promise = web_sys::Notification::request_permission()
-            .map_err(|error| crate::api::js_error(&error))?;
-        JsFuture::from(promise)
-            .await
-            .map_err(|error| crate::api::js_error(&error))?;
-        permission = web_sys::Notification::permission();
-    }
-    if permission != web_sys::NotificationPermission::Granted {
-        return Err("Notification permission was denied".to_owned().into());
-    }
 
     let container =
         service_worker_container().ok_or_else(|| "Service workers are unavailable".to_owned())?;
@@ -3518,17 +3779,7 @@ async fn enable_web_push_async(store: Store) -> Result<(), WebPushEnableError> {
             .dyn_into::<web_sys::PushSubscription>()
             .map_err(|_| "Browser returned an invalid push subscription".to_owned())?
     };
-    let endpoint = subscription.endpoint();
-    if endpoint.is_empty() {
-        return Err("Browser returned an empty push endpoint".to_owned().into());
-    }
-    let request = PushSubscriptionRequest {
-        provider: "webpush".to_owned(),
-        transport: "webpush".to_owned(),
-        endpoint,
-        uaid: String::new(),
-        channel_id: String::new(),
-    };
+    let request = push_subscription_request(&subscription)?;
     client
         .register_push_subscription(&request)
         .await
@@ -3647,8 +3898,27 @@ pub fn init_browser_navigation(store: Store) {
             let path = window()
                 .and_then(|w| w.location().pathname().ok())
                 .unwrap_or_default();
-            store.route.set(Route::from_path(&path));
+            let requested = Route::from_path(&path);
+            let token_empty = store
+                .data
+                .with_untracked(|data| data.state.token.is_empty());
+            let guarded = if token_empty && route_requires_session(requested) {
+                Route::Login
+            } else {
+                requested
+            };
+            store.modal.set(None);
             store.alarm_pop_open.set(false);
+            if guarded != requested
+                && let Some(window) = window()
+                && let Ok(history) = window.history()
+            {
+                let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(guarded.path()));
+            }
+            store.route.set(guarded);
+            if let Some(window) = window() {
+                window.scroll_to_with_x_and_y(0.0, 0.0);
+            }
         });
         let _ = win.add_event_listener_with_callback("popstate", callback.as_ref().unchecked_ref());
         callback.forget();

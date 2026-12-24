@@ -265,8 +265,9 @@ storage is a good start, not a security review.
   Residual risks are tracked in
   [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md).
 - [x] Re-test fixes and record the reviewed commit/version.
-  Backend suite (18 `untamo`, 9 push, 4 CBOR, 3 compression, 21 unit tests) and
-  clippy pass; re-test physical-device Keystore path during Android validation.
+  Backend suite (24 `untamo`, 9 push, 4 CBOR, 3 compression, 24 unit tests, plus
+  edit-user rate-limit coverage) and clippy pass; re-test physical-device
+  Keystore path during Android validation.
 
 **Acceptance:** threat model reviewed; no unresolved high/critical findings; authz
 and abuse controls covered by automated negative tests. `TODO.md` records earlier

@@ -47,7 +47,7 @@ Additional parity added in the follow-up pass:
 - QR pairing now renders a real QR code SVG data URL from
   `/api/qr-token` (auto-refreshed every 15 s); QR login supports camera scanning
   via the browser `BarcodeDetector` API when available (getUserMedia preview,
-  automatic submit) with manual token/payload entry fallback.
+  automatic submit) with debug-only manual token/payload entry fallback.
 - Emoji picker backed by `/assets/emoji-data.cbor` (preferred, generated from
   `emoji-data.json` and served as `application/cbor`) with automatic JSON
   fallback to `/assets/emoji-data.json`; search + insertion in alarm messages
@@ -85,9 +85,9 @@ Additional parity added in the follow-up pass:
 - Release WASM size optimization: `opt-level = "z"`, fat LTO,
   `codegen-units = 1`, `panic = "abort"`, `wasm-bindgen` name/producer stripping
   and `wasm-opt -Oz --strip-debug --strip-producers --strip-target-features
-  --converge` reduced `untamo_web_bg.wasm` from ~7.6 MB to ~1.53 MB. Release
+  --converge` reduced `untamo_web_bg.wasm` from ~7.6 MB to ~1.93 MB raw. Release
   builds also emit precompressed Brotli sidecars (`brotli -q 11 -w 24`) for
-  WASM (~420 KB), minified JS (~6.4 KB; ~25 KB raw), CSS (~12 KB), CBOR emoji data (~62 KB), HTML
+  WASM (~517 KB), minified JS (~7.3 KB; ~30 KB raw), CSS (~12 KB), CBOR emoji data (~62 KB), HTML
   and SVGs; the backend serves them with `Content-Encoding: br` when
   `Accept-Encoding` permits and falls back to raw files otherwise. The emoji
   CBOR asset also gets an extreme zstd sidecar (`zstd --ultra -22 --no-check`,
@@ -98,8 +98,8 @@ Additional parity added in the follow-up pass:
 Remaining work / follow-up:
 - Audio cache still uses localStorage rather than IndexedDB/localforage; revisit
   if larger tune sets are added.
-- Camera QR scanning relies on `BarcodeDetector` (Chrome/Android); browsers
-  without it show the manual payload fallback message.
+- Camera QR scanning relies on `BarcodeDetector` (Chrome/Android); release
+  builds show a browser-capability message without manual payload entry.
 - Full reference screenshot comparison and retire `old_experiments/front/`
   after signoff.
 - A scripted CBOR/JSON E2E matrix remains to be expanded/added to CI; the

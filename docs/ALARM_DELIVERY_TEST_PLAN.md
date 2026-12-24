@@ -191,12 +191,12 @@ CI already runs these suites in `.github/workflows/ci.yml`.
 
 ## Last automated verification (2026-12-24)
 
-- `core`: `cargo test --offline` — 79 unit tests and 8 CBOR/WS transport tests
+- `core`: `cargo test --offline` — 83 unit tests and 8 CBOR/WS transport tests
   passed; the live-backend test remained ignored as designed.
-- `native-gui`: `cargo test --offline` — 134 tests passed (including snapshots,
+- `native-gui`: `cargo test --offline` — 139 tests passed (including snapshots,
   scheduler/watcher catch-up, DST/due-window bridge tests, log rotation,
   offline/401 refresh handling, and stale-occurrence validation).
-- `web`: wasm tests under headless Firefox — 5 passed, including the late
+- `web`: wasm tests under headless Firefox — 6 passed, including the late
   recurring-alarm catch-up regression.
 - Android compile checks: `cargo ndk -t x86_64 -P 26 check --offline --locked --lib`
   and `./gradlew compileDebugKotlin` passed. No physical-device validation was

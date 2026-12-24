@@ -150,6 +150,30 @@ pub fn apply_alarm_action_to_state(
 /// updates the persisted snapshot immediately and then best-effort PUTs the
 /// alarm to the server (marking it offline on failure, mirroring the in-app
 /// silent update path).
+/// Applies a notification Snooze/Stop action to the persisted snapshot without
+/// waiting for network I/O. The alarm is marked offline so the next baseline
+/// sync flushes it to the server.
+pub fn apply_alarm_notification_action_local(
+    state_path: &Path,
+    action: AlarmActionKind,
+    alarm_id: &str,
+) -> AlarmActionOutcome {
+    let now_ms = chrono::Local::now().timestamp_millis();
+    let mut snapshot = load_state(state_path);
+    let Some(alarm) = apply_alarm_action_to_state(&mut snapshot, action, alarm_id, now_ms) else {
+        return AlarmActionOutcome::NotFound;
+    };
+    if let Some(existing) = snapshot.alarms.iter_mut().find(|item| item.id == alarm.id) {
+        existing.offline = true;
+    }
+    if let Err(error) = save_state(state_path, &snapshot) {
+        return AlarmActionOutcome::Error {
+            message: format!("Failed to save state: {error}"),
+        };
+    }
+    AlarmActionOutcome::Updated { offline: true }
+}
+
 pub async fn apply_alarm_notification_action(
     state_path: &Path,
     action: AlarmActionKind,
@@ -356,31 +380,42 @@ struct SyncReport {
 enum SyncFailure {
     NoSession,
     Unauthorized,
+    SessionChanged,
     Error { message: String, retryable: bool },
 }
 
 fn clear_session_for_sync(state_path: &Path, used_token: &str) -> SyncFailure {
     let mut latest = load_state(state_path);
-    if latest.token == used_token {
-        let pending_discarded = latest.alarms.iter().filter(|alarm| alarm.offline).count();
-        latest.clear_session();
-        if pending_discarded > 0 {
-            tracing::info!(
-                target: "untamo_reliability",
-                event = "sync_session_expired",
-                outcome = "pending_offline_changes_discarded",
-                pending_discarded,
-                "session expired during queued sync; pending offline changes discarded"
-            );
-        }
-        if let Err(error) = save_state(state_path, &latest) {
-            return SyncFailure::Error {
-                message: format!("Failed to save state: {error}"),
-                retryable: false,
-            };
-        }
+    if latest.token != used_token {
+        return SyncFailure::SessionChanged;
+    }
+    let pending_discarded = latest.alarms.iter().filter(|alarm| alarm.offline).count();
+    latest.clear_session();
+    if pending_discarded > 0 {
+        tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_session_expired",
+            outcome = "pending_offline_changes_discarded",
+            pending_discarded,
+            "session expired during queued sync; pending offline changes discarded"
+        );
+    }
+    if let Err(error) = save_state(state_path, &latest) {
+        return SyncFailure::Error {
+            message: format!("Failed to save state: {error}"),
+            retryable: false,
+        };
     }
     SyncFailure::Unauthorized
+}
+
+fn error_is_retryable(error: &crate::api::ApiError) -> bool {
+    match error.status {
+        None => true,
+        Some(408 | 429) => true,
+        Some(status) if status >= 500 => true,
+        Some(_) => false,
+    }
 }
 
 async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
@@ -418,13 +453,11 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
         return Err(SyncFailure::NoSession);
     }
     if next.token != snapshot.token {
-        return Err(SyncFailure::Error {
-            message: "Session changed during sync".to_owned(),
-            retryable: true,
-        });
+        return Err(SyncFailure::SessionChanged);
     }
 
     let local_alarms = std::mem::take(&mut next.alarms);
+    let local_timers = std::mem::take(&mut next.timers);
     let UpdateResponse {
         user,
         alarms: server_alarms,
@@ -460,6 +493,26 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
         colors,
     );
     next.alarms = merged.alarms;
+    next.timers = next
+        .timers
+        .into_iter()
+        .map(|server_timer| {
+            if let Some(local) = local_timers
+                .iter()
+                .find(|timer| timer.id == server_timer.id)
+                && local.is_countdown()
+                && !local.running
+                && local.ends_at == 0
+                && local.remaining_ms == 0
+                && server_timer.running
+                && local.updated > server_timer.updated
+            {
+                local.clone()
+            } else {
+                server_timer
+            }
+        })
+        .collect();
     next.last_sync_ms = chrono::Local::now().timestamp_millis();
     if let Err(error) = save_state(state_path, &next) {
         return Err(SyncFailure::Error {
@@ -496,6 +549,12 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
             Err(error) if error.is_unauthorized() => {
                 return Err(clear_session_for_sync(state_path, &snapshot.token));
             }
+            Err(error) if !error_is_retryable(&error) => {
+                return Err(SyncFailure::Error {
+                    message: error.message,
+                    retryable: false,
+                });
+            }
             Err(_) => pending += 1,
         }
     }
@@ -530,6 +589,12 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
             }
             Err(error) if error.is_unauthorized() => {
                 return Err(clear_session_for_sync(state_path, &snapshot.token));
+            }
+            Err(error) if !error_is_retryable(&error) => {
+                return Err(SyncFailure::Error {
+                    message: error.message,
+                    retryable: false,
+                });
             }
             Err(_) => pending += 1,
         }
@@ -593,6 +658,10 @@ pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
             web_colors_updated: report.web_colors_updated,
         },
         Err(SyncFailure::NoSession | SyncFailure::Unauthorized) => SyncOutcome::Unauthorized,
+        Err(SyncFailure::SessionChanged) => SyncOutcome::Error {
+            message: "Session changed during sync".to_owned(),
+            retryable: true,
+        },
         Err(SyncFailure::Error { message, retryable }) => SyncOutcome::Error { message, retryable },
     };
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -657,6 +726,10 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
         },
         Err(SyncFailure::NoSession) => BaselineSyncOutcome::NoSession,
         Err(SyncFailure::Unauthorized) => BaselineSyncOutcome::Unauthorized,
+        Err(SyncFailure::SessionChanged) => BaselineSyncOutcome::Error {
+            message: "Session changed during sync".to_owned(),
+            retryable: true,
+        },
         Err(SyncFailure::Error { message, retryable }) => {
             BaselineSyncOutcome::Error { message, retryable }
         }
@@ -1094,6 +1167,80 @@ mod tests {
             "expired-session sync must explicitly discard pending offline edits"
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn unauthorized_sync_after_token_rotation_is_retryable_not_logout() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-sync-session-changed-{}.json",
+            std::process::id()
+        ));
+        let mut pending = alarm("pending", "Pending offline edit");
+        pending.offline = true;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut initial = PersistedState {
+            token: "old-token".to_owned(),
+            alarms: vec![pending],
+            ..Default::default()
+        };
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+        let server_path = path.clone();
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 1024];
+            let _ = socket.read(&mut buffer).await;
+            let mut rotated = load_state(&server_path);
+            rotated.token = "new-token".to_owned();
+            save_state(&server_path, &rotated).unwrap();
+            socket
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"message\":\"Unauthorized\"}",
+                )
+                .await
+                .unwrap();
+        });
+        assert_eq!(
+            sync_from_push(&path).await,
+            SyncOutcome::Error {
+                message: "Session changed during sync".to_owned(),
+                retryable: true,
+            }
+        );
+        server.await.unwrap();
+        let state = load_state(&path);
+        assert_eq!(state.token, "new-token");
+        assert!(
+            state
+                .alarms
+                .iter()
+                .any(|item| item.id == "pending" && item.offline)
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sync_http_error_retryability_classification() {
+        assert!(error_is_retryable(&crate::api::ApiError::network(
+            "offline"
+        )));
+        assert!(error_is_retryable(&crate::api::ApiError::status(
+            503,
+            "unavailable"
+        )));
+        assert!(error_is_retryable(&crate::api::ApiError::status(
+            429,
+            "throttled"
+        )));
+        assert!(!error_is_retryable(&crate::api::ApiError::status(
+            400,
+            "bad request"
+        )));
+        assert!(!error_is_retryable(&crate::api::ApiError::status(
+            404, "missing"
+        )));
     }
 
     #[test]

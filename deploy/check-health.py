@@ -64,16 +64,16 @@ def evaluate(
 
     sync_requests = int(reliability.get("syncRequests", 0))
     sync_failures = int(reliability.get("syncFailures", 0))
+    if sync_failures > thresholds.max_sync_failures:
+        findings.append(
+            f"syncFailures={sync_failures} exceeds {thresholds.max_sync_failures}"
+        )
     if sync_requests >= thresholds.min_sync_requests:
         ratio = sync_failures / sync_requests
         if ratio > thresholds.max_sync_failure_ratio:
             findings.append(
                 f"sync failure ratio {ratio:.2f} exceeds {thresholds.max_sync_failure_ratio:.2f}"
             )
-    elif sync_failures > thresholds.max_sync_failures:
-        findings.append(
-            f"syncFailures={sync_failures} exceeds {thresholds.max_sync_failures}"
-        )
 
     auth_failures = int(reliability.get("authFailures", 0))
     if auth_failures > thresholds.max_auth_failures:

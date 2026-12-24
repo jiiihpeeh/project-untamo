@@ -85,8 +85,8 @@ pub fn AnimatedClock(
         ClockSlot::Nav => NAV_SVG,
         ClockSlot::Alarm => ALARM_SVG,
     };
-    let ring_start = (variant == ClockSlot::Alarm && alarm_time.is_some())
-        .then(random_start_angles);
+    let ring_start =
+        (variant == ClockSlot::Alarm && alarm_time.is_some()).then(random_start_angles);
     let ring_mode = mode.get_untracked() == "ring";
     let initial_style = if live_time {
         let [hour, minute] = local_time_now();
@@ -101,13 +101,14 @@ pub fn AnimatedClock(
     let style = RwSignal::new(initial_style);
 
     if live_time {
-        let _ticker = StoredValue::new_local(gloo_timers::callback::Interval::new(1_000, move || {
-            let [hour, minute] = local_time_now();
-            let next = hands_style(hour, minute);
-            if style.get_untracked() != next {
-                style.set(next);
-            }
-        }));
+        let _ticker =
+            StoredValue::new_local(gloo_timers::callback::Interval::new(1_000, move || {
+                let [hour, minute] = local_time_now();
+                let next = hands_style(hour, minute);
+                if style.get_untracked() != next {
+                    style.set(next);
+                }
+            }));
     } else if variant == ClockSlot::Alarm
         && let Some([hour, minute]) = alarm_time
     {

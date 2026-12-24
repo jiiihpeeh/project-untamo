@@ -6,7 +6,8 @@ After=untamo.service
 Type=oneshot
 User=untamo
 Group=untamo
-Environment=UNTAMO_BACKUP_DIR=/var/backups/untamo
+StateDirectory=untamo/backups
+Environment=UNTAMO_BACKUP_DIR=/var/lib/untamo/backups
 Environment=UNTAMO_BACKUP_KEEP=14
 # Install scheduled-backup.sh, backup.sh, and prune-backups.sh under this path.
 ExecStart=/usr/local/lib/untamo/scheduled-backup.sh /var/lib/untamo/storage/app ${UNTAMO_BACKUP_DIR} ${UNTAMO_BACKUP_KEEP}

@@ -48,7 +48,18 @@ pub fn configure() -> ApplicationBuilder {
                 Ok(PushService::new(autopush))
             });
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            let proxies = config.section::<Untamo>().trusted_proxies.clone();
+            let trusted: Vec<&str> = proxies
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .collect();
+            if !trusted.is_empty()
+                && let Err(error) = middleware.try_trust_proxies(trusted)
+            {
+                tracing::error!(%error, "invalid UNTAMO_TRUSTED_PROXIES; trusting no proxies");
+            }
             middleware.append(crate::http::wire::Negotiate);
         })
         .with_routing(|routing, _| {

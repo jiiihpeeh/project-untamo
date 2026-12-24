@@ -111,7 +111,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         Ok(timer) => timer,
         Err(error) => {
             tracing::error!(%error, "failed to add timer");
-            return message(500, format!("Failed to add timer to db: {error}"));
+            return message(500, "Failed to add timer");
         }
     };
 

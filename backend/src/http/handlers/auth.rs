@@ -525,7 +525,7 @@ pub async fn activation_captcha(store: Inject<CaptchaStore>, request: Request) -
     };
     let token = token.to_owned();
 
-    match find_session(&token, false, false).await {
+    match find_session(&token, true, false).await {
         Ok(Some(_)) => {}
         Ok(None) => return message(401, "Unauthorized"),
         Err(error) => {
@@ -558,7 +558,7 @@ pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> 
         return message(400, "Bad captcha");
     }
 
-    let found = match find_session(&token, false, false).await {
+    let found = match find_session(&token, true, false).await {
         Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "failed to look up session");

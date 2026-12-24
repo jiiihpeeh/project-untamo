@@ -27,7 +27,7 @@ internal object PushScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(WORK_SYNC, ExistingWorkPolicy.KEEP, request)
+            .enqueueUniqueWork(WORK_SYNC, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
 
     fun scheduleKeepalive(context: Context) {
@@ -48,7 +48,7 @@ internal object PushScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(WORK_CLEANUP, ExistingWorkPolicy.KEEP, request)
+            .enqueueUniqueWork(WORK_CLEANUP, ExistingWorkPolicy.REPLACE, request)
     }
 
     fun scheduleTokenRefresh(context: Context, token: String) {

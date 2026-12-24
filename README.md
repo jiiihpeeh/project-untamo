@@ -85,10 +85,10 @@ The web app is a Leptos 0.8 CSR Rust/WASM SPA in `web/`. Build it directly with
 `backend/public/`, and produce the release package under `build-project/`.
 
 Release builds optimize and strip the WASM with `opt-level = "z"`, LTO, and
-`wasm-opt -Oz` (~1.53 MB), minify the wasm-bindgen JS glue (`untamo_web.js`,
-~25 KB) with esbuild (or terser/uglifyjs when available), and emit precompressed
+`wasm-opt -Oz` (~1.93 MB raw), minify the wasm-bindgen JS glue (`untamo_web.js`,
+~30 KB) with the bundled Rust minifier, and emit precompressed
 Brotli sidecars (`brotli -q 11 -w 24`) from the minified assets served with
-`Content-Encoding: br` (~420 KB WASM, ~6.4 KB JS). Emoji CBOR also gets an
+`Content-Encoding: br` (~517 KB WASM, ~7.3 KB JS). Emoji CBOR also gets an
 extreme zstd sidecar (`zstd --ultra -22 --no-check`, ~69 KB) negotiated via
 `Accept-Encoding` when Brotli is not preferred. The web client prefers CBOR
 (`application/cbor` / `untamo.cbor` WebSocket, plus `/assets/emoji-data.cbor`
