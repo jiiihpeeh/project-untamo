@@ -142,31 +142,31 @@ Status values:
 
 | ID | Scenario | Required evidence | Status / current coverage |
 | --- | --- | --- | --- |
-| A01 | Alarm fires foreground, backgrounded, and from killed process | Emulator + physical device log/timing record | **Partial** — emulator evidence in `docs/EGUI_AND_ANDROID_TODO.md`; physical pending |
+| A01 | Alarm fires foreground, backgrounded, and from killed process | Emulator + physical device log/timing record | **Partial** — API 29 emulator background fire logged `alarm_fired` with 8-9 ms lateness, foreground audio service and notification actions; physical pending |
 | A02 | Reboot/time/timezone/package-replaced reschedules alarms | Emulator/broadcast run + physical device run | **Partial** — receivers implemented; physical pending |
 | A03 | Doze and OEM battery restrictions measured | Timestamped physical-device runs | **Manual** |
 | A04 | Start/boot/sync catches up a recent missed occurrence once | Rust bridge tests + emulator + physical run | **Partial** — `catch_up_schedules_recent_missed_occurrence_but_future_mode_does_not`; device pending |
 | A05 | Already-fired occurrence is not rescheduled by later sync | Rust bridge test + device log showing no duplicate | **Partial** — strict-future bridge test and Kotlin fired-occurrence guard; device pending |
 | A06 | Stale alarm broadcast or stale notification Snooze/Stop/launch after edit/delete is rejected | Race/device test | **Partial** — Rust occurrence validation tests plus Kotlin validation of fire/action/launch against snapshot/due; device race test pending |
-| A07 | 15-minute baseline sync flushes offline edits and reschedules | Emulator + physical run with app backgrounded | **Partial** — emulator evidence noted; physical pending |
+| A07 | 15-minute baseline sync flushes offline edits and reschedules | Emulator + physical run with app backgrounded | **Partial** — API 29 emulator WorkManager baseline sync ran `status=ok` and rescheduled exact alarms; offline-queue flush/device background run pending |
 | A08 | Real FCM/autopush wake-up in background, killed, and Doze | Real Firebase/autopush credentials + device timing | **Gap** — no real FCM end-to-end evidence yet |
 | A09 | Exact-alarm permission denied falls back; notification/audio denials remain visible | Manual permission matrix | **Partial** — fallback code exists; physical pending |
-| A10 | Foreground alarm audio, lock-screen/full-screen notification, channel importance | Emulator + physical device run | **Partial** — emulator evidence noted; physical pending |
-| A11 | Keystore state/token encryption and fallback path | Device storage/log verification | **Partial** — Android matrix A11; physical pending |
-| A12 | Local alarm fires with push disabled, network unavailable, and server unreachable | Device runs with Background sync off, airplane mode, and backend stopped | **Partial** — AlarmManager path does not depend on push/network; physical evidence pending |
-| A13 | Alarm modified/disabled/deleted on another device while target offline/background | Device run + stale-intent rejection checks | **Partial** — shared sync/stale-intent tests; physical evidence pending |
+| A10 | Foreground alarm audio, lock-screen/full-screen notification, channel importance | Emulator + physical device run | **Partial** — API 29 emulator audio focus/foreground service, notification channel + Snooze/Stop, and headless Snooze reschedule verified; physical pending |
+| A11 | Keystore state/token encryption and fallback path | Device storage/log verification | **Partial** — API 29 emulator `state.json` token fields stored as Keystore `enc:...` ciphertext; physical fallback pending |
+| A12 | Local alarm fires with push disabled, network unavailable, and server unreachable | Device runs with Background sync off, airplane mode, and backend stopped | **Partial** — API 29 emulator without Play services fired a background AlarmManager alarm; airplane-mode/server-unreachable runs pending |
+| A13 | Alarm modified/disabled/deleted on another device while target offline/background | Device run + stale-intent rejection checks | **Partial** — shared sync/stale-intent tests and API 29 emulator remote-edit reschedule; physical evidence pending |
 
 ### Web
 
 | ID | Scenario | Required evidence | Status / current coverage |
 | --- | --- | --- | --- |
-| W01 | Open tab/PWA rings for daily/weekly/once alarm | Browser run + wasm/shared tests | **Partial** — shared due tests and wasm test; browser ring run pending |
+| W01 | Open tab/PWA rings for daily/weekly/once alarm | Browser run + wasm/shared tests | **Partial** — headless Chrome E2E rings an offline-created alarm from cached state/audio; real-browser/device run pending |
 | W02 | One-second tick landing after target still rings recurring alarm | Automated wasm/core test | **Automated** — `due_window_recovers_late_recurring_alarm_once` |
-| W03 | Dismissing/navigating during catch-up window does not immediately re-ring | Browser run + rung-history unit coverage | **Partial** — rung-history helper tested; browser run pending |
-| W04 | Snooze/catch-up precedence and 5-minute ring | Browser run + core tests | **Partial** — core snooze tests; browser run pending |
+| W03 | Dismissing/navigating during catch-up window does not immediately re-ring | Browser run + rung-history unit coverage | **Partial** — rung-history helper tested and headless E2E verifies offline turn-off persists across reload without re-ring; real-browser run pending |
+| W04 | Snooze/catch-up precedence and 5-minute ring | Browser run + core tests | **Partial** — core snooze tests; browser snooze run pending |
 | W05 | Background tab throttling/suspension behavior recorded | Real browser run with timestamps | **Manual** |
 | W06 | Closed tab/installed app does not ring locally; Web Push only refreshes cache | Browser PWA run with push credentials | **Manual** — limitation documented; push run pending |
-| W07 | Local cached alarm still rings while server is offline | Browser offline run | **Manual** |
+| W07 | Local cached alarm still rings while server is offline | Browser offline run | **Partial** — headless Chrome E2E offline ring + cached WAV audio playback/turn-off/upload passed; real-browser run pending |
 | W08 | Alarm edit/delete/toggle and server update while pending are applied | Browser run | **Manual** |
 | W09 | Notification permission/autoplay restrictions produce a visible fallback | Browser permission run | **Manual** |
 
@@ -197,10 +197,18 @@ CI already runs these suites in `.github/workflows/ci.yml`.
   scheduler/watcher catch-up, DST/due-window bridge tests, log rotation,
   offline/401 refresh handling, and stale-occurrence validation).
 - `web`: wasm tests under headless Firefox — 6 passed, including the late
-  recurring-alarm catch-up regression.
-- Android compile checks: `cargo ndk -t x86_64 -P 26 check --offline --locked --lib`
-  and `./gradlew compileDebugKotlin` passed. No physical-device validation was
-  performed in this pass.
+  recurring-alarm catch-up regression. Browser smoke E2E (headless Chrome)
+  passed in both CBOR and forced-JSON modes, including offline alarm
+  ring/turn-off/upload, admin/owner/profile/auth flows, service-worker offline
+  reload, and 390x844 mobile layout checks.
+- Android compile checks: `cargo ndk -t x86_64 -P 26 check --offline --locked --lib`,
+  `cargo ndk -t x86_64 -P 26 clippy --offline --lib -- -D warnings`, and
+  `./gradlew compileDebugKotlin` passed. AOSP API 29 `x86_64` emulator smoke
+  verified login/device selection, Keystore-encrypted token fields, WorkManager
+  baseline sync, exact background alarm firing, headless Snooze, headless timer
+  completion/reminder/deep link, and remote-edit rescheduling. API 30+/API 35
+  images hung during boot on this host; physical-device validation remains
+  pending.
 
 These results cover the shared logic and compile paths only; the platform
 manual/device rows above remain open until their evidence is recorded.

@@ -57,10 +57,12 @@ Sources: `docs/PARITY.md`, `docs/EGUI_AND_ANDROID_TODO.md`,
       and launched-app logs go beside `state.json` (`scheduler.log`/`app.log`).
 - [ ] Android: verify the always-available 15-minute WorkManager baseline sync
       independent of opt-in push, including offline queue flush and
-      `AlarmManager` rescheduling. Core `sync_baseline` tests pass and the
-      x86_64 debug APK builds/installs, but emulator verification is still
-      pending (the API 35 AVD boots headlessly, while the app launch under
-      SwiftShader wgpu crashed with SIGSEGV in this environment).
+      `AlarmManager` rescheduling. Core `sync_baseline` tests pass; API 29
+      AOSP `x86_64` emulator verified WorkManager baseline sync results,
+      exact `AlarmManager` scheduling, background alarm firing (8-9 ms
+      lateness), headless timer completion/reminder/deep link, and remote-edit
+      rescheduling. API 30+/API 35 images hung during boot on the current host,
+      and offline queue flush plus the API 35 E1 run remain pending.
 
 ## P1 — Push and sync completion
 

@@ -467,11 +467,30 @@ logs, or CI run).
   crates; replaced failing Android SDK setup action with explicit sdkmanager
   setup; release build now includes `arm64-v8a`; deploy CI builds the Docker
   image; dev launcher rejects occupied fixed ports and no longer accepts the
-  misleading `--no-ui` alias.
-- [x] Browser smoke E2E: `web/e2e-smoke.mjs` updated for icon-only timer
-  spinboxes and extended with service-worker assertions (controller active,
-  `/admin/`/API paths absent from shell cache, offline app-shell reload works).
-  Passed against a seeded backend in both default CBOR and forced-JSON modes.
+  misleading `--no-ui` alias; `web/build.sh` now resolves its own path before
+  `cd` so `./web/build.sh` and absolute invocations work.
+- [x] Browser smoke E2E: `web/e2e-smoke.mjs` extended for offline-created
+  alarms (cached WAV playback, turn-off persistence across offline reload,
+  queued creation upload/cleanup on reconnect), profile edit/restore, admin
+  login/user deletion/owner page/admin end-session, password-recovery and
+  resend-activation dialogs, full registration + login/logout, and 390x844
+  mobile layout overflow checks for pages/dialogs. Passed against a seeded
+  backend in both default CBOR and forced-JSON modes.
+- [x] Web mobile CSS fix: global `border-box`, removed the 410px body minimum
+  width, restored alarm-editor max-height under border-box, and refreshed the
+  13 Leptos reference screenshots/manifest after visual review.
+- [x] Android emulator verification (AOSP API 29 `x86_64` emulator): login and
+  device selection, Keystore-encrypted persisted token fields (`enc:...`),
+  WorkManager baseline sync (`sync_result ... status=ok`), exact `AlarmManager`
+  scheduling, background alarm firing (lateness 8-9 ms) with notification
+  Snooze/Stop and foreground audio service, headless notification Snooze
+  rescheduling + server sync, headless timer completion/reminder notification
+  + server update + deep-link to Timers, and remote alarm-edit reschedule.
+  Android wgpu fallback now probes Vulkan adapter limits (allowing
+  noncompliant emulator adapters), prefers Vulkan when usable, and falls back
+  to wgpu's GLES backend when Vulkan reports unusable limits; Android-target
+  clippy and debug APK build verified. API 30/31/35 images hung during boot on
+  this host, so API 35 E1 and physical-device rows remain open.
 - [x] Docs: QR debug-only manual entry, `UNTAMO_SERVER_URL` and trusted proxy
   docs, test counts (`core` 85+8, backend 24 unit + 26 integration incl.
   edit-user rate-limit, native 142, web 6), sync contract cleanup, and release
@@ -491,10 +510,13 @@ logs, or CI run).
 ### Still open after this pass
 
 - [ ] Final visual/mobile/browser review of new UI and offline alarm-ring UX on
-  real browsers/devices.
-- [ ] Physical Android device matrix, production observability pipeline,
-  production/Turso DR drill, TLS proxy/Keystore audit, and release signing remain
-  required for release sign-off.
-- [ ] Confirm CI green after push of the latest changes (the prior pushed commit
-  `2ac45ce` CI run passed; `e637458` only failed the now-fixed native clippy
-  step).
+  real browsers/devices (headless mobile layout checks and refreshed reference
+  screenshots passed).
+- [ ] Android API 35 E1 emulator verification and the physical device matrix
+  (API 29 AOSP emulator smoke passed; API 35 E1 additionally requires resolving
+  the API 35 image boot hang observed on this host).
+- [ ] Production observability pipeline, production/Turso DR drill, TLS
+  proxy/Keystore physical audit, and release signing remain required for
+  release sign-off.
+- [ ] Confirm CI green after pushing the latest changes (CI for pushed commit
+  `a2be3e6` passed).

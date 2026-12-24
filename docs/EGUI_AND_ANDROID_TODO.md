@@ -81,7 +81,7 @@ Date: 2026-12-19
       one-time flush to server with reschedule, and session/logout
       schedule/cancel handling.
 - [x] Android M5 core: backend `.opus` caching on Android; Media3/ExoPlayer foreground `AudioPlaybackService` (`USAGE_ALARM`, audio focus request, wake lock, looping/volume, ongoing playback notification + Stop action, preview/ring crossing JNI) verified decoding Ogg Opus and looping; `AlarmScheduler` + Rust `nativeComputeNextAlarm` exact `setExactAndAllowWhileIdle` scheduling/persistent snapshot, reschedule on state saves/boot/time/timezone/package-replaced; `AlarmReceiver` background firing from a killed process starts foreground alarm audio + high-priority/full-screen notification; alarm deep-link extra routes cold-start and `onNewIntent` directly to PlayAlarm. Verified on API 35 x86_64 emulator including background kill/relaunch and Opus playback.
-- [x] `cargo test --workspace` (54 tests), `cargo clippy --workspace --all-targets`, `cargo fmt --check`; Android x86_64 `cargo ndk check` and debug APK build/install. `eframe` now uses `wgpu_no_default_features` with explicit wgpu Vulkan/Metal/DX12 features; `cargo tree -p untamo-egui -i glow` reports no `glow` dependency.
+- [x] `cargo test --workspace` (54 tests), `cargo clippy --workspace --all-targets`, `cargo fmt --check`; Android x86_64 `cargo ndk check` and debug APK build/install. `eframe` uses `wgpu_no_default_features` with explicit wgpu Vulkan/Metal/DX12 features; the Android target also enables wgpu's `gles` fallback feature (so its transitive `wgpu-hal` GLES support pulls `glow` only for that backend; desktop builds keep no `glow` dependency).
 - [x] Desktop shell integration: Untamo taskbar/window icon, system-tray icon with Show/Hide + Quit menu (Linux StatusNotifierItem via `ksni`; Windows/macOS `tray-icon`), true hide-to-tray (Wayland window closes/destroys its toplevel so it leaves the taskbar/alt-tab; app stays alive in hidden loop and recreates the window on tray Show or alarm), taskbar icon via `untamo.desktop` + hicolor `untamo.png` under `$XDG_DATA_HOME` on Wayland plus direct `xdg_toplevel_icon_v1` (name + 32/128px SHM buffers) for the window frame/taskbar icon, and alarm activation restoring/focusing the window and opening PlayAlarm. Verified under headless labwc native Wayland with wgpu/Vulkan: window launch, desktop-entry/icon install, ksni tray registration, tray Hide (window gone from compositor/taskbar, process alive), tray Show (new window rendered), and hidden-alarm pop-up into PlayAlarm; eframe X11 backend is disabled on Linux.
 - [x] Desktop parity pass: circular ClockWindow time picker, ISO date input,
       AlarmPop, Admin Info popover, desktop OS notifications with type routing,
@@ -163,10 +163,12 @@ sender (disabled unless configured).
   - Explicitly select `Renderer::Wgpu` on desktop and Android.
   - Do **not** enable the `eframe/glow` feature. Do not copy the
     `hello_android` example's glow setup.
-  - Android primary backend is Vulkan (`WGPU_BACKEND=vulkan`), as in the
-    `rust-android-examples/agdk-eframe` pattern. If a device cannot create a
-    Vulkan adapter, diagnose and, only if wgpu supports it there, fall back to
-    wgpu's GLES backend. Never fall back to glow.
+  - Android prefers Vulkan, as in the `rust-android-examples/agdk-eframe`
+    pattern. `run_android` probes Vulkan adapter limits (allowing
+    noncompliant emulator adapters) and falls back to wgpu's GLES backend when
+    Vulkan reports unusable limits (for example `max_buffer_size = 0` on the
+    API 29 emulator); desktop continues to use Vulkan by default. Never use
+    `eframe`'s glow renderer or `egui_glow`.
 - **QR camera scanning:** desktop uses the shared Rust `untamo-egui::qr_camera`
   worker (`camera-rs` V4L2/AVFoundation/Media Foundation + `rqrr` pure-Rust QR
   decoding + egui preview texture). Android uses the Tauri barcode-scanner
@@ -418,8 +420,10 @@ backend/database/migrations/...      # push_subscriptions table + cleanup
   `serde`, `chrono`, `sha2`, `uuid`, `base64`; no eframe/egui dependency.
 - `backend` push sender: `p256`/`ecdsa` + `jsonwebtoken` (or equivalent
   ES256 implementation) for VAPID, existing `reqwest`/`tokio` for delivery.
-- Do **not** add `glow`, `eframe/glow`, or any OpenSSL dependency to the
-  egui workspace (autopush-rs is a separate prebuilt service).
+- Do **not** use `eframe`'s `glow` renderer (`eframe/glow`) or `egui_glow`, or
+  add an OpenSSL dependency to the egui workspace (autopush-rs is a separate
+  prebuilt service). wgpu's Android-only GLES fallback feature may pull the
+  `glow` crate transitively inside `wgpu-hal`; rendering stays on wgpu.
 
 ### Shared data contract
 
@@ -1598,8 +1602,10 @@ cd ../backend && cargo test         # includes push unit/integration tests
 - **Android:** installable APK; login, device/alarm CRUD, settings and WS sync
   work; camera QR login works; audio plays/loops/stops; alarm fires reliably
   from background/killed/screen-off/reboot with task/snooze/turn-off; all
-  required permissions handled; wgpu Vulkan confirmed in logs. `glow` is not
-  present in the dependency graph (`cargo tree -i glow` fails).
+  required permissions handled; wgpu backend logs confirm Vulkan on capable
+  devices and the documented GLES fallback where Vulkan adapter limits are
+  unusable (desktop builds keep no `glow` dependency; Android's wgpu GLES
+  backend transitively uses `glow` inside `wgpu-hal`).
 - **Push (opt-in):** with self-hosted autopush-rs + Firebase configured, an
   Android device that explicitly opts in receives remote alarm/device changes
   while backgrounded/killed, runs headless sync, and reschedules local alarms;

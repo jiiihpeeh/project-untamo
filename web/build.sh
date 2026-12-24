@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 PROFILE="${PROFILE:-debug}"
 if [ "$PROFILE" = "release" ]; then
   cargo build --offline --release --target wasm32-unknown-unknown
@@ -25,7 +26,6 @@ if [ "$PROFILE" = "release" ]; then
     wasm-strip dist/pkg/untamo_web_bg.wasm
   fi
   # Minify the wasm-bindgen JS glue before Brotli sidecars are generated.
-  SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
   JS_GLUE="dist/pkg/untamo_web.js"
   JS_MINIFIER="$SCRIPT_DIR/../tools/js-minifier/Cargo.toml"
   if cargo run --quiet --offline --release --manifest-path "$JS_MINIFIER" -- "$JS_GLUE" "$JS_GLUE.min"; then

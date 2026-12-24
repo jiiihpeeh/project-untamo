@@ -47,6 +47,7 @@ const chrome = spawn(
         '--disable-setuid-sandbox',
         '--disable-gpu',
         '--disable-dev-shm-usage',
+        '--autoplay-policy=no-user-gesture-required',
         '--remote-debugging-port=0',
         `--user-data-dir=${userDataDir}`,
         'about:blank',
@@ -263,6 +264,28 @@ async function main() {
     await send('Page.enable');
     await send('Runtime.enable');
     await send('Network.enable');
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `
+            window.__untamoAudioPlays = [];
+            window.__untamoAudioPauses = 0;
+            const originalPlay = HTMLMediaElement.prototype.play;
+            const originalPause = HTMLMediaElement.prototype.pause;
+            HTMLMediaElement.prototype.play = function() {
+                try {
+                    window.__untamoAudioPlays.push({
+                        loop: this.loop,
+                        srcPrefix: String(this.src || '').slice(0, 32),
+                    });
+                } catch {}
+                const result = originalPlay.apply(this, arguments);
+                return result && typeof result.catch === 'function' ? result.catch(() => {}) : result;
+            };
+            HTMLMediaElement.prototype.pause = function() {
+                try { window.__untamoAudioPauses += 1; } catch {}
+                return originalPause.apply(this, arguments);
+            };
+        `,
+    });
     if (FORCE_JSON) {
         await send('Page.addScriptToEvaluateOnNewDocument', {
             source: `try { localStorage.setItem('untamo-force-json', '1'); } catch {}`,
@@ -526,6 +549,101 @@ async function main() {
     await clickButtonByText('Check & Refresh Session', '[role="dialog"]');
     await waitForNoDialog('user menu close after refresh');
     await waitFor(`document.body.innerText.includes('Session refreshed')`, 'session refresh toast');
+
+    // Edit Profile: update and restore profile fields through the real API.
+    const originalProfile = await evaluate(`(() => {
+        const user = JSON.parse(localStorage.getItem('store') ?? '{}').state?.user ?? {};
+        return {
+            screenName: user.screenName ?? '',
+            firstName: user.firstName ?? '',
+        };
+    })()`);
+    const editedScreenName = `${originalProfile.screenName} E2E`;
+    const editedFirstName = `${originalProfile.firstName}E2E`;
+    const saveProfile = async (screenName, firstName) => {
+        await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
+        await waitForDialogContaining('User Actions', 'user menu for profile edit');
+        await clickButtonByText('Edit Profile', '[role="dialog"]');
+        await waitFor(`!!document.querySelector('#edit_profile_modal')`, 'profile edit dialog');
+        await setInputValue('#edit-screenName', screenName);
+        await setInputValue('#edit-firstName', firstName);
+        await clickButtonByText('Save', '#edit_profile_modal');
+        await waitForNoDialog('profile edit save close');
+        await waitFor(
+            `(() => {
+                const user = JSON.parse(localStorage.getItem('store') ?? '{}').state?.user ?? {};
+                return user.screenName === ${JSON.stringify(screenName)}
+                    && user.firstName === ${JSON.stringify(firstName)};
+            })()`,
+            'profile edit persisted',
+            15000,
+        );
+    };
+    await saveProfile(editedScreenName, editedFirstName);
+    await saveProfile(originalProfile.screenName, originalProfile.firstName);
+
+    // Admin elevation: create a temporary user, delete it via the admin UI,
+    // load the owner configuration, then end the admin session.
+    const adminTargetEmail = `e2e-admin-${RUN_ID}@example.com`;
+    await apiRequest('POST', '/register', null, {
+        email: adminTargetEmail,
+        password: 'Correct-Horse-Battery-Staple-77!',
+        firstName: 'E2E',
+        lastName: 'User',
+        question: '',
+    });
+    await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
+    await waitForDialogContaining('User Actions', 'user menu for admin login');
+    await clickButtonByText('Admin Log In', '[role="dialog"]');
+    await waitForDialogContaining('Request admin rights?', 'admin login dialog');
+    await setInputValue('[role="dialog"] input[type="password"]', PASSWORD);
+    await clickButtonByText('Apply', '[role="dialog"]');
+    await waitFor(
+        `location.pathname === '/admin' && document.body.innerText.includes('User Management')`,
+        'admin page after elevation',
+        20000,
+    );
+    await waitFor(
+        `document.body.innerText.includes(${JSON.stringify(adminTargetEmail)})`,
+        'admin user list loaded',
+        15000,
+    );
+    await waitFor(`!!document.querySelector('#link-admin')`, 'admin navbar link active');
+    await evaluate(`(() => {
+        const button = document.querySelector('button[aria-label=' + JSON.stringify('Delete ' + ${JSON.stringify(adminTargetEmail)}) + ']');
+        if (!button) throw new Error('Delete user button not found');
+        button.click();
+        return true;
+    })()`);
+    await waitForDialogContaining('Delete?', 'admin delete confirm');
+    await clickButtonByText('Delete user', '[role="dialog"]');
+    await waitForNoDialog('admin delete confirm close');
+    await waitFor(
+        `!document.body.innerText.includes(${JSON.stringify(adminTargetEmail)})`,
+        'admin target user removed',
+        15000,
+    );
+    await clickButtonByText('Server Configuration (Owner Only)', '#App-Container');
+    await waitFor(
+        `location.pathname === '/owner' && document.body.innerText.includes('Server Configuration')`,
+        'owner configuration page',
+        15000,
+    );
+    await waitFor(
+        `document.body.innerText.includes('Turso Database')`,
+        'owner database section loaded',
+        15000,
+    );
+    await evaluate(`document.querySelector('#link-admin').click()`);
+    await waitFor(`location.pathname === '/admin'`, 'return to admin page');
+    await evaluate(`document.querySelector('#link-admin').click()`);
+    await waitForDialogContaining('Admin Info', 'admin popup');
+    await clickButtonByText('End Admin Session', '[role="dialog"]');
+    await waitFor(
+        `location.pathname === '/alarms' && !document.querySelector('#link-admin')`,
+        'admin session ended',
+        15000,
+    );
 
     // Add Alarm FAB opens the editor dialog; create and delete a temporary alarm.
     await evaluate(`document.querySelector('[aria-label="Add alarm"]').click()`);
@@ -861,6 +979,234 @@ async function main() {
     );
     await waitForCompletedRequest('DELETE', timerPath, deleteBefore, 'timer delete saved');
 
+    // Offline alarm: create an alarm while offline, let it fire from the
+    // cached audio/state, turn it off, verify persistence across an offline
+    // reload, then reconnect and verify the queued alarm is uploaded.
+    await waitFor(
+        `!!navigator.serviceWorker && !!navigator.serviceWorker.controller`,
+        'service worker controller before offline alarm',
+        20000,
+    );
+    await waitFor(
+        `(async () => {
+            const db = await new Promise((resolve, reject) => {
+                const request = indexedDB.open('untamo-audio', 1);
+                request.onupgradeneeded = () => {
+                    if (!request.result.objectStoreNames.contains('tracks')) {
+                        request.result.createObjectStore('tracks');
+                    }
+                };
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            const value = await new Promise((resolve, reject) => {
+                const request = db.transaction('tracks', 'readonly').objectStore('tracks').get('rooster');
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            db.close();
+            return !!value && value.byteLength > 0;
+        })()`,
+        'rooster audio cached for offline alarm',
+        20000,
+    );
+    const targetTime = await evaluate(`(() => {
+        const target = new Date(Date.now() + 65000);
+        target.setSeconds(0, 0);
+        const pad = (value) => String(value).padStart(2, '0');
+        return {
+            hours: target.getHours(),
+            minutes: target.getMinutes(),
+            date: target.getFullYear() + '-' + pad(target.getMonth() + 1) + '-' + pad(target.getDate()),
+        };
+    })()`);
+    await evaluate(`(() => {
+        const link = [...document.querySelectorAll('#NavBar a')]
+            .find((el) => el.textContent.trim() === 'Alarms');
+        if (!link) throw new Error('Alarms nav link not found');
+        link.click();
+        return true;
+    })()`);
+    await waitFor(
+        `location.pathname === '/alarms' && !!document.querySelector('[aria-label="Add alarm"]')`,
+        'alarms page before offline alarm',
+    );
+    await send('Network.emulateNetworkConditions', {
+        offline: true,
+        latency: 0,
+        downloadThroughput: 0,
+        uploadThroughput: 0,
+    });
+    const offlineLabel = `E2E offline alarm ${RUN_ID}`;
+    await evaluate(`document.querySelector('[aria-label="Add alarm"]').click()`);
+    await waitFor(`!!document.querySelector('#add_alarm_modal')`, 'offline add alarm dialog');
+    await setInputValue('#add_alarm_modal input[type="text"]', offlineLabel);
+    await evaluate(`(() => {
+        const select = document.querySelector('#add_alarm_modal #alarmType');
+        if (!select) throw new Error('Alarm type select not found');
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+        setter.call(select, 'once');
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    await waitFor(`!!document.querySelector('#add_alarm_modal input[type="date"]')`, 'alarm date field');
+    await evaluate(`(() => {
+        const input = document.querySelector('#add_alarm_modal input[type="date"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, ${JSON.stringify(targetTime.date)});
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    await evaluate(`document.querySelector('#add_alarm_modal .time-input').click()`);
+    await waitFor(
+        `[...document.querySelectorAll('[role="dialog"]')].some((dialog) => dialog.textContent.includes('Set Time'))`,
+        'alarm time picker dialog',
+    );
+    const pickerTime = await evaluate(`(() => {
+        const dialog = [...document.querySelectorAll('[role="dialog"]')]
+            .find((item) => item.textContent.includes('Set Time'));
+        const values = [...dialog.querySelectorAll('.clock-value')]
+            .map((item) => item.textContent.trim())
+            .filter((value) => /^[0-9]+$/.test(value));
+        const suffix = (dialog.querySelector('.clock-suffix')?.textContent ?? '').trim().toUpperCase();
+        let hour = Number.parseInt(values[0], 10);
+        const minute = Number.parseInt(values[1], 10);
+        if (suffix) {
+            hour = (hour % 12) + (suffix === 'PM' ? 12 : 0);
+        }
+        return { hour, minute };
+    })()`);
+    const hourDelta = (targetTime.hours - pickerTime.hour + 24) % 24;
+    const minuteDelta = (targetTime.minutes - pickerTime.minute + 60) % 60;
+    await evaluate(`(() => {
+        const dialog = [...document.querySelectorAll('[role="dialog"]')]
+            .find((item) => item.textContent.includes('Set Time'));
+        const button = [...dialog.querySelectorAll('button')]
+            .find((item) => item.getAttribute('aria-label') === 'Increase hours');
+        if (!button) throw new Error('Increase hours button not found');
+        for (let index = 0; index < ${hourDelta}; index++) button.click();
+        return true;
+    })()`);
+    await evaluate(`(() => {
+        const dialog = [...document.querySelectorAll('[role="dialog"]')]
+            .find((item) => item.textContent.includes('Set Time'));
+        const button = [...dialog.querySelectorAll('button')]
+            .find((item) => item.getAttribute('aria-label') === 'Increase minutes');
+        if (!button) throw new Error('Increase minutes button not found');
+        for (let index = 0; index < ${minuteDelta}; index++) button.click();
+        return true;
+    })()`);
+    await clickButtonByText('OK', '[role="dialog"]');
+    await waitFor(
+        `![...document.querySelectorAll('[role="dialog"]')].some((dialog) => dialog.textContent.includes('Set Time'))`,
+        'alarm time picker close',
+    );
+    await clickButtonByText('Save', '#add_alarm_modal');
+    await waitFor(
+        `!document.querySelector('#add_alarm_modal') && document.body.innerText.includes(${JSON.stringify(offlineLabel)})`,
+        'offline alarm created',
+        20000,
+    );
+    await waitFor(
+        `document.body.innerText.includes('offline mode')`,
+        'offline alarm save toast',
+        5000,
+    );
+    const offlineAlarmId = await evaluate(`(() => {
+        const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+        const alarm = (state.alarms ?? []).find((item) => item.label === ${JSON.stringify(offlineLabel)});
+        return alarm && alarm.id.endsWith('OFFLINE') && alarm.offline ? alarm.id : '';
+    })()`);
+    if (!offlineAlarmId) throw new Error('offline alarm not persisted with OFFLINE id');
+
+    const audioPlaysBefore = await evaluate(`window.__untamoAudioPlays.length`);
+    const audioPausesBefore = await evaluate(`window.__untamoAudioPauses`);
+    await waitFor(
+        `location.pathname === '/play-alarm' && document.body.innerText.includes(${JSON.stringify(offlineLabel)})`,
+        'offline alarm ringing',
+        75000,
+    );
+    await waitFor(
+        `window.__untamoAudioPlays.length > ${audioPlaysBefore}`,
+        'offline alarm audio playback',
+        10000,
+    );
+    const offlinePlays = await evaluate(`window.__untamoAudioPlays.slice(${audioPlaysBefore})`);
+    if (!offlinePlays.some((entry) => entry.srcPrefix.startsWith('data:audio/wav;base64,'))) {
+        throw new Error(`offline alarm did not play cached WAV audio: ${JSON.stringify(offlinePlays)}`);
+    }
+    if (await evaluate(`document.body.innerText.includes('Alarm sound is not available offline')`)) {
+        throw new Error('offline alarm reported missing cached audio');
+    }
+
+    await evaluate(`document.querySelector('#App-Container input[type="checkbox"]').click()`);
+    await waitFor(`location.pathname === '/alarms'`, 'return to alarms after offline turn off', 15000);
+    await waitFor(
+        `(() => {
+            const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+            const alarm = (state.alarms ?? []).find((item) => item.label === ${JSON.stringify(offlineLabel)});
+            return !!alarm && alarm.active === false && alarm.offline === true;
+        })()`,
+        'offline alarm turn-off persisted',
+        15000,
+    );
+    await waitFor(
+        `window.__untamoAudioPauses > ${audioPausesBefore}`,
+        'offline alarm audio stopped on turn off',
+        5000,
+    );
+
+    await send('Page.reload', { ignoreCache: false });
+    await waitFor(
+        `(() => {
+            const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+            const alarm = (state.alarms ?? []).find((item) => item.label === ${JSON.stringify(offlineLabel)});
+            return !!alarm && alarm.active === false && alarm.offline === true;
+        })()`,
+        'offline turn-off persisted after reload',
+        20000,
+    );
+    await delay(1500);
+    if (await evaluate(`location.pathname === '/play-alarm' || document.body.innerText.includes('Snooze the Alarm')`)) {
+        throw new Error('offline alarm rang again after persisted turn-off');
+    }
+
+    await send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+    });
+    await send('Page.reload', { ignoreCache: false });
+    let uploadedOfflineAlarm = null;
+    const uploadDeadline = Date.now() + 25000;
+    while (Date.now() < uploadDeadline) {
+        const alarms = await apiRequest('GET', '/api/alarms', apiToken);
+        uploadedOfflineAlarm = alarms.find(
+            (alarm) => alarm.label === offlineLabel && !alarm.id.endsWith('OFFLINE') && alarm.active === false,
+        );
+        if (uploadedOfflineAlarm) break;
+        await delay(300);
+    }
+    if (!uploadedOfflineAlarm) {
+        throw new Error('queued offline alarm was not uploaded after reconnecting');
+    }
+    await waitFor(
+        `(() => {
+            const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+            const alarms = state.alarms ?? [];
+            return !alarms.some((item) => item.label === ${JSON.stringify(offlineLabel)} && item.id.endsWith('OFFLINE'));
+        })()`,
+        'offline alarm replaced by server alarm after sync',
+        15000,
+    );
+    await apiRequest('DELETE', `/api/alarm/${encodeURIComponent(uploadedOfflineAlarm.id)}`, apiToken);
+    await waitFor(
+        `!document.body.innerText.includes(${JSON.stringify(offlineLabel)}) || location.pathname !== '/alarms'`,
+        'synced offline alarm cleanup',
+        10000,
+    );
+
     // Logout from the user menu clears the browser session.
     await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
     await waitForDialogContaining('User Actions', 'user menu dialog');
@@ -907,7 +1253,7 @@ async function main() {
         downloadThroughput: 0,
         uploadThroughput: 0,
     });
-    await send('Page.reload', { ignoreCache: true });
+    await send('Page.reload', { ignoreCache: false });
     await waitFor(`!!document.querySelector('#email')`, 'offline service-worker app shell', 20000);
     await send('Network.emulateNetworkConditions', {
         offline: false,
@@ -915,6 +1261,189 @@ async function main() {
         downloadThroughput: -1,
         uploadThroughput: -1,
     });
+
+    // Auth UI paths: password recovery/activation dialogs, reset page, and a
+    // full registration + login/logout round trip through the register-check
+    // WebSocket and REST endpoints.
+    await waitFor(`!!document.querySelector('#email')`, 'login page before auth flows', 20000);
+    await clickButtonByText('Forgot Password?');
+    await waitForDialogContaining('Reset Password', 'forgot password dialog');
+    await pressEscape();
+    await waitForNoDialog('forgot password close');
+    await clickButtonByText("Didn't receive an activation email?");
+    await waitForDialogContaining('Activation', 'resend activation dialog');
+    await pressEscape();
+    await waitForNoDialog('resend activation close');
+    await clickButtonByText('Reset Password');
+    await waitFor(
+        `location.pathname === '/reset-password' && document.body.innerText.includes('Confirm Password')`,
+        'reset password page',
+    );
+    await clickButtonByText('Back to LogIn');
+    await waitFor(`location.pathname === '/login' && !!document.querySelector('#email')`, 'back to login');
+
+    await evaluate(`(() => {
+        const link = [...document.querySelectorAll('#NavBar a')]
+            .find((el) => el.textContent.trim() === 'Register');
+        if (!link) throw new Error('Register nav link not found');
+        link.click();
+        return true;
+    })()`);
+    await waitFor(`location.pathname === '/register' && !!document.querySelector('#registerEmail')`, 'register page');
+    const registerEmail = `e2e-register-${RUN_ID}@example.com`;
+    await setInputValue('#firstName', 'E2E');
+    await setInputValue('#lastName', 'Register');
+    await setInputValue('#registerEmail', registerEmail);
+    await setInputValue('#registerPassword', 'Correct-Horse-Battery-Staple-77!');
+    await setInputValue('#confirmPassword', 'Correct-Horse-Battery-Staple-77!');
+    await waitFor(
+        `(() => {
+            const button = document.querySelector('#App-Container button[type="submit"]');
+            return !!button && !button.disabled;
+        })()`,
+        'enabled register submit',
+    );
+    await delay(700);
+    await evaluate(`document.querySelector('#App-Container button[type="submit"]').click()`);
+    await waitFor(
+        `location.pathname === '/login' && !!document.querySelector('#email')`,
+        'registration returns to login',
+        15000,
+    );
+    await waitFor(`document.body.innerText.includes('User was registered')`, 'registration toast');
+
+    await evaluate(`(() => {
+        const setValue = (selector, value) => {
+            const input = document.querySelector(selector);
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            setter.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        setValue('#email', ${JSON.stringify(registerEmail)});
+        setValue('#password', 'Correct-Horse-Battery-Staple-77!');
+        return true;
+    })()`);
+    await waitFor(`!document.querySelector('#submit').disabled`, 'enabled new user login submit');
+    await evaluate(`document.querySelector('#submit').click()`);
+    await waitFor(
+        `location.pathname === '/welcome' && document.body.innerText.includes('Welcome')`,
+        'new user welcome route',
+        20000,
+    );
+    await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
+    await waitForDialogContaining('User Actions', 'new user menu');
+    await evaluate(`document.querySelector('#logout-button').click()`);
+    await waitFor(
+        `location.pathname === '/login' && !!document.querySelector('#email')`,
+        'new user logout returns to login',
+        20000,
+    );
+
+    // Mobile viewport sanity: primary pages and dialogs fit 390x844 without
+    // document-level horizontal overflow.
+    await send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 2,
+        mobile: true,
+    });
+    await send('Page.reload', { ignoreCache: false });
+    await waitFor(
+        `window.innerWidth <= 430 && location.pathname === '/login' && !!document.querySelector('#email')`,
+        'mobile viewport applied',
+        20000,
+    );
+    const assertMobileLayout = async (label) => {
+        await waitFor(
+            `(() => {
+                const dialog = document.querySelector('[role="dialog"] .modal-box');
+                if (!dialog) return true;
+                const rect = dialog.getBoundingClientRect();
+                return rect.left >= -1 && rect.right <= window.innerWidth + 1;
+            })()`,
+            `${label} dialog within mobile viewport`,
+        );
+        const layout = await evaluate(`(() => ({
+            inner: window.innerWidth,
+            docScroll: document.documentElement.scrollWidth,
+            bodyScroll: document.body.scrollWidth,
+        }))()`);
+        if (layout.docScroll > layout.inner + 1 || layout.bodyScroll > layout.inner + 1) {
+            throw new Error(`${label} overflows mobile viewport: ${JSON.stringify(layout)}`);
+        }
+    };
+    await assertMobileLayout('mobile login');
+    await clickButtonByText('Forgot Password?');
+    await waitForDialogContaining('Reset Password', 'mobile forgot password dialog');
+    await assertMobileLayout('mobile forgot password');
+    await pressEscape();
+    await waitForNoDialog('mobile forgot password close');
+    await evaluate(`(() => {
+        const link = [...document.querySelectorAll('#NavBar a')]
+            .find((el) => el.textContent.trim() === 'Register');
+        if (!link) throw new Error('Register nav link not found');
+        link.click();
+        return true;
+    })()`);
+    await waitFor(`location.pathname === '/register' && !!document.querySelector('#registerEmail')`, 'mobile register page');
+    await assertMobileLayout('mobile register');
+    await clickButtonByText('Back to Log In');
+    await waitFor(`location.pathname === '/login' && !!document.querySelector('#email')`, 'mobile back to login');
+    await evaluate(`(() => {
+        const setValue = (selector, value) => {
+            const input = document.querySelector(selector);
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            setter.call(input, value);
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        setValue('#email', ${JSON.stringify(EMAIL)});
+        setValue('#password', ${JSON.stringify(PASSWORD)});
+        return true;
+    })()`);
+    await waitFor(`!document.querySelector('#submit').disabled`, 'mobile enabled login submit');
+    await evaluate(`document.querySelector('#submit').click()`);
+    await waitFor(
+        `location.pathname === '/alarms' || location.pathname === '/welcome'`,
+        'mobile login result route',
+        20000,
+    );
+    if ((await evaluate(`location.pathname`)) === '/welcome') {
+        await evaluate(`document.querySelector('button[aria-expanded]').click()`);
+        await waitFor(`!!document.querySelector('[role="menuitem"]')`, 'mobile device menu');
+        await evaluate(`document.querySelector('[role="menuitem"]').click()`);
+    }
+    await waitFor(
+        `location.pathname === '/alarms' && !!document.querySelector('[id^="alarmCardContainer"]')`,
+        'mobile alarms after login',
+        20000,
+    );
+    await assertMobileLayout('mobile alarm list');
+    await evaluate(`document.querySelector('#NavBar button').click()`);
+    await waitForDialogContaining('Settings', 'mobile settings dialog');
+    await assertMobileLayout('mobile settings');
+    await pressEscape();
+    await waitForNoDialog('mobile settings close');
+    await evaluate(`document.querySelector('[aria-label="Add alarm"]').click()`);
+    await waitFor(`!!document.querySelector('#add_alarm_modal')`, 'mobile alarm editor');
+    await assertMobileLayout('mobile alarm editor');
+    await pressEscape();
+    await waitForNoDialog('mobile alarm editor close');
+    await evaluate(`[...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Stopwatch').click()`);
+    await waitFor(`location.pathname === '/stopwatch'`, 'mobile stopwatch page');
+    await assertMobileLayout('mobile stopwatch');
+    await evaluate(`[...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Timers').click()`);
+    await waitFor(`location.pathname === '/timers'`, 'mobile timers page');
+    await assertMobileLayout('mobile timers');
+    await evaluate(`[...document.querySelectorAll('#NavBar a')].find((el) => el.textContent.trim() === 'Devices').click()`);
+    await waitForDialogContaining('Device Options', 'mobile device options');
+    await assertMobileLayout('mobile device options');
+    await pressEscape();
+    await waitForNoDialog('mobile device options close');
+    await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
+    await waitForDialogContaining('User Actions', 'mobile user menu');
+    await assertMobileLayout('mobile user menu');
+    await pressEscape();
+    await waitForNoDialog('mobile user menu close');
 
     if (exceptions.length > 0) {
         throw new Error(`uncaught page exceptions: ${exceptions.join('; ')}`);

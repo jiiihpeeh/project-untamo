@@ -7,9 +7,19 @@
 
 /* Keep the page background covering the full viewport without margin-collapse
    offsets that expose the DaisyUI root background underneath the body. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html,
+body {
+  max-width: 100%;
+}
 body {
   display: flow-root;
-  min-height: max(600px, 100vh);
+  min-width: 0;
+  min-height: 100vh;
 }
 
 .input,
@@ -1092,7 +1102,7 @@ body.dark {
 
 /* Keep the alarm editor scrollable when the emoji picker is open. */
 .modal-box.alarm-modal {
-  max-height: calc(92vh - 3rem);
+  max-height: 92vh;
   overflow-y: auto;
 }
 

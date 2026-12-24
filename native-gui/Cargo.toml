@@ -87,6 +87,15 @@ libc = "0.2"
 tray-icon = { version = "0.21", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
+# Enable wgpu's GLES backend as a fallback for emulators and vendor Vulkan
+# drivers whose adapter metadata is unusable for wgpu.
+wgpu = { version = "30.0.2", default-features = false, features = [
+  "std",
+  "parking_lot",
+  "vulkan",
+  "gles",
+  "wgsl",
+] }
 eframe = { version = "0.38.1", default-features = false, features = [
   "wgpu_no_default_features",
   "default_fonts",

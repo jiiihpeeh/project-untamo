@@ -2,7 +2,7 @@
   "reference": "web/ (Leptos 0.8 CSR, served by backend)",
   "frontendUrl": "http://127.0.0.1:3002",
   "serverUrl": "http://127.0.0.1:3002",
-  "capturedAt": "2026-12-22T14:00:27.085Z",
+  "capturedAt": "2026-12-24T12:54:31.806Z",
   "seed": {
     "user": "demo@example.com",
     "devices": [

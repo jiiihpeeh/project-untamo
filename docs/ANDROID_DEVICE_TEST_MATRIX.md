@@ -29,6 +29,22 @@ Each device must cover:
 
 Use `arm64-v8a` release APKs for physical devices; use `x86_64` for E1.
 
+## Local emulator evidence (2026-12-24)
+
+- **D4 / AOSP API 29 `x86_64` emulator:** debug APK installed/launched through
+  the documented wgpu GLES fallback; login and device selection; Keystore
+  encrypted `token`/`ws_token` fields verified as `enc:...` in `state.json`;
+  WorkManager baseline sync `status=ok`; exact `AlarmManager` schedule; a
+  background alarm fired with 8-9 ms logged lateness, foreground audio service,
+  and notification Snooze/Stop; tapping Snooze applied the action headlessly,
+  rescheduled +5 minutes, and synced to the server; a 30-second countdown
+  reminder completed the timer headlessly, posted a notification, uploaded the
+  finished timer, and deep-linked to the Timers screen; a remote alarm edit
+  rescheduled `AlarmManager`.
+- **E1 / API 35 and API 30/31 images:** boot did not complete (device stayed
+  `offline`) on this host during the same run; E1 remains pending. Re-run E1
+  after verifying/changing the emulator image on the validation host.
+
 ## Preconditions
 
 - Real `android/app/google-services.json` and backend Firebase service-account
