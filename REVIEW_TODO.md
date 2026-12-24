@@ -321,13 +321,16 @@ Make reliability failures measurable instead of relying on manual smoke tests.
   sync failure spikes, and push delivery failures. Draft runbook and executable
   threshold checker (`deploy/check-health.py` + unit tests/CI) added; dashboards,
   durable metrics, and a production-deployment alert check remain.
-- [ ] Exclude alarm contents, tokens, and personal data; verify redaction.
-  Aggregate endpoint redaction is tested and new events/counters emit only
-  enums/counts/durations/error class names; automated server/client
-  log-redaction tests still need adding under P1.3.
-- [ ] Define and implement log retention/rotation and deletion for backend,
+- [x] Exclude alarm contents, tokens, and personal data; verify redaction.
+  Aggregate endpoint redaction is tested; core tracing-log capture tests cover
+  sync/expiry/WebSocket events, and `backend/tests/log_redaction.rs` covers
+  credential/session/QR-log redaction.
+- [x] Define and implement log retention/rotation and deletion for backend,
   deployment, and local client logs, including sensitive-data audit and redaction
-  requirements for retained support logs.
+  requirements for retained support logs. Desktop logs rotate at 5 MiB (one
+  `.1` file); deployment guidance covers journald/Docker retention, Android/web
+  OS-managed logs, and support-export redaction; see
+  [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md).
 
 **Acceptance:** metrics are visible in a test deployment, alerts are tested, the
 runbook is documented, and privacy review is complete.

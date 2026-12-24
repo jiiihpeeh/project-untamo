@@ -391,6 +391,7 @@ mod tests {
 
     #[tokio::test]
     async fn action_socket_loop_stops_after_unauthorized_handshake() {
+        let (logs, _guard) = crate::test_support::capture_tracing();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -434,5 +435,16 @@ mod tests {
             .expect("action socket loop should exit after unauthorized")
             .unwrap();
         server.await.unwrap();
+        let combined = logs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .join("\n");
+        assert!(combined.contains("ws_connect_attempt"));
+        assert!(combined.contains("ws_connect_result"));
+        assert!(combined.contains("outcome=unauthorized"));
+        assert!(
+            !combined.contains("valid-ws-token"),
+            "websocket logs leaked token: {combined}"
+        );
     }
 }

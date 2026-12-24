@@ -117,7 +117,7 @@ an external penetration test or formal certification.
 | WebSocket token/session revocation delay | Immediate disconnect on logout/password change plus periodic revalidation | Mitigated |
 | Push endpoint abuse / SSRF | HTTPS endpoint allowlist, origin/path validation, UUID checks, registration cap | Mitigated |
 | Push bridge secret guessing | High-entropy secret, SHA-256 hash at rest, constant-time comparison, throttles | Mitigated |
-| Secrets in application logs | Removed QR token previews and emails from debug logs; wire logs avoid auth headers | Mitigated; periodic log audit still recommended |
+| Secrets in application logs | Removed QR token previews and emails from debug logs; wire logs avoid auth headers; automated core/backend log-redaction tests and documented retention/rotation policy | Mitigated; verify production log retention/clipping settings |
 | Malformed/forwarded HTML injection | Input validation/escaping + regression test | Fixed |
 | Android token-at-rest exposure | Keystore AES-GCM for token, WS token, and pairing value | Partial; see below |
 | Browser token exfiltration via XSS | Tokens are not persistently stored in cookies; no obvious injection found | Residual web-app risk; CSP/header hardening recommended |

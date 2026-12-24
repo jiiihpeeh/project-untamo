@@ -31,8 +31,10 @@ Last updated: 2026-12-24
 - No durable metrics store or dashboards; process-local counters reset on restart
   and timestamp metrics are not historical. The alert threshold checker exists but
   has not yet been run against a production-style deployment to tune thresholds.
-- No automated server/client log-redaction tests and no defined log
-  retention/rotation policy.
+- Server log rotation/retention is configured at deployment time
+  (systemd/journald or Docker log driver) and must be verified there; local
+  desktop logs are bounded by rotation, while Android logcat/web console are
+  OS/browser-managed.
 - No privacy-reviewed opt-in client diagnostics upload.
 
 ## Implemented client/local structured events (2026-12-24)
@@ -171,10 +173,36 @@ failing cases and run in CI deploy-config validation. It is suitable for cron,
 systemd timers, or monitoring probes; dashboards still require a durable metrics
 store.
 
+## Log retention and redaction (2026-12-24)
+
+- **Server logs:** emit to stdout/stderr; the deployment owns retention and
+  rotation. For systemd/journald set `SystemMaxUse`/`MaxRetentionSec` on
+  `journald.conf`; for Docker configure a `json-file` (or other) log driver with
+  `max-size`/`max-file`. Recommendations: retain operational logs 14–30 days,
+  restrict access, and avoid capturing request bodies/tokens.
+- **Desktop logs:** `app.log` and `scheduler.log` beside `state.json` rotate to
+  `<name>.1` at 5 MiB before the next detached launch (one previous file kept,
+  bounding each log to ~10 MiB); users/support can delete both.
+- **Android:** logcat is OS ring-buffer managed. Reliability events use the
+  `UntamoReliability` tag with enums/counts/durations and error class names only;
+  support log exports must redact tokens/emails/alarm labels before sharing.
+- **Web:** `[wire]` logs are debug-only and include route/format/byte counts, not
+  tokens or payloads; browser console history is ephemeral/cleared with browser
+  data.
+- **Redaction tests:** core tests capture tracing output and assert tokens,
+  emails, alarm labels, device names, and WebSocket tokens are absent
+  (`sync_logs_redact_tokens_emails_and_alarm_content`,
+  `expired_session_log_redacts_secrets_and_pending_count`,
+  `action_socket_loop_stops_after_unauthorized_handshake`). Backend
+  `tests/log_redaction.rs` captures handler/QR logs and asserts email, password,
+  session/WS/pairing tokens, and QR payloads are absent; aggregate metric
+  responses are separately covered by ownership/redaction tests.
+- No automatic client log upload exists; any future upload requires opt-in,
+  documented retention, and a privacy review.
+
 ## Next implementation steps
 
 1. Add durable metrics storage/dashboards and aggregate the local client signals
    without exposing tokens, alarms, or personal data.
-2. Add automated server/client log-redaction tests and define log
-   retention/rotation/deletion for backend and local client logs.
-3. Run alert checks against a production-style deployment and tune thresholds.
+2. Run alert checks against a production-style deployment and tune thresholds,
+   including verifying configured server log rotation/retention.

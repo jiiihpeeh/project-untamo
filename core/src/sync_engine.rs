@@ -849,6 +849,116 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sync_logs_redact_tokens_emails_and_alarm_content() {
+        let (logs, _guard) = crate::test_support::capture_tracing();
+        let path =
+            std::env::temp_dir().join(format!("untamo-sync-redaction-{}.json", std::process::id()));
+        let secret_token = "secret-session-token";
+        let secret_email = "private@example.com";
+        let secret_label = "Secret alarm label";
+        let secret_device = "Secret phone name";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut initial = PersistedState {
+            token: secret_token.to_owned(),
+            ..Default::default()
+        };
+        initial.user.email = secret_email.to_owned();
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let update_body = serde_json::json!({
+            "user": { "email": secret_email, "screenName": "Secret User" },
+            "alarms": [alarm("alarm-secret", secret_label)],
+            "devices": [device("dev-1", secret_device)]
+        })
+        .to_string();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            write_http_response(&mut socket, "200 OK", &update_body).await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/web-colors "));
+            write_http_response(&mut socket, "200 OK", "{}").await;
+        });
+
+        assert_eq!(
+            sync_from_push(&path).await,
+            SyncOutcome::Updated {
+                web_colors_updated: true,
+            }
+        );
+        server.await.unwrap();
+        let combined = logs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .join("\n");
+        assert!(combined.contains("sync_attempt"));
+        assert!(combined.contains("sync_result"));
+        for secret in [secret_token, secret_email, secret_label, secret_device] {
+            assert!(
+                !combined.contains(secret),
+                "reliability logs leaked {secret}: {combined}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn expired_session_log_redacts_secrets_and_reports_pending_count() {
+        let (logs, _guard) = crate::test_support::capture_tracing();
+        let path = std::env::temp_dir().join(format!(
+            "untamo-sync-redaction-expired-{}.json",
+            std::process::id()
+        ));
+        let secret_token = "secret-expired-token";
+        let secret_email = "secret-expired@example.com";
+        let secret_label = "Secret pending label";
+        let mut pending = alarm("pending", secret_label);
+        pending.offline = true;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut initial = PersistedState {
+            token: secret_token.to_owned(),
+            alarms: vec![pending],
+            ..Default::default()
+        };
+        initial.user.email = secret_email.to_owned();
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 1024];
+            let _ = socket.read(&mut buffer).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"message\":\"Unauthorized\"}",
+                )
+                .await
+                .unwrap();
+        });
+
+        assert_eq!(sync_from_push(&path).await, SyncOutcome::Unauthorized);
+        server.await.unwrap();
+        let combined = logs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .join("\n");
+        assert!(combined.contains("sync_session_expired"));
+        assert!(combined.contains("pending_discarded=1"));
+        for secret in [secret_token, secret_email, secret_label] {
+            assert!(
+                !combined.contains(secret),
+                "expiry logs leaked {secret}: {combined}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
     async fn sync_without_session_is_unauthorized() {
         let path =
             std::env::temp_dir().join(format!("untamo-sync-test-{}.json", std::process::id()));

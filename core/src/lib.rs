@@ -22,3 +22,6 @@ pub use state::{PersistedState, load_state, merge_web_colors, save_state};
 pub use sync_engine::{
     BaselineSyncOutcome, SyncOutcome, apply_update, sync_baseline, sync_from_push,
 };
+
+#[cfg(all(test, feature = "native"))]
+mod test_support;

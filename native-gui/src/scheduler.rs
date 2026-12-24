@@ -14,6 +14,7 @@ use untamo_core::{BaselineSyncOutcome, PersistedState, load_state};
 const SYNC_INTERVAL_MS: i64 = 5 * 60 * 1000;
 const SYNC_RETRY_MS: i64 = 30 * 1000;
 const MAX_TICK_MS: u64 = 1000;
+const LOG_ROTATE_BYTES: u64 = 5 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ScheduledAlarm {
@@ -120,6 +121,26 @@ fn scheduled_alarm_is_current(
     })
 }
 
+fn rotated_log_path(log_path: &Path) -> PathBuf {
+    let mut name = log_path.as_os_str().to_os_string();
+    name.push(".1");
+    PathBuf::from(name)
+}
+
+fn rotate_log_if_needed(log_path: &Path, max_bytes: u64) -> io::Result<()> {
+    let metadata = match fs::metadata(log_path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.len() < max_bytes {
+        return Ok(());
+    }
+    let rotated = rotated_log_path(log_path);
+    let _ = fs::remove_file(&rotated);
+    fs::rename(log_path, rotated)
+}
+
 #[allow(unsafe_code)]
 fn configure_detached(command: &mut Command, state_path: &Path, log_name: &str) {
     command.env("UNTAMO_EGUI_STATE", state_path);
@@ -128,6 +149,7 @@ fn configure_detached(command: &mut Command, state_path: &Path, log_name: &str) 
     if let Some(parent) = log_path.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    let _ = rotate_log_if_needed(&log_path, LOG_ROTATE_BYTES);
     let stderr = OpenOptions::new()
         .create(true)
         .append(true)
@@ -516,6 +538,38 @@ mod tests {
         );
         drop(lock);
         assert!(!gui_running(&state_path));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_detached_logs_rotate_once_and_keep_latest_file() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "untamo-scheduler-log-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("app.log");
+        fs::write(&log_path, b"old-content-beyond-limit").unwrap();
+        rotate_log_if_needed(&log_path, 8).unwrap();
+        assert!(!log_path.exists());
+        let rotated = rotated_log_path(&log_path);
+        assert_eq!(rotated, dir.join("app.log.1"));
+        assert_eq!(fs::read(&rotated).unwrap(), b"old-content-beyond-limit");
+
+        fs::write(&log_path, b"small").unwrap();
+        rotate_log_if_needed(&log_path, 8).unwrap();
+        assert!(log_path.exists());
+        assert_eq!(fs::read(&rotated).unwrap(), b"old-content-beyond-limit");
+
+        fs::write(&log_path, b"new-rotation-content").unwrap();
+        rotate_log_if_needed(&log_path, 8).unwrap();
+        assert!(!log_path.exists());
+        assert_eq!(fs::read(&rotated).unwrap(), b"new-rotation-content");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         let _ = fs::remove_dir_all(dir);
     }
 
