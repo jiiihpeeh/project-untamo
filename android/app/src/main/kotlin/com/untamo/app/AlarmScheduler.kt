@@ -36,6 +36,7 @@ object AlarmScheduler {
     private const val PREFS = "untamo_alarm_scheduler"
     private const val KEY_SNAPSHOT = "next_alarm"
     private const val KEY_FIRING_ALARM_ID = "firing_alarm_id"
+    private const val KEY_FIRING_DUE_AT = "firing_due_at"
     private const val KEY_DISMISSED_ALARM_ID = "dismissed_alarm_id"
     private const val KEY_DISMISSED_AT = "dismissed_at"
     private const val KEY_FIRED_OCCURRENCES = "fired_occurrences"
@@ -59,6 +60,10 @@ object AlarmScheduler {
         return id?.takeIf { it.isNotBlank() }
     }
 
+    fun firingDueAt(context: Context): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_FIRING_DUE_AT, 0L)
+
     fun isRecentlyDismissed(context: Context, alarmId: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val id = prefs.getString(KEY_DISMISSED_ALARM_ID, null) ?: return false
@@ -75,6 +80,7 @@ object AlarmScheduler {
         context: Context,
         action: String,
         alarmId: String,
+        dueAt: Long,
         pendingResult: BroadcastReceiver.PendingResult? = null,
     ) {
         if (action != ACTION_SNOOZE && action != ACTION_STOP) {
@@ -86,6 +92,13 @@ object AlarmScheduler {
             return
         }
         val appContext = context.applicationContext
+        if (dueAt <= 0L
+            || isRecentlyDismissed(appContext, alarmId)
+            || !isAlarmOccurrenceCurrent(appContext, alarmId, dueAt)
+        ) {
+            pendingResult?.finish()
+            return
+        }
         appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_DISMISSED_ALARM_ID, alarmId)
@@ -143,14 +156,35 @@ object AlarmScheduler {
         }
     }
 
-    private fun computeNext(context: Context, catchUp: Boolean): ScheduledAlarm? {
+    private fun stateJson(context: Context): String? {
         val file = AppStateStore.stateFile(context)
         if (!file.exists()) return null
-        val stateJson = try {
+        return try {
             file.readText()
         } catch (_: Throwable) {
-            return null
+            null
         }
+    }
+
+    private fun pendingSnapshotMatches(context: Context, alarmId: String, dueAt: Long): Boolean {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_SNAPSHOT, null) ?: return false
+        return try {
+            val snapshot = JSONObject(raw)
+            snapshot.optString("id") == alarmId && snapshot.optLong("dueAt") == dueAt
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    internal fun isAlarmOccurrenceCurrent(context: Context, alarmId: String, dueAt: Long): Boolean {
+        if (alarmId.isBlank() || dueAt <= 0L) return false
+        val stateJson = stateJson(context.applicationContext) ?: return false
+        return isAlarmCurrent(stateJson, alarmId, dueAt)
+    }
+
+    private fun computeNext(context: Context, catchUp: Boolean): ScheduledAlarm? {
+        val stateJson = stateJson(context) ?: return null
         val nextJson = try {
             computeNextAlarmJson(stateJson, catchUp)
         } catch (_: Throwable) {
@@ -248,11 +282,22 @@ object AlarmScheduler {
 
     fun handleAlarmFired(context: Context, intent: Intent) {
         val alarmId = intent.getStringExtra(EXTRA_ALARM_ID) ?: return
+        val dueAt = intent.getLongExtra(EXTRA_DUE_AT, 0L)
+        if (dueAt <= 0L
+            || !pendingSnapshotMatches(context, alarmId, dueAt)
+            || !isAlarmOccurrenceCurrent(context, alarmId, dueAt)
+        ) {
+            return
+        }
         val label = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifEmpty { "Alarm" }
         val tune = intent.getStringExtra(EXTRA_TUNE).orEmpty().ifEmpty { "rooster" }
         val volume = intent.getFloatExtra(EXTRA_VOLUME, 0.9f).coerceIn(0f, 1f)
-        val dueAt = intent.getLongExtra(EXTRA_DUE_AT, 0L)
         recordFired(context, alarmId, dueAt)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FIRING_ALARM_ID, alarmId)
+            .putLong(KEY_FIRING_DUE_AT, dueAt)
+            .apply()
         // Schedule the next future occurrence immediately (weekly/daily/etc.),
         // without catching this just-fired occurrence up again.
         sync(context, catchUp = false)
@@ -271,11 +316,12 @@ object AlarmScheduler {
                     Intent.FLAG_ACTIVITY_CLEAR_TOP,
             )
             putExtra(EXTRA_ALARM_ID, alarmId)
+            putExtra(EXTRA_DUE_AT, dueAt)
             putExtra(EXTRA_LABEL, label)
             putExtra(EXTRA_TUNE, tune)
             putExtra(EXTRA_VOLUME, volume)
         }
-        postAlarmNotification(context, launchIntent, alarmId, label)
+        postAlarmNotification(context, launchIntent, alarmId, dueAt, label)
         try {
             context.startActivity(launchIntent)
         } catch (_: Throwable) {
@@ -329,13 +375,10 @@ object AlarmScheduler {
         context: Context,
         launchIntent: Intent,
         alarmId: String,
+        dueAt: Long,
         label: String,
     ) {
         ensureAlarmChannel(context)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_FIRING_ALARM_ID, alarmId)
-            .apply()
         val fullScreenIntent = PendingIntent.getActivity(
             context,
             alarmId.hashCode(),
@@ -346,12 +389,14 @@ object AlarmScheduler {
             context,
             ACTION_SNOOZE,
             alarmId,
+            dueAt,
             REQUEST_ALARM_SNOOZE,
         )
         val stopPendingIntent = AlarmNotifications.actionPendingIntent(
             context,
             ACTION_STOP,
             alarmId,
+            dueAt,
             REQUEST_ALARM_STOP,
         )
         val builder = AlarmNotifications.baseBuilder(
@@ -375,6 +420,7 @@ object AlarmScheduler {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_FIRING_ALARM_ID)
+            .remove(KEY_FIRING_DUE_AT)
             .apply()
     }
 }

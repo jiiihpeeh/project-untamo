@@ -55,7 +55,7 @@ mod android {
     use eframe::egui::{self, Context, Id, Response};
     use jni::JNIEnv;
     use jni::objects::{JClass, JObject, JString, JValue};
-    use jni::sys::{jboolean, jfloat, jint, jobject, jstring};
+    use jni::sys::{jboolean, jfloat, jint, jlong, jobject, jstring};
 
     use super::SystemInsets;
 
@@ -543,6 +543,29 @@ mod android {
         match env.new_string(result) {
             Ok(value) => value.into_raw(),
             Err(_) => std::ptr::null_mut(),
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeAlarmIsCurrent(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_json: JString,
+        alarm_id: JString,
+        due_at: jlong,
+    ) -> jboolean {
+        let Ok(state_json) = env.get_string(&state_json) else {
+            return 0;
+        };
+        let Ok(alarm_id) = env.get_string(&alarm_id) else {
+            return 0;
+        };
+        let state_json: String = state_json.into();
+        let alarm_id: String = alarm_id.into();
+        if crate::alarm_bridge::alarm_is_current(&state_json, &alarm_id, due_at) {
+            1
+        } else {
+            0
         }
     }
 

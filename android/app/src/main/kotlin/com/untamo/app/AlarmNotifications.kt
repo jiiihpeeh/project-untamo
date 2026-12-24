@@ -33,12 +33,14 @@ internal object AlarmNotifications {
         context: Context,
         action: String,
         alarmId: String,
+        dueAt: Long,
         requestCode: Int,
     ): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java)
             .setAction(AlarmScheduler.ACTION_ALARM_ACTION)
             .putExtra(AlarmScheduler.EXTRA_ACTION, action)
             .putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
+            .putExtra(AlarmScheduler.EXTRA_DUE_AT, dueAt)
         return PendingIntent.getBroadcast(
             context,
             requestCode,

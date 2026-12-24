@@ -90,9 +90,10 @@ Turn alarm delivery into a repeatable, release-blocking test discipline.
   [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md).
 - [ ] Automate scenarios that can run in CI, local harnesses, or emulators; add
   explicit manual scripts for behavior only observable on physical devices.
-  Started: shared DST/catch-up/due-window logic and tests landed in
-  `core/src/domain/alarm_time.rs`, with native scheduler/watcher/bridge and web
-  regressions. Remaining: broader cross-client and device harnesses.
+  In progress: shared DST/catch-up/due-window and stale-occurrence validation
+  logic/tests landed in `core/src/domain/alarm_time.rs`, with native
+  scheduler/watcher/bridge and web regressions. Remaining: broader cross-client
+  and device harnesses.
 - [ ] Make critical scenarios a release gate and store a pass/fail result for each
   release with build, platform, device/OS, timings, and log references.
   Gate template is defined in `docs/ALARM_DELIVERY_TEST_PLAN.md`; release runs

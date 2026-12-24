@@ -318,10 +318,12 @@ class AudioPlaybackService : Service() {
 
     private fun buildNotification(track: String): Notification {
         val alarmId = if (currentRepeat) AlarmScheduler.firingAlarmId(this) else null
+        val dueAt = if (alarmId != null) AlarmScheduler.firingDueAt(this) else 0L
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             if (alarmId != null) {
                 putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
+                putExtra(AlarmScheduler.EXTRA_DUE_AT, dueAt)
             }
         }
         val contentIntent = PendingIntent.getActivity(
@@ -342,12 +344,14 @@ class AudioPlaybackService : Service() {
                 this,
                 AlarmScheduler.ACTION_SNOOZE,
                 alarmId,
+                dueAt,
                 NOTIFICATION_ID + 1,
             )
             val stopAlarmPendingIntent = AlarmNotifications.actionPendingIntent(
                 this,
                 AlarmScheduler.ACTION_STOP,
                 alarmId,
+                dueAt,
                 NOTIFICATION_ID + 2,
             )
             builder

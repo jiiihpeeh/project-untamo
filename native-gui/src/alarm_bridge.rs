@@ -1,7 +1,7 @@
 use chrono::{DateTime, Local};
 use untamo_core::PersistedState;
 use untamo_core::domain::alarm_time::{
-    ALARM_CATCH_UP_MS, next_alarm_due_ms, next_alarm_timestamp_at,
+    ALARM_CATCH_UP_MS, alarm_occurs_at_ms, next_alarm_due_ms, next_alarm_timestamp_at,
 };
 use untamo_core::domain::reminder::{next_timer_reminder_at, timer_reminder_due};
 use untamo_core::models::Alarm;
@@ -67,6 +67,32 @@ fn next_alarm_json_with_catch_up(state_json: &str, now: DateTime<Local>, catch_u
         "snoozePressMs": state.snooze_press,
     })
     .to_string()
+}
+
+/// Validates that a platform alarm broadcast/action still refers to a live
+/// occurrence in the persisted snapshot. Rejects stale intents after delete,
+/// disable, device switch, snooze/stop/dismiss, or time edits.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn alarm_is_current(state_json: &str, alarm_id: &str, due_at: i64) -> bool {
+    if alarm_id.is_empty() || due_at <= 0 {
+        return false;
+    }
+    let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
+        return false;
+    };
+    if state.token.is_empty() && !state.guest {
+        return false;
+    }
+    let Some(current_device) = state.current_device.as_deref() else {
+        return false;
+    };
+    state.alarms.iter().any(|alarm| {
+        alarm.id == alarm_id
+            && alarm.active
+            && alarm.devices.iter().any(|device| device == current_device)
+            && alarm.modified < due_at
+            && alarm_occurs_at_ms(alarm, due_at)
+    })
 }
 
 /// Computes the earliest running countdown-timer reminder for the current
@@ -172,6 +198,43 @@ mod tests {
         assert!(next_alarm_json(&serde_json::to_string(&logged_out).unwrap(), now).is_empty());
         logged_out.guest = true;
         assert!(!next_alarm_json(&serde_json::to_string(&logged_out).unwrap(), now).is_empty());
+    }
+
+    #[test]
+    fn alarm_validation_rejects_stale_or_modified_occurrences() {
+        let mut state = state_with_alarm(true, vec!["dev-phone"]);
+        state.alarms[0].occurrence = AlarmCases::Daily;
+        state.alarms[0].time = [8, 0];
+        state.alarms[0].snooze = vec![0];
+        state.alarms[0].modified = 0;
+        let due = Local
+            .with_ymd_and_hms(2026, 7, 15, 8, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let json = serde_json::to_string(&state).unwrap();
+
+        assert!(alarm_is_current(&json, "alarm-1", due));
+        assert!(!alarm_is_current(&json, "missing", due));
+        assert!(!alarm_is_current(&json, "alarm-1", due + 1_000));
+
+        state.alarms[0].modified = due + 1;
+        let modified_json = serde_json::to_string(&state).unwrap();
+        assert!(!alarm_is_current(&modified_json, "alarm-1", due));
+
+        state.alarms[0].modified = 0;
+        state.alarms[0].active = false;
+        let inactive_json = serde_json::to_string(&state).unwrap();
+        assert!(!alarm_is_current(&inactive_json, "alarm-1", due));
+
+        state.alarms[0].active = true;
+        state.current_device = Some("other-device".to_owned());
+        let foreign_json = serde_json::to_string(&state).unwrap();
+        assert!(!alarm_is_current(&foreign_json, "alarm-1", due));
+
+        state.current_device = Some("dev-phone".to_owned());
+        state.alarms[0].snooze = vec![due];
+        let snooze_json = serde_json::to_string(&state).unwrap();
+        assert!(alarm_is_current(&snooze_json, "alarm-1", due + 300_000));
     }
 
     #[test]

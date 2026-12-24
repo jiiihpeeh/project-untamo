@@ -298,6 +298,43 @@ pub fn next_alarm_timestamp_at<Tz: TimeZone>(alarm: &Alarm, now: DateTime<Tz>) -
     }
 }
 
+/// True when `due` is an actual scheduled occurrence for `alarm`: either the
+/// regular local-time recurrence or its active snooze deadline. Used to reject
+/// stale platform broadcasts after an edit, delete, snooze, or dismissal.
+pub fn alarm_occurs_at<Tz: TimeZone>(alarm: &Alarm, due: DateTime<Tz>) -> bool {
+    let due_ms = due.timestamp_millis();
+    let tz = due.timezone();
+    let regular = match alarm.occurrence {
+        AlarmCases::Once | AlarmCases::Yearly => insert_date(&due, alarm.time, alarm.date)
+            .is_some_and(|candidate| candidate.timestamp_millis() == due_ms),
+        AlarmCases::Daily => local_datetime(&tz, due.date_naive(), alarm.time[0], alarm.time[1])
+            .is_some_and(|candidate| candidate.timestamp_millis() == due_ms),
+        AlarmCases::Weekly => {
+            let bit = 1u8 << due.weekday().num_days_from_monday();
+            alarm.weekdays & bit != 0
+                && local_datetime(&tz, due.date_naive(), alarm.time[0], alarm.time[1])
+                    .is_some_and(|candidate| candidate.timestamp_millis() == due_ms)
+        }
+    };
+    if regular {
+        return true;
+    }
+    let Some(&max_press) = alarm.snooze.iter().max() else {
+        return false;
+    };
+    max_press.saturating_add(SNOOZE_DELAY_MS) == due_ms
+        && snooze_due_ms(alarm, max_press) == Some(due_ms)
+}
+
+/// Convenience wrapper around [`alarm_occurs_at`] for platform bridges that
+/// carry the due time as Unix milliseconds.
+pub fn alarm_occurs_at_ms(alarm: &Alarm, due_ms: i64) -> bool {
+    let Some(due) = Local.timestamp_millis_opt(due_ms).single() else {
+        return false;
+    };
+    alarm_occurs_at(alarm, due)
+}
+
 /// Earliest due alarm timestamp inside
 /// `[now - catch_up_ms, now + ALARM_FIRE_LEAD_MS]`.
 ///
@@ -606,6 +643,30 @@ mod tests {
             next_alarm_timestamp_at(&alarm, now),
             Some(tz_at(tz, 2026, 7, 16, 8, 0).timestamp_millis())
         );
+    }
+
+    #[test]
+    fn occurrence_validation_accepts_regular_snooze_and_dst_gap_deadlines() {
+        let tz = New_York;
+        let mut daily = alarm(AlarmCases::Daily, [8, 0]);
+        let due = tz_at(tz, 2026, 7, 15, 8, 0);
+        assert!(alarm_occurs_at(&daily, due));
+        assert!(!alarm_occurs_at(&daily, due + Duration::seconds(1)));
+
+        let sunday = tz_at(tz, 2026, 3, 8, 8, 0);
+        let mut weekly = alarm(AlarmCases::Weekly, [8, 0]);
+        weekly.weekdays = 1 << 6;
+        assert!(alarm_occurs_at(&weekly, sunday));
+        weekly.weekdays = 1 << 0;
+        assert!(!alarm_occurs_at(&weekly, sunday));
+
+        let gap = alarm(AlarmCases::Daily, [2, 30]);
+        assert!(alarm_occurs_at(&gap, tz_at(tz, 2026, 3, 8, 3, 0)));
+
+        daily.snooze = vec![due.timestamp_millis()];
+        let snooze_due = due + Duration::minutes(5);
+        assert!(alarm_occurs_at(&daily, snooze_due));
+        assert!(!alarm_occurs_at(&daily, snooze_due + Duration::seconds(1)));
     }
 
     #[test]

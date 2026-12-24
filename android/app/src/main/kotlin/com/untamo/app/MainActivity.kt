@@ -205,8 +205,12 @@ class MainActivity : GameActivity() {
     private fun handleAlarmLaunch(intent: Intent?) {
         val alarmId = intent?.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID) ?: return
         if (alarmId.isNotEmpty()) {
+            val dueAt = intent.getLongExtra(AlarmScheduler.EXTRA_DUE_AT, 0L)
             intent.removeExtra(AlarmScheduler.EXTRA_ALARM_ID)
-            if (AlarmScheduler.isRecentlyDismissed(this, alarmId)) {
+            intent.removeExtra(AlarmScheduler.EXTRA_DUE_AT)
+            if (AlarmScheduler.isRecentlyDismissed(this, alarmId)
+                || !AlarmScheduler.isAlarmOccurrenceCurrent(this, alarmId, dueAt)
+            ) {
                 clearAlarmOverLockScreen()
                 return
             }

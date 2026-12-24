@@ -4,6 +4,11 @@ private external fun nativeComputeNextAlarm(stateJson: String): String
 private external fun nativeComputeNextAlarmWithCatchUp(stateJson: String): String
 private external fun nativeComputeNextReminder(stateJson: String): String
 private external fun nativeReminderDue(stateJson: String, timerId: String): Boolean
+private external fun nativeAlarmIsCurrent(
+    stateJson: String,
+    alarmId: String,
+    dueAt: Long,
+): Boolean
 private external fun nativeOnAlarmAction(action: String, alarmId: String): Boolean
 private external fun nativeApplyAlarmAction(
     statePath: String,
@@ -32,6 +37,15 @@ internal fun isReminderDue(stateJson: String, timerId: String): Boolean {
     NativeLibrary.ensureLoaded()
     return try {
         nativeReminderDue(stateJson, timerId)
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+internal fun isAlarmCurrent(stateJson: String, alarmId: String, dueAt: Long): Boolean {
+    NativeLibrary.ensureLoaded()
+    return try {
+        nativeAlarmIsCurrent(stateJson, alarmId, dueAt)
     } catch (_: Throwable) {
         false
     }

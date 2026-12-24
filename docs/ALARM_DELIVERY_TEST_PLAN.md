@@ -91,6 +91,10 @@ clients where noted below.
   fired, its `(alarm id, due timestamp)` is remembered so a later sync does not
   re-register the same occurrence. An occurrence missed by more than 60 seconds
   advances to the next one.
+- Alarm broadcasts, notification actions, and notification launches carry the
+  scheduled due timestamp. They are ignored unless the alarm is still active for
+  the current device and the due timestamp still matches a persisted occurrence;
+  stale intents after delete, edit, snooze, stop, or device switching are rejected.
 - Native Rust tests cover the bridge calculations; end-to-end firing still
   requires emulator and physical-device evidence.
 
@@ -143,7 +147,7 @@ Status values:
 | A03 | Doze and OEM battery restrictions measured | Timestamped physical-device runs | **Manual** |
 | A04 | Start/boot/sync catches up a recent missed occurrence once | Rust bridge tests + emulator + physical run | **Partial** — `catch_up_schedules_recent_missed_occurrence_but_future_mode_does_not`; device pending |
 | A05 | Already-fired occurrence is not rescheduled by later sync | Rust bridge test + device log showing no duplicate | **Partial** — strict-future bridge test and Kotlin fired-occurrence guard; device pending |
-| A06 | Stale alarm broadcast or stale notification Snooze/Stop after edit/delete is rejected | Race/device test | **Gap** — requires validation against current snapshot/due before acting |
+| A06 | Stale alarm broadcast or stale notification Snooze/Stop/launch after edit/delete is rejected | Race/device test | **Partial** — Rust occurrence validation tests plus Kotlin validation of fire/action/launch against snapshot/due; device race test pending |
 | A07 | 15-minute baseline sync flushes offline edits and reschedules | Emulator + physical run with app backgrounded | **Partial** — emulator evidence noted; physical pending |
 | A08 | Real FCM/autopush wake-up in background, killed, and Doze | Real Firebase/autopush credentials + device timing | **Gap** — no real FCM end-to-end evidence yet |
 | A09 | Exact-alarm permission denied falls back; notification/audio denials remain visible | Manual permission matrix | **Partial** — fallback code exists; physical pending |
@@ -184,10 +188,11 @@ CI already runs these suites in `.github/workflows/ci.yml`.
 
 ## Last automated verification (2026-12-24)
 
-- `core`: `cargo test --offline` — 58 unit tests and 8 CBOR/WS transport tests
+- `core`: `cargo test --offline` — 59 unit tests and 8 CBOR/WS transport tests
   passed; the live-backend test remained ignored as designed.
-- `native-gui`: `cargo test --offline` — 130 tests passed (including snapshots,
-  scheduler/watcher catch-up, DST/due-window bridge tests).
+- `native-gui`: `cargo test --offline` — 131 tests passed (including snapshots,
+  scheduler/watcher catch-up, DST/due-window bridge tests, and stale-occurrence
+  validation).
 - `web`: wasm tests under headless Firefox — 5 passed, including the late
   recurring-alarm catch-up regression.
 - Android compile checks: `cargo ndk -t x86_64 -P 26 check --offline --locked --lib`
@@ -227,13 +232,11 @@ Release gate:
 
 ## Known gaps to address next
 
-1. **A06 Android stale broadcasts/actions:** validate `EXTRA_ALARM_ID` and
-   `EXTRA_DUE_AT` against the current persisted snapshot before firing/acting.
-2. **A08 FCM/Doze:** run a real credential end-to-end test and record delivery
+1. **A08 FCM/Doze:** run a real credential end-to-end test and record delivery
    latency.
-3. **Physical-device matrix:** execute A01–A10 on Pixel, Samsung, and an
-   aggressive-battery OEM device.
-4. **Desktop release run:** execute D01–D10 on supported Linux desktop
+2. **Physical-device matrix:** execute A01–A10 on Pixel, Samsung, and an
+   aggressive-battery OEM device, including A06 stale broadcast/action races.
+3. **Desktop release run:** execute D01–D10 on supported Linux desktop
    sessions, especially autostart, suspend/resume, and explicit Quit handoff.
-5. **Web browser/PWA run:** verify W03–W09, including background throttling and
+4. **Web browser/PWA run:** verify W03–W09, including background throttling and
    the closed-tab Web Push limitation.
