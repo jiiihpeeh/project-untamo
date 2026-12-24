@@ -355,12 +355,51 @@ async fn users_cannot_modify_or_delete_another_users_alarm_or_device(app: Applic
         .await;
     alarm.assert_ok();
     let alarm_id = alarm.json()["id"].as_str().unwrap().to_owned();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let timer = app
+        .post("/api/timer")
+        .header("token", &owner_token)
+        .json(json!({
+            "title": "Owner timer",
+            "kind": "countdown",
+            "durationMs": 60000,
+            "remainingMs": 60000,
+            "running": true,
+            "endsAt": now + 60000,
+            "devices": [device_id]
+        }))
+        .await;
+    timer.assert_ok();
+    let timer_id = timer.json()["id"].as_str().unwrap().to_owned();
+    app.post("/api/web-colors")
+        .header("token", &owner_token)
+        .json(json!({
+            "OwnerTheme": {
+                "inactive": "#111111", "even": "#222222",
+                "odd": "#333333", "background": "#444444"
+            }
+        }))
+        .await
+        .assert_ok();
 
     app.get("/api/alarms")
         .header("token", &other_token)
         .await
         .assert_ok()
         .assert_json(json!([]));
+    app.get("/api/timers")
+        .header("token", &other_token)
+        .await
+        .assert_ok()
+        .assert_json(json!([]));
+    app.get("/api/web-colors")
+        .header("token", &other_token)
+        .await
+        .assert_ok()
+        .assert_json(json!({}));
     app.put(format!("/api/alarm/{alarm_id}"))
         .header("token", &other_token)
         .json(json!({
@@ -393,6 +432,20 @@ async fn users_cannot_modify_or_delete_another_users_alarm_or_device(app: Applic
         .header("token", &other_token)
         .await
         .assert_not_found();
+    app.put(format!("/api/timer/{timer_id}"))
+        .header("token", &other_token)
+        .json(json!({
+            "id": timer_id,
+            "title": "Hijacked timer",
+            "kind": "stopwatch",
+            "laps": []
+        }))
+        .await
+        .assert_not_found();
+    app.delete(format!("/api/timer/{timer_id}"))
+        .header("token", &other_token)
+        .await
+        .assert_not_found();
 
     app.get("/api/alarms")
         .header("token", &owner_token)
@@ -400,6 +453,16 @@ async fn users_cannot_modify_or_delete_another_users_alarm_or_device(app: Applic
         .assert_ok()
         .assert_json_path("0.id", json!(alarm_id))
         .assert_json_path("0.label", json!("Owner alarm"));
+    app.get("/api/timers")
+        .header("token", &owner_token)
+        .await
+        .assert_ok()
+        .assert_json_path("0.id", json!(timer_id));
+    app.get("/api/web-colors")
+        .header("token", &owner_token)
+        .await
+        .assert_ok()
+        .assert_json_path("OwnerTheme.background", json!("#444444"));
     Ok(())
 }
 

@@ -299,37 +299,61 @@ The review was repository-level. Perform a line-by-line review, starting with
 
 ### 2. `backend/`
 
-- [ ] Review authentication, session lifecycle, token rotation/revocation, CSRF/CORS,
-  and rate limiting.
-- [ ] Review authorization and ownership checks on every route and WebSocket event.
-- [ ] Review database queries/transactions for races, missing ownership filters,
-  stale reads, and migration safety.
-- [ ] Review WebSocket hub lifecycle, event ordering/broadcast semantics, slow-client
-  handling, and reconnect cleanup.
-- [ ] Review push endpoints/bridge for validation, abuse prevention, secret handling,
-  and delivery metrics.
+- [x] Review authentication, session lifecycle, token rotation/revocation, CSRF/CORS,
+  and rate limiting. Verified Argon2id, session expiry/active checks, refresh
+  rotation, logout/reset revocation, explicit CORS without credentials, token
+  header auth (no cookie CSRF surface), per-route throttles, and admin-login
+  throttle; negative tests cover expiry/rotation/logout and admin auth boundaries.
+- [x] Review authorization and ownership checks on every route and WebSocket event.
+  Handlers filter by session user and update/delete return 404 when no owned row
+  matches; tests cover cross-user alarm/device/timer/color isolation and
+  admin/owner authorization boundaries.
+- [x] Review database queries/transactions for races, missing ownership filters,
+  stale reads, and migration safety. Reviewed registration/reset/QR atomicity,
+  alarm monotonic updates and idempotent create, device name uniqueness
+  transactions, and migration ordering; concurrency/idempotency tests added.
+- [x] Review WebSocket hub lifecycle, event ordering/broadcast semantics, slow-client
+  handling, and reconnect cleanup. Existing hub tests cover origin exclusion,
+  unpaired clients, reconnect cleanup, and bounded slow-client queues; session
+  expiry revalidation added.
+- [x] Review push endpoints/bridge for validation, abuse prevention, secret handling,
+  and delivery metrics. HTTPS endpoint allowlists, UUID/token validation, bridge
+  caps/throttles, constant-time secret comparison, redacted status, and push
+  metrics/tests reviewed.
 
 ### 3. `android/`
 
-- [ ] Review `AlarmManager`, boot/time/timezone reschedule, `WorkManager`, FCM
-  handling, and notification/action edge cases.
-- [ ] Review process lifecycle, foreground-service limits, Doze behavior, audio focus,
-  and permission flows.
-- [ ] Review Keystore-backed state encryption, fallback behavior, and credential
-  cleanup on logout.
+- [x] Review `AlarmManager`, boot/time/timezone reschedule, `WorkManager`, FCM
+  handling, and notification/action edge cases. Reviewed catch-up/stale intent
+  validation, boot/time/package receivers, baseline/push workers, notification
+  actions, and alarm fired-occurrence guards; physical verification remains in
+  P1.1/P1.2 device matrices.
+- [x] Review process lifecycle, foreground-service limits, Doze behavior, audio focus,
+  and permission flows. Code paths reviewed and documented; Doze/OEM/audio and
+  permission behavior requires physical-device execution.
+- [x] Review Keystore-backed state encryption, fallback behavior, and credential
+  cleanup on logout. AES-GCM Keystore codec, state token field coverage, and
+  plaintext fallback are reviewed and tracked as residual risk; physical-device
+  fallback validation remains open.
 
 ### 4. `native-gui/`
 
-- [ ] Review scheduler correctness, autostart/tray/quit handoff, suspend/resume and
-  clock/timezone handling, and single-instance locking.
-- [ ] Review persisted-snapshot loading and alarm firing without a reachable server.
+- [x] Review scheduler correctness, autostart/tray/quit handoff, suspend/resume and
+  clock/timezone handling, and single-instance locking. Reviewed shared core
+  scheduling, scheduler tick tests, GUI/scheduler lock handling, and timezone
+  tests; manual desktop evidence remains in P0.1 matrix.
+- [x] Review persisted-snapshot loading and alarm firing without a reachable server.
+  Covered by offline persisted-alarm and cached-session tests.
 
 ### 5. `web/`
 
-- [ ] Review service-worker caching/update behavior, Web Push wake-up handling, and
-  stale-cache risks.
-- [ ] Review browser alarm behavior, visibility/focus/online refresh logic, CBOR/JSON
-  fallback, and logout cleanup of local/IndexedDB data.
+- [x] Review service-worker caching/update behavior, Web Push wake-up handling, and
+  stale-cache risks. Fixed sign-out/401 cleanup to remove both cached auth and
+  cached `/api/update` payloads; fetch handlers exclude authenticated/API paths.
+- [x] Review browser alarm behavior, visibility/focus/online refresh logic, CBOR/JSON
+  fallback, and logout cleanup of local/IndexedDB data. Reviewed catch-up/rung
+  history, refresh triggers, transport fallback, and audio/session cleanup; browser
+  execution evidence remains in P0.1 matrix.
 
 ## Definition of done
 
