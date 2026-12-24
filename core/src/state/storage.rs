@@ -136,15 +136,20 @@ pub fn load_state(path: &Path) -> PersistedState {
     }
 }
 
-pub fn save_state(path: &Path, state: &PersistedState) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+fn state_revision(path: &Path) -> u64 {
+    if let Ok(state) = decode_file(path) {
+        return state.revision;
     }
-    // Serialize concurrent writers (for example the Android UI process and a
-    // WorkManager sync worker) before touching the temporary/backup files.
-    let _write_lock = acquire_write_lock(path)?;
+    decode_file(&backup_path(path))
+        .map(|state| state.revision)
+        .unwrap_or(0)
+}
+
+fn write_state_locked(path: &Path, state: &PersistedState, revision: u64) -> io::Result<()> {
+    let mut next = state.clone();
+    next.revision = revision;
     let serialized =
-        encode_state(state).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+        encode_state(&next).map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
     let sequence = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_path = sidecar_path(path, &format!(".tmp.{}.{}", std::process::id(), sequence));
     if let Err(error) = write_private_file(&tmp_path, &serialized) {
@@ -164,6 +169,38 @@ pub fn save_state(path: &Path, state: &PersistedState) -> io::Result<()> {
     }
     sync_parent(path);
     Ok(())
+}
+
+pub fn save_state(path: &Path, state: &PersistedState) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    // Serialize concurrent writers (for example the Android UI process and a
+    // WorkManager sync worker) before touching the temporary/backup files.
+    let _write_lock = acquire_write_lock(path)?;
+    let current = state_revision(path);
+    let revision = current.max(state.revision).saturating_add(1);
+    write_state_locked(path, state, revision)
+}
+
+/// Saves only when the caller's revision still matches the on-disk revision.
+/// Returns the new revision on success, or `ErrorKind::WouldBlock` when another
+/// writer committed in the meantime.
+pub fn save_state_checked(path: &Path, state: &PersistedState) -> io::Result<u64> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let _write_lock = acquire_write_lock(path)?;
+    let current = state_revision(path);
+    if state.revision != current {
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "state changed on disk",
+        ));
+    }
+    let revision = current.saturating_add(1);
+    write_state_locked(path, state, revision)?;
+    Ok(revision)
 }
 
 fn acquire_write_lock(path: &Path) -> io::Result<fs::File> {
@@ -315,6 +352,40 @@ mod tests {
             serde_json::from_str(&backup_raw).expect("backup remains valid");
         assert_eq!(backup.token, "first-token");
         assert_eq!(load_state(&path).token, "third-token");
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(backup_path(&path));
+        let _ = fs::remove_file(lock_path(&path));
+    }
+
+    #[test]
+    fn checked_save_rejects_stale_revision() {
+        let path =
+            std::env::temp_dir().join(format!("untamo-state-cas-{}.json", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(backup_path(&path));
+        let _ = fs::remove_file(lock_path(&path));
+
+        let mut first = PersistedState {
+            token: "first".to_owned(),
+            ..Default::default()
+        };
+        save_state(&path, &first).expect("initial save");
+        first = load_state(&path);
+        assert_eq!(first.revision, 1);
+        let revision = save_state_checked(&path, &first).expect("checked save");
+        assert_eq!(revision, 2);
+        let mut stale = first;
+        assert_eq!(
+            save_state_checked(&path, &stale)
+                .expect_err("stale writer must be rejected")
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        stale = load_state(&path);
+        assert_eq!(stale.revision, 2);
+        stale.token = "updated".to_owned();
+        assert_eq!(save_state_checked(&path, &stale).expect("fresh save"), 3);
+        assert_eq!(load_state(&path).token, "updated");
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(backup_path(&path));
         let _ = fs::remove_file(lock_path(&path));

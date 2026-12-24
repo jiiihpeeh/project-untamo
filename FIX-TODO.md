@@ -443,6 +443,11 @@ logs, or CI run).
 - [x] Desktop log rotation: detached app/scheduler logs now copy-truncate in
   place on a background watcher (open append handle remains valid); test
   `live_log_rotation_preserves_old_content_and_open_append_handle`.
+- [x] Concurrent state saves: persisted state carries a revision; GUI saves use
+  compare-and-swap and three-way merge against externally updated state (alarm
+  and timer entity merges preserve pending/local changes while keeping
+  background/server updates). Tests: `checked_save_rejects_stale_revision`,
+  `concurrent_gui_save_merges_background_state_changes`.
 - [x] Backend hardening: register-check frame/message limits and idle timeout;
   edit-user password verification throttle (separate integration binary test to
   avoid shared-cache reset races); settings atomic writes now propagate errors
@@ -464,14 +469,12 @@ logs, or CI run).
   image; dev launcher rejects occupied fixed ports and no longer accepts the
   misleading `--no-ui` alias.
 - [x] Docs: QR debug-only manual entry, `UNTAMO_SERVER_URL` and trusted proxy
-  docs, test counts (`core` 84+8, backend 24 unit + 25 integration incl.
-  edit-user rate-limit, native 141, web 6), sync contract cleanup, and release
+  docs, test counts (`core` 85+8, backend 24 unit + 25 integration incl.
+  edit-user rate-limit, native 142, web 6), sync contract cleanup, and release
   bundle sizes refreshed.
 
 ### Still open after this pass
 
-- [ ] Concurrent GUI full-snapshot saves vs WorkManager background sync still
-  need revision/compare-and-swap or reload-merge protection.
 - [ ] Browser service-worker offline/update behavior, web offline alarm ring, and
   new web/native UI flows need manual/browser verification.
 - [ ] Physical Android device matrix, production observability pipeline,

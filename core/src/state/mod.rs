@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::models::*;
 
 pub mod storage;
-pub use storage::{load_state, save_state};
+pub use storage::{load_state, save_state, save_state_checked};
 
 #[cfg(not(target_os = "android"))]
 pub const DEFAULT_SERVER: &str = "http://localhost:3001";
@@ -79,6 +79,8 @@ pub struct PersistedState {
     pub ws_action: String,
     pub ws_register: String,
     pub extended: String,
+    #[serde(default)]
+    pub revision: u64,
 }
 
 impl Default for PersistedState {
@@ -120,6 +122,7 @@ impl Default for PersistedState {
             ws_address,
             address,
             extended: String::new(),
+            revision: 0,
         }
     }
 }

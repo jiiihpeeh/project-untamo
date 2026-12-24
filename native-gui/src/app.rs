@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -16,7 +16,8 @@ use tokio::sync::{mpsc, watch};
 use untamo_core::api::{ActionEvent, ApiClient};
 use untamo_core::domain::sync::{apply_alarm_response, apply_server_alarm};
 use untamo_core::models::*;
-use untamo_core::{PersistedState, load_state, merge_server_alarms, save_state};
+use untamo_core::state::save_state_checked;
+use untamo_core::{PersistedState, load_state, merge_server_alarms};
 
 use crate::audio::AudioHandle;
 use crate::ui::state::*;
@@ -27,6 +28,194 @@ use crate::ui::widgets;
 pub(crate) const AUDIO_EXTENSION: &str = "opus";
 #[cfg(not(target_os = "android"))]
 pub(crate) const AUDIO_EXTENSION: &str = "wav";
+
+fn json_array(value: Option<&serde_json::Value>) -> Vec<serde_json::Value> {
+    value
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn item_id(value: &serde_json::Value) -> Option<String> {
+    value
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
+fn item_i64(value: &serde_json::Value, key: &str) -> i64 {
+    value
+        .get(key)
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0)
+}
+
+fn merge_alarm_arrays(
+    base: &[serde_json::Value],
+    local: &[serde_json::Value],
+    disk: &[serde_json::Value],
+) -> serde_json::Value {
+    let base_by_id: BTreeMap<String, &serde_json::Value> = base
+        .iter()
+        .filter_map(|item| item_id(item).map(|id| (id, item)))
+        .collect();
+    let local_by_id: BTreeMap<String, &serde_json::Value> = local
+        .iter()
+        .filter_map(|item| item_id(item).map(|id| (id, item)))
+        .collect();
+    let mut merged: BTreeMap<String, serde_json::Value> = disk
+        .iter()
+        .filter_map(|item| item_id(item).map(|id| (id, item.clone())))
+        .collect();
+    for (id, local_item) in &local_by_id {
+        let base_item = base_by_id.get(id).copied();
+        let local_changed = base_item != Some(*local_item);
+        if let Some(disk_item) = merged.get(id) {
+            let disk_changed = base_item != Some(disk_item);
+            let local_offline = local_item
+                .get("offline")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let take_local = match (local_changed, disk_changed) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => {
+                    local_offline
+                        && item_i64(local_item, "modified") >= item_i64(disk_item, "modified")
+                        || item_i64(local_item, "modified") > item_i64(disk_item, "modified")
+                        || (item_i64(local_item, "modified") == item_i64(disk_item, "modified")
+                            && local_offline)
+                }
+            };
+            if take_local {
+                merged.insert(id.clone(), (*local_item).clone());
+            }
+        } else if !base_by_id.contains_key(id) {
+            merged.insert(id.clone(), (*local_item).clone());
+        }
+    }
+    serde_json::Value::Array(merged.into_values().collect())
+}
+
+fn merge_timer_arrays(
+    base: &[serde_json::Value],
+    local: &[serde_json::Value],
+    disk: &[serde_json::Value],
+) -> serde_json::Value {
+    let base_by_id: BTreeMap<String, &serde_json::Value> = base
+        .iter()
+        .filter_map(|item| item_id(item).map(|id| (id, item)))
+        .collect();
+    let local_by_id: BTreeMap<String, &serde_json::Value> = local
+        .iter()
+        .filter_map(|item| item_id(item).map(|id| (id, item)))
+        .collect();
+    let mut merged: BTreeMap<String, serde_json::Value> = disk
+        .iter()
+        .filter_map(|item| item_id(item).map(|id| (id, item.clone())))
+        .collect();
+    for (id, local_item) in &local_by_id {
+        let base_item = base_by_id.get(id).copied();
+        let local_changed = base_item != Some(*local_item);
+        if let Some(disk_item) = merged.get(id) {
+            let disk_changed = base_item != Some(disk_item);
+            let take_local = match (local_changed, disk_changed) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => item_i64(local_item, "updated") >= item_i64(disk_item, "updated"),
+            };
+            if take_local {
+                merged.insert(id.clone(), (*local_item).clone());
+            }
+        } else if !base_by_id.contains_key(id) {
+            merged.insert(id.clone(), (*local_item).clone());
+        }
+    }
+    serde_json::Value::Array(merged.into_values().collect())
+}
+
+fn is_local_preference_key(key: &str) -> bool {
+    matches!(
+        key,
+        "nav_bar_top"
+            | "mt"
+            | "mb"
+            | "height"
+            | "card_colors"
+            | "clock24"
+            | "close_task"
+            | "snooze_press"
+            | "is_light"
+            | "volume"
+            | "notification_type"
+            | "theme"
+            | "fingerprint"
+            | "guest"
+            | "guest_device_id"
+            | "address"
+            | "ws_address"
+            | "ws_action"
+            | "ws_register"
+    )
+}
+
+fn merge_conflicting_state(
+    base: &PersistedState,
+    local: &PersistedState,
+    disk: &PersistedState,
+) -> PersistedState {
+    let Ok(serde_json::Value::Object(base_obj)) = serde_json::to_value(base) else {
+        return disk.clone();
+    };
+    let Ok(serde_json::Value::Object(local_obj)) = serde_json::to_value(local) else {
+        return disk.clone();
+    };
+    let Ok(serde_json::Value::Object(disk_obj)) = serde_json::to_value(disk) else {
+        return disk.clone();
+    };
+    let keys: BTreeSet<&String> = base_obj
+        .keys()
+        .chain(local_obj.keys())
+        .chain(disk_obj.keys())
+        .collect();
+    let mut out = serde_json::Map::new();
+    for key in keys {
+        if key == "revision" {
+            out.insert(key.clone(), serde_json::json!(disk.revision));
+            continue;
+        }
+        let base_value = base_obj.get(key);
+        let local_value = local_obj.get(key);
+        let disk_value = disk_obj.get(key);
+        let merged = if local_value == disk_value {
+            local_value.or(disk_value).cloned()
+        } else if local_value == base_value {
+            disk_value.cloned()
+        } else if disk_value == base_value {
+            local_value.cloned()
+        } else {
+            match key.as_str() {
+                "alarms" => Some(merge_alarm_arrays(
+                    &json_array(base_value),
+                    &json_array(local_value),
+                    &json_array(disk_value),
+                )),
+                "timers" => Some(merge_timer_arrays(
+                    &json_array(base_value),
+                    &json_array(local_value),
+                    &json_array(disk_value),
+                )),
+                key if is_local_preference_key(key) => local_value.cloned(),
+                _ => disk_value.cloned(),
+            }
+        };
+        if let Some(value) = merged {
+            out.insert(key.clone(), value);
+        }
+    }
+    serde_json::from_value(serde_json::Value::Object(out)).unwrap_or_else(|_| disk.clone())
+}
 
 #[cfg(target_os = "android")]
 fn bundled_audio(name: &str) -> Option<&'static [u8]> {
@@ -220,6 +409,7 @@ pub struct UntamoApp {
     pub(crate) runtime: Runtime,
     pub(crate) api: ApiClient,
     pub(crate) state: PersistedState,
+    committed_state: PersistedState,
     pub(crate) state_path: PathBuf,
     pub(crate) session: SessionStatus,
     /// The cached session remains usable while the server is unreachable.
@@ -335,10 +525,12 @@ impl UntamoApp {
         state.is_light = initial_light;
         theme::apply_theme(&cc.egui_ctx, initial_light);
 
+        let committed_state = state.clone();
         let mut app = Self {
             runtime,
             api,
             state,
+            committed_state,
             state_path,
             session: SessionStatus::NotValid,
             session_offline: false,
@@ -448,9 +640,35 @@ impl UntamoApp {
         Palette::new(self.light(ctx))
     }
 
-    pub(crate) fn save(&self) {
-        if let Err(err) = save_state(&self.state_path, &self.state) {
-            tracing::warn!("failed to save state: {err}");
+    pub(crate) fn save(&mut self) {
+        let mut attempts = 0;
+        loop {
+            match save_state_checked(&self.state_path, &self.state) {
+                Ok(revision) => {
+                    self.state.revision = revision;
+                    self.committed_state = self.state.clone();
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock && attempts < 3 => {
+                    let disk = load_state(&self.state_path);
+                    let mut merged =
+                        merge_conflicting_state(&self.committed_state, &self.state, &disk);
+                    merged.revision = disk.revision;
+                    self.committed_state = disk;
+                    self.state = merged;
+                    attempts += 1;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    tracing::warn!("state changed repeatedly while saving; reloading disk state");
+                    self.state = load_state(&self.state_path);
+                    self.committed_state = self.state.clone();
+                    break;
+                }
+                Err(err) => {
+                    tracing::warn!("failed to save state: {err}");
+                    break;
+                }
+            }
         }
         crate::platform::android_reschedule_alarm();
     }
@@ -3049,10 +3267,12 @@ impl UntamoApp {
         };
         state.is_light = initial_light;
         theme::apply_theme(ctx, initial_light);
+        let committed_state = state.clone();
         Self {
             runtime,
             api,
             state,
+            committed_state,
             state_path,
             session: SessionStatus::NotValid,
             session_offline: false,
@@ -3910,6 +4130,50 @@ mod tests {
         let (id, due) = app.scheduled_alarm.clone().expect("rescheduled alarm");
         assert_eq!(id, "alarm-1");
         assert!(due < far_future);
+    }
+
+    #[test]
+    fn concurrent_gui_save_merges_background_state_changes() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let state = PersistedState {
+            token: "merge-token".to_owned(),
+            fingerprint: format!("merge-test-{unique}"),
+            ..Default::default()
+        };
+        let ctx = Context::default();
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        let _ = std::fs::remove_file(&app.state_path);
+        app.save();
+
+        let mut disk = untamo_core::load_state(&app.state_path);
+        disk.alarms.push(test_alarm("remote-alarm", 10, false));
+        disk.volume = 0.9;
+        untamo_core::save_state(&app.state_path, &disk).unwrap();
+
+        app.state.volume = 0.2;
+        app.state.alarms.push(test_alarm("localOFFLINE", 20, true));
+        app.save();
+
+        let saved = untamo_core::load_state(&app.state_path);
+        assert_eq!(saved.volume, 0.2);
+        assert!(saved.alarms.iter().any(|alarm| alarm.id == "remote-alarm"));
+        assert!(
+            saved
+                .alarms
+                .iter()
+                .any(|alarm| alarm.id == "localOFFLINE" && alarm.offline)
+        );
+        assert!(
+            app.state
+                .alarms
+                .iter()
+                .any(|alarm| alarm.id == "remote-alarm")
+        );
+        assert!(saved.revision > disk.revision);
+        let _ = std::fs::remove_file(&app.state_path);
     }
 
     #[test]
