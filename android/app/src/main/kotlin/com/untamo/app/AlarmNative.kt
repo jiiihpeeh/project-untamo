@@ -1,14 +1,17 @@
 package com.untamo.app
 
-private external fun nativeComputeNextAlarm(stateJson: String): String
-private external fun nativeComputeNextAlarmWithCatchUp(stateJson: String): String
-private external fun nativeComputeNextReminder(stateJson: String): String
-private external fun nativeReminderDue(stateJson: String, timerId: String): Boolean
-private external fun nativeAlarmIsCurrent(
+private const val ALARM_QUERY_NEXT = 0
+private const val ALARM_QUERY_NEXT_WITH_CATCH_UP = 1
+private const val ALARM_QUERY_IS_CURRENT = 2
+
+private external fun nativeComputeNextAlarm(
     stateJson: String,
+    mode: Int,
     alarmId: String,
     dueAt: Long,
-): Boolean
+): String
+private external fun nativeComputeNextReminder(stateJson: String): String
+private external fun nativeReminderDue(stateJson: String, timerId: String): Boolean
 private external fun nativeOnAlarmAction(action: String, alarmId: String): Boolean
 private external fun nativeApplyAlarmAction(
     statePath: String,
@@ -21,11 +24,8 @@ internal fun computeNextAlarmJson(stateJson: String, catchUp: Boolean = false): 
     // Ensure the cdylib is loaded even when this runs in a BroadcastReceiver
     // process that has not created MainActivity yet.
     NativeLibrary.ensureLoaded()
-    return if (catchUp) {
-        nativeComputeNextAlarmWithCatchUp(stateJson)
-    } else {
-        nativeComputeNextAlarm(stateJson)
-    }
+    val mode = if (catchUp) ALARM_QUERY_NEXT_WITH_CATCH_UP else ALARM_QUERY_NEXT
+    return nativeComputeNextAlarm(stateJson, mode, "", 0L)
 }
 
 internal fun computeNextReminderJson(stateJson: String): String {
@@ -45,7 +45,7 @@ internal fun isReminderDue(stateJson: String, timerId: String): Boolean {
 internal fun isAlarmCurrent(stateJson: String, alarmId: String, dueAt: Long): Boolean {
     NativeLibrary.ensureLoaded()
     return try {
-        nativeAlarmIsCurrent(stateJson, alarmId, dueAt)
+        nativeComputeNextAlarm(stateJson, ALARM_QUERY_IS_CURRENT, alarmId, dueAt) == "1"
     } catch (_: Throwable) {
         false
     }

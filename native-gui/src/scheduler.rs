@@ -120,6 +120,7 @@ fn scheduled_alarm_is_current(
     })
 }
 
+#[allow(unsafe_code)]
 fn configure_detached(command: &mut Command, state_path: &Path, log_name: &str) {
     command.env("UNTAMO_EGUI_STATE", state_path);
     command.stdin(Stdio::null()).stdout(Stdio::null());

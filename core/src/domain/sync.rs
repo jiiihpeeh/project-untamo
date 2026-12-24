@@ -1,0 +1,323 @@
+use crate::models::Alarm;
+
+pub struct AlarmMerge {
+    pub alarms: Vec<Alarm>,
+    pub offline_inserts: Vec<Alarm>,
+    pub offline_edits: Vec<Alarm>,
+}
+
+/// Server events are applied in timestamp order per alarm. A pending local
+/// offline edit wins ties until it has been flushed to the server.
+pub fn server_alarm_should_replace(current: &Alarm, incoming: &Alarm) -> bool {
+    if current.offline && current.modified >= incoming.modified {
+        false
+    } else {
+        incoming.modified >= current.modified
+    }
+}
+
+/// Applies an alarm received from a server event (WebSocket or full update).
+/// Returns whether local state changed.
+pub fn apply_server_alarm(alarms: &mut Vec<Alarm>, incoming: Alarm) -> bool {
+    if let Some(existing) = alarms.iter_mut().find(|alarm| alarm.id == incoming.id) {
+        if !server_alarm_should_replace(existing, &incoming) {
+            return false;
+        }
+        *existing = incoming;
+        true
+    } else {
+        alarms.push(incoming);
+        true
+    }
+}
+
+/// Applies the response to an edit this client attempted. If the local alarm
+/// still has the attempted timestamp, the response is authoritative even when
+/// server and client clocks disagree. Otherwise the normal server-event order
+/// applies so a late response cannot overwrite a newer remote edit.
+pub fn alarm_response_should_replace(
+    current: &Alarm,
+    incoming: &Alarm,
+    attempted_modified: i64,
+) -> bool {
+    current.modified == attempted_modified || server_alarm_should_replace(current, incoming)
+}
+
+pub fn apply_alarm_response(
+    alarms: &mut [Alarm],
+    incoming: Alarm,
+    attempted_modified: i64,
+) -> bool {
+    let Some(existing) = alarms.iter_mut().find(|alarm| alarm.id == incoming.id) else {
+        // An edit response must not resurrect an alarm deleted by a newer event.
+        return false;
+    };
+    if !alarm_response_should_replace(existing, &incoming, attempted_modified) {
+        return false;
+    }
+    *existing = incoming;
+    true
+}
+
+fn unique_alarms(alarms: Vec<Alarm>) -> Vec<Alarm> {
+    let mut unique: Vec<Alarm> = Vec::with_capacity(alarms.len());
+    for alarm in alarms {
+        if let Some(existing) = unique.iter_mut().find(|item| item.id == alarm.id) {
+            *existing = alarm;
+        } else {
+            unique.push(alarm);
+        }
+    }
+    unique
+}
+
+/// Merges server alarms with local offline edits/inserts. Pending offline edits
+/// whose timestamp is at least as new as the server copy are kept and queued
+/// for flush; server deletes still remove edited non-insert alarms because
+/// deletions have no tombstone. Offline inserts are always preserved.
+pub fn merge_server_alarms(local_alarms: Vec<Alarm>, server_alarms: Vec<Alarm>) -> AlarmMerge {
+    let mut merged: Vec<Alarm> = Vec::new();
+    let mut offline_inserts: Vec<Alarm> = Vec::new();
+    let mut offline_edits: Vec<Alarm> = Vec::new();
+    for server_alarm in server_alarms {
+        if let Some(local) = local_alarms
+            .iter()
+            .find(|alarm| alarm.id == server_alarm.id)
+            && local.offline
+            && local.modified >= server_alarm.modified
+        {
+            merged.push(local.clone());
+            offline_edits.push(local.clone());
+        } else {
+            merged.push(server_alarm);
+        }
+    }
+    for local in &local_alarms {
+        if local.id.ends_with("OFFLINE") {
+            merged.push(local.clone());
+            offline_inserts.push(local.clone());
+        }
+    }
+    AlarmMerge {
+        alarms: unique_alarms(merged),
+        offline_inserts,
+        offline_edits,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::AlarmCases;
+    use proptest::prelude::*;
+
+    fn alarm(id: &str, modified: i64, label: &str) -> Alarm {
+        Alarm {
+            id: id.to_owned(),
+            occurrence: AlarmCases::Daily,
+            time: [8, 0],
+            label: label.to_owned(),
+            devices: vec!["dev-1".to_owned()],
+            snooze: vec![0],
+            tune: "rooster".to_owned(),
+            active: true,
+            modified,
+            fingerprint: "fp".to_owned(),
+            ..Default::default()
+        }
+    }
+
+    fn alarm_strategy() -> impl Strategy<Value = Alarm> {
+        (
+            "[a-z]{1,8}",
+            any::<i64>(),
+            "[a-zA-Z0-9]{1,12}",
+            any::<bool>(),
+        )
+            .prop_map(|(id, modified, label, offline)| {
+                let mut alarm = alarm(&id, modified, &label);
+                alarm.offline = offline;
+                alarm
+            })
+    }
+
+    #[test]
+    fn stale_and_duplicate_server_events_are_idempotent() {
+        let mut alarms = vec![alarm("a", 20, "current")];
+        assert!(!apply_server_alarm(&mut alarms, alarm("a", 10, "stale")));
+        assert_eq!(alarms[0].label, "current");
+
+        let duplicate = alarm("a", 20, "current");
+        assert!(apply_server_alarm(&mut alarms, duplicate.clone()));
+        assert!(apply_server_alarm(&mut alarms, duplicate));
+        assert_eq!(alarms.len(), 1);
+        assert_eq!(alarms[0].label, "current");
+    }
+
+    #[test]
+    fn pending_offline_edit_wins_ties_but_not_newer_server_state() {
+        let mut pending = alarm("a", 50, "offline");
+        pending.offline = true;
+        assert!(!server_alarm_should_replace(
+            &pending,
+            &alarm("a", 50, "server")
+        ));
+        assert!(!server_alarm_should_replace(
+            &pending,
+            &alarm("a", 40, "server")
+        ));
+        assert!(server_alarm_should_replace(
+            &pending,
+            &alarm("a", 51, "server")
+        ));
+    }
+
+    #[test]
+    fn response_guard_accepts_own_edit_and_rejects_late_response() {
+        let current = alarm("a", 50, "newer remote");
+        let own_response = alarm("a", 10, "own older response");
+        assert!(!alarm_response_should_replace(&current, &own_response, 5));
+        assert!(alarm_response_should_replace(
+            &alarm("a", 5, "pending request"),
+            &own_response,
+            5
+        ));
+        let mut alarms = vec![alarm("a", 5, "pending request")];
+        assert!(apply_alarm_response(&mut alarms, own_response.clone(), 5));
+        assert_eq!(alarms[0].label, "own older response");
+
+        let mut deleted = vec![];
+        assert!(!apply_alarm_response(&mut deleted, own_response, 5));
+        assert!(deleted.is_empty());
+    }
+
+    #[test]
+    fn merge_preserves_offline_inserts_and_server_delete_wins() {
+        let mut pending_edit = alarm("edited", 50, "offline edit");
+        pending_edit.offline = true;
+        let mut deleted_local = alarm("deleted", 80, "offline edit of deleted");
+        deleted_local.offline = true;
+        let mut inserted = alarm("newOFFLINE", 60, "offline insert");
+        inserted.offline = true;
+        let server = vec![alarm("edited", 40, "server older")];
+        let merged = merge_server_alarms(
+            vec![pending_edit.clone(), deleted_local, inserted.clone()],
+            server,
+        );
+        assert_eq!(merged.alarms.len(), 2);
+        assert_eq!(
+            merged
+                .alarms
+                .iter()
+                .find(|item| item.id == "edited")
+                .unwrap()
+                .label,
+            "offline edit"
+        );
+        assert!(!merged.alarms.iter().any(|item| item.id == "deleted"));
+        assert!(merged.alarms.iter().any(|item| item.id == "newOFFLINE"));
+        assert_eq!(merged.offline_edits.len(), 1);
+        assert_eq!(merged.offline_inserts.len(), 1);
+    }
+
+    proptest! {
+        #[test]
+        fn server_event_sequences_converge_regardless_of_order_and_duplicates(
+            updates in prop::collection::vec(("[a-zA-Z0-9]{1,12}", 0usize..50), 0..40)
+        ) {
+            let mut events: Vec<(Alarm, i64)> = updates
+                .into_iter()
+                .enumerate()
+                .map(|(index, (label, _))| {
+                    let modified = index as i64 + 1;
+                    (alarm("a", modified, &label), modified)
+                })
+                .collect();
+            let highest = events
+                .iter()
+                .max_by_key(|(_, modified)| *modified)
+                .map(|(alarm, _)| alarm.clone());
+
+            let mut forward = vec![alarm("a", 0, "initial")];
+            for (event, _) in &events {
+                apply_server_alarm(&mut forward, event.clone());
+                apply_server_alarm(&mut forward, event.clone());
+            }
+
+            events.reverse();
+            let mut reverse = vec![alarm("a", 0, "initial")];
+            for (event, _) in &events {
+                apply_server_alarm(&mut reverse, event.clone());
+            }
+
+            assert_eq!(forward, reverse);
+            if let Some(highest) = highest {
+                prop_assert_eq!(&forward[0], &highest);
+            }
+        }
+
+        #[test]
+        fn merge_preserves_all_offline_inserts_and_is_idempotent(
+            insert_count in 0usize..6,
+            server_count in 0usize..6,
+        ) {
+            let inserts: Vec<Alarm> = (0..insert_count)
+                .map(|index| {
+                    let mut value = alarm(&format!("insert{index}OFFLINE"), index as i64 + 1, "insert");
+                    value.offline = true;
+                    value
+                })
+                .collect();
+            let server: Vec<Alarm> = (0..server_count)
+                .map(|index| alarm(&format!("server{index}"), index as i64 + 1, "server"))
+                .collect();
+            let first = merge_server_alarms(inserts.clone(), server.clone());
+            let second = merge_server_alarms(first.alarms.clone(), server);
+            prop_assert_eq!(first.alarms, second.alarms);
+            prop_assert_eq!(first.offline_inserts.len(), insert_count);
+            prop_assert_eq!(first.offline_inserts, inserts);
+        }
+
+        #[test]
+        fn offline_edit_survives_merge_if_not_older_than_server(
+            local_modified in 0i64..100,
+            server_modified in 0i64..100,
+        ) {
+            let mut local = alarm("a", local_modified, "local");
+            local.offline = true;
+            let server = vec![alarm("a", server_modified, "server")];
+            let merged = merge_server_alarms(vec![local], server);
+            if local_modified >= server_modified {
+                prop_assert_eq!(&merged.alarms[0].label, "local");
+                prop_assert_eq!(merged.offline_edits.len(), 1);
+            } else {
+                prop_assert_eq!(&merged.alarms[0].label, "server");
+                prop_assert!(merged.offline_edits.is_empty());
+            }
+        }
+
+        #[test]
+        fn server_alarm_sequence_is_idempotent_and_unique_by_id(
+            events in prop::collection::vec(alarm_strategy(), 0..30)
+        ) {
+            let mut state = vec![];
+            for event in &events {
+                apply_server_alarm(&mut state, event.clone());
+                apply_server_alarm(&mut state, event.clone());
+            }
+            let mut ids: Vec<&str> = state.iter().map(|alarm| alarm.id.as_str()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            prop_assert_eq!(ids.len(), state.len());
+
+            let replay = {
+                let mut replay = state.clone();
+                for event in &events {
+                    apply_server_alarm(&mut replay, event.clone());
+                }
+                replay
+            };
+            prop_assert_eq!(state, replay);
+        }
+    }
+}

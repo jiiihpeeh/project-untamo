@@ -17,6 +17,19 @@ stack.
 | `docs/` | Parity ledger, CBOR transport plan, and remaining work checklists. |
 | `old_experiments/` | Archived prototypes and reference implementations kept for history/reference only. |
 
+## Unsafe code policy
+
+- The root launcher, `core`, `backend`, `web`, and `tools/js-minifier` forbid
+  `unsafe_code` through Cargo lints; adding any `unsafe` to those crates fails
+  compilation.
+- `native-gui` denies `unsafe_code` by default. Explicit, narrow
+  `#[allow(unsafe_code)]` exceptions exist only for the existing JNI and
+  Wayland FFI boundaries (`src/platform.rs`, `src/platform/desktop.rs`, the
+  Android JNI modules, and a few isolated OS-interop helpers).
+- New unsafe code anywhere else fails compilation. Removing or narrowing the
+  existing FFI exceptions is welcome, but adding new ones requires an explicit
+  code-review decision.
+
 See [`old_experiments/README.md`](old_experiments/README.md) for the archive
 contents and [`docs/README.md`](docs/README.md) for documentation links.
 
@@ -216,6 +229,7 @@ interface (`SERVER_HOST=0.0.0.0`, or `--lan` with the test session); set
 - [`docs/LEPTOS_FRONTEND_TODO.md`](docs/LEPTOS_FRONTEND_TODO.md) — Leptos web parity/status notes.
 - [`docs/CROSS_PLATFORM_TODO.md`](docs/CROSS_PLATFORM_TODO.md) — remaining reliability, parity, push, release, and verification TODO (platform coverage expansion excluded).
 - [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md) — alarm delivery guarantees, scenario matrix, and release gate.
+- [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md) — synchronization contract: authority, conflicts, retries, and idempotency.
 - [`REVIEW_TODO.md`](REVIEW_TODO.md) — follow-up checklist from the external code review.
 - [`android/README.md`](android/README.md) — Android build, signing, push setup, and architecture notes.
 - [`web/README.md`](web/README.md) — web build and transport details.

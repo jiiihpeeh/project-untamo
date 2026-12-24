@@ -14,6 +14,7 @@ pub mod ui;
 mod kittest_tests;
 
 #[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "system" fn JNI_OnLoad(
     vm: *mut jni::sys::JavaVM,
@@ -24,6 +25,7 @@ pub extern "system" fn JNI_OnLoad(
 }
 
 #[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     app::run_android(app);

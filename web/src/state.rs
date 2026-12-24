@@ -8,6 +8,7 @@ use js_sys::{ArrayBuffer, Uint8Array};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use untamo_core::domain::alarm_time::{ALARM_CATCH_UP_MS, next_alarm_due_ms, time_for_next_alarm};
+use untamo_core::domain::sync::{apply_alarm_response, apply_server_alarm, merge_server_alarms};
 use untamo_core::models::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -1230,7 +1231,8 @@ impl Store {
             .with_untracked(|data| data.state.devices.is_empty());
         self.data.update(|data| {
             data.state.user = update.user;
-            data.state.alarms = update.alarms;
+            let local_alarms = std::mem::take(&mut data.state.alarms);
+            data.state.alarms = merge_server_alarms(local_alarms, update.alarms).alarms;
             data.state.devices = update.devices;
             data.state.timers = update.timers;
             if previous_devices_empty {
@@ -1364,25 +1366,17 @@ impl Store {
         for alarm in offline {
             if alarm.id.ends_with("OFFLINE") {
                 let mut payload = alarm.clone();
-                payload.id.clear();
                 payload.offline = false;
                 if let Ok(saved) = client.create_alarm(&payload).await {
                     self.data.update(|data| {
                         data.state.alarms.retain(|item| item.id != alarm.id);
-                        data.state.alarms.push(saved.clone());
+                        apply_server_alarm(&mut data.state.alarms, saved.clone());
                     });
                     changed = true;
                 }
             } else if let Ok(saved) = client.update_alarm(&alarm).await {
                 self.data.update(|data| {
-                    if let Some(existing) = data
-                        .state
-                        .alarms
-                        .iter_mut()
-                        .find(|item| item.id == saved.id)
-                    {
-                        *existing = saved.clone();
-                    }
+                    apply_alarm_response(&mut data.state.alarms, saved, alarm.modified);
                 });
                 changed = true;
             }
@@ -2225,19 +2219,23 @@ impl Store {
                 alarm.id = id;
                 match store.client().update_alarm(&alarm).await {
                     Ok(saved) => {
+                        let mut applied = false;
                         store.data.update(|data| {
-                            if let Some(existing) = data
-                                .state
-                                .alarms
-                                .iter_mut()
-                                .find(|item| item.id == saved.id)
-                            {
-                                *existing = saved.clone();
-                            } else {
-                                data.state.alarms.push(saved.clone());
-                            }
+                            applied = apply_alarm_response(
+                                &mut data.state.alarms,
+                                saved.clone(),
+                                alarm.modified,
+                            );
                         });
-                        store.toast(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                        if applied {
+                            store.toast(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                        } else {
+                            store.toast(
+                                ToastKind::Info,
+                                "Edit Alarm",
+                                "Alarm was modified on another device",
+                            );
+                        }
                     }
                     Err(_) => {
                         alarm.offline = true;
@@ -2311,17 +2309,23 @@ impl Store {
             }
             match store.client().update_alarm(&alarm).await {
                 Ok(saved) => {
+                    let mut applied = false;
                     store.data.update(|data| {
-                        if let Some(existing) = data
-                            .state
-                            .alarms
-                            .iter_mut()
-                            .find(|item| item.id == saved.id)
-                        {
-                            *existing = saved.clone();
-                        }
+                        applied = apply_alarm_response(
+                            &mut data.state.alarms,
+                            saved.clone(),
+                            alarm.modified,
+                        );
                     });
-                    store.toast(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                    if applied {
+                        store.toast(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                    } else {
+                        store.toast(
+                            ToastKind::Info,
+                            "Edit Alarm",
+                            "Alarm was modified on another device",
+                        );
+                    }
                 }
                 Err(_) => {
                     alarm.offline = true;
@@ -2393,14 +2397,7 @@ impl Store {
             match store.client().update_alarm(&alarm).await {
                 Ok(saved) => {
                     store.data.update(|data| {
-                        if let Some(existing) = data
-                            .state
-                            .alarms
-                            .iter_mut()
-                            .find(|item| item.id == saved.id)
-                        {
-                            *existing = saved;
-                        }
+                        apply_alarm_response(&mut data.state.alarms, saved, alarm.modified);
                         data.ringing_alarm = None;
                     });
                 }
@@ -2461,14 +2458,7 @@ impl Store {
             match store.client().update_alarm(&alarm).await {
                 Ok(saved) => {
                     store.data.update(|data| {
-                        if let Some(existing) = data
-                            .state
-                            .alarms
-                            .iter_mut()
-                            .find(|item| item.id == saved.id)
-                        {
-                            *existing = saved;
-                        }
+                        apply_alarm_response(&mut data.state.alarms, saved, alarm.modified);
                     });
                 }
                 Err(_) => {
@@ -2522,14 +2512,7 @@ impl Store {
                     match store.client().update_alarm(&alarm).await {
                         Ok(saved) => {
                             store.data.update(|data| {
-                                if let Some(existing) = data
-                                    .state
-                                    .alarms
-                                    .iter_mut()
-                                    .find(|item| item.id == saved.id)
-                                {
-                                    *existing = saved;
-                                }
+                                apply_alarm_response(&mut data.state.alarms, saved, alarm.modified);
                             });
                         }
                         Err(_) => {
@@ -2850,22 +2833,16 @@ impl Store {
                     let ringing = self
                         .data
                         .with_untracked(|data| data.ringing_alarm.as_ref().map(|a| a.id.clone()));
-                    if ringing.as_deref() == Some(alarm.id.as_str()) {
-                        self.stop_ringing();
-                    }
+                    let mut applied = false;
                     self.data.update(|data| {
-                        if let Some(existing) = data
-                            .state
-                            .alarms
-                            .iter_mut()
-                            .find(|item| item.id == alarm.id)
-                        {
-                            *existing = alarm.clone();
-                        } else {
-                            data.state.alarms.push(alarm.clone());
-                        }
+                        applied = apply_server_alarm(&mut data.state.alarms, alarm.clone());
                     });
-                    persist(*self);
+                    if applied {
+                        if ringing.as_deref() == Some(alarm.id.as_str()) {
+                            self.stop_ringing();
+                        }
+                        persist(*self);
+                    }
                 }
             }
             "alarmDelete" => {

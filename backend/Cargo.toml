@@ -49,3 +49,6 @@ opt-level = 3
 
 [profile.dev.package.blake2]
 opt-level = 3
+
+[lints.rust]
+unsafe_code = "forbid"

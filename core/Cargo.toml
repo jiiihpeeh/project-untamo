@@ -38,3 +38,7 @@ chrono = { version = "0.4", features = ["clock", "serde", "wasmbind"] }
 
 [dev-dependencies]
 chrono-tz = "0.10"
+proptest = "1"
+
+[lints.rust]
+unsafe_code = "forbid"

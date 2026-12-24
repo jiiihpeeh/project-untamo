@@ -42,7 +42,31 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         return message(400, "Bad request");
     };
     alarm_in.label = alarm_in.label.trim().to_owned();
+    let requested_id = alarm_in.id.trim().to_owned();
+    let client_id = if requested_id.is_empty() {
+        None
+    } else if requested_id.len() > 64 || !requested_id.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        return message(400, "Bad request");
+    } else {
+        Some(requested_id)
+    };
+    if let Some(key) = &client_id {
+        match Alarm::query()
+            .filter(Alarm::user.eq(&context.session.user_id))
+            .filter(Alarm::client_key.eq(key))
+            .first()
+            .await
+        {
+            Ok(Some(existing)) => return data(existing.to_out()),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error, "failed to check idempotent alarm id");
+                return message(500, "Failed to add alarm to db");
+            }
+        }
+    }
 
+    let modified = now_ms();
     let alarm = match Alarm::create()
         .id(new_ulid())
         .occurrence(alarm_in.occurrence.clone())
@@ -55,14 +79,24 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         .tune(alarm_in.tune.clone())
         .active(alarm_in.active)
         .user(context.session.user_id.clone())
-        .modified(alarm_in.modified)
+        .modified(modified)
         .fingerprint(alarm_in.fingerprint.clone())
         .close_task(alarm_in.close_task)
         .offline(false)
+        .client_key(client_id.clone())
         .await
     {
         Ok(alarm) => alarm,
         Err(error) => {
+            if let Some(key) = &client_id
+                && let Ok(Some(existing)) = Alarm::query()
+                    .filter(Alarm::user.eq(&context.session.user_id))
+                    .filter(Alarm::client_key.eq(key))
+                    .first()
+                    .await
+            {
+                return data(existing.to_out());
+            }
             tracing::error!(%error, "failed to add alarm");
             return message(500, "Failed to add alarm to db");
         }
@@ -103,25 +137,31 @@ pub async fn update(
     let tune = alarm_in.tune.clone();
     let active = alarm_in.active;
     let user_id = context.session.user_id.clone();
-    let modified = now_ms();
+    let received_at = now_ms();
     let fingerprint = alarm_in.fingerprint.clone();
     let close_task = alarm_in.close_task;
     let offline = false;
 
     let result = db::query!(
-        "UPDATE alarms SET Occurrence = {occurrence}, Time = {time}, Weekdays = {weekdays}, Date = {date}, Label = {label}, Devices = {devices}, Snooze = {snooze}, Tune = {tune}, Active = {active}, User = {user_id}, Modified = {modified}, Fingerprint = {fingerprint}, CloseTask = {close_task}, Offline = {offline} WHERE ID = {alarm_id} AND User = {user_id}"
+        "UPDATE alarms SET Occurrence = {occurrence}, Time = {time}, Weekdays = {weekdays}, Date = {date}, Label = {label}, Devices = {devices}, Snooze = {snooze}, Tune = {tune}, Active = {active}, User = {user_id}, Modified = CASE WHEN Modified >= {received_at} THEN Modified + 1 ELSE {received_at} END, Fingerprint = {fingerprint}, CloseTask = {close_task}, Offline = {offline} WHERE ID = {alarm_id} AND User = {user_id} RETURNING Modified"
     )
-    .update()
+    .update_returning()
     .await;
 
-    match result {
-        Ok(0) => return message(404, "Alarm not found"),
-        Ok(_) => {}
+    let modified = match result {
+        Ok(Some(row)) => match row.try_get::<i64>("Modified") {
+            Ok(value) => value,
+            Err(error) => {
+                tracing::error!(%error, "failed to read updated alarm timestamp");
+                return message(500, "Failed to edit alarm in db");
+            }
+        },
+        Ok(None) => return message(404, "Alarm not found"),
         Err(error) => {
             tracing::error!(%error, "failed to edit alarm");
             return message(500, "Failed to edit alarm in db");
         }
-    }
+    };
 
     let out = AlarmOut { modified, ..alarm_in };
     ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "alarmEdit", &out);

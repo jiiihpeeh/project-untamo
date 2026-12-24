@@ -48,3 +48,6 @@ opt-level = "z"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[lints.rust]
+unsafe_code = "forbid"

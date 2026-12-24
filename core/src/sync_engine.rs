@@ -2,6 +2,7 @@ use std::path::Path;
 
 use crate::api::ApiClient;
 use crate::domain::reminder::timer_reminder_due;
+use crate::domain::sync::merge_server_alarms;
 use crate::models::{Timer, UpdateResponse, UserColors};
 use crate::state::{PersistedState, load_state, merge_web_colors, save_state};
 
@@ -357,46 +358,6 @@ enum SyncFailure {
     Error { message: String, retryable: bool },
 }
 
-pub struct AlarmMerge {
-    pub alarms: Vec<crate::models::Alarm>,
-    pub offline_inserts: Vec<crate::models::Alarm>,
-    pub offline_edits: Vec<crate::models::Alarm>,
-}
-
-/// Merges server alarms with local offline edits/inserts using the same rules
-/// as the foreground UI: newer local offline edits win, offline inserts are
-/// kept, and stale local entries are dropped.
-pub fn merge_server_alarms(
-    local_alarms: Vec<crate::models::Alarm>,
-    server_alarms: Vec<crate::models::Alarm>,
-) -> AlarmMerge {
-    let mut merged: Vec<crate::models::Alarm> = Vec::new();
-    let mut offline_inserts: Vec<crate::models::Alarm> = Vec::new();
-    let mut offline_edits: Vec<crate::models::Alarm> = Vec::new();
-    for server_alarm in server_alarms {
-        if let Some(local) = local_alarms.iter().find(|a| a.id == server_alarm.id)
-            && local.offline
-            && local.modified > server_alarm.modified
-        {
-            merged.push(local.clone());
-            offline_edits.push(local.clone());
-        } else {
-            merged.push(server_alarm);
-        }
-    }
-    for local in &local_alarms {
-        if local.id.ends_with("OFFLINE") {
-            merged.push(local.clone());
-            offline_inserts.push(local.clone());
-        }
-    }
-    AlarmMerge {
-        alarms: PersistedState::unique_alarms(merged),
-        offline_inserts,
-        offline_edits,
-    }
-}
-
 fn clear_session_for_sync(state_path: &Path, used_token: &str) -> SyncFailure {
     let mut latest = load_state(state_path);
     if latest.token == used_token {
@@ -512,7 +473,6 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
 
     for offline in merged.offline_inserts {
         let mut payload = offline.clone();
-        payload.id.clear();
         payload.offline = false;
         match api.create_alarm(&payload).await {
             Ok(server_alarm) => {
@@ -1198,7 +1158,7 @@ mod tests {
             let (headers, body) = read_http_request(&mut socket).await;
             assert!(headers.starts_with("POST /api/alarm "));
             let mut created: crate::models::Alarm = decode_request_body(&headers, &body);
-            assert!(created.id.is_empty());
+            assert_eq!(created.id, "newOFFLINE");
             assert!(!created.offline);
             created.id = "server-new".to_owned();
             write_cbor_response(&mut socket, "201 Created", &created).await;

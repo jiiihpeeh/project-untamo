@@ -29,6 +29,7 @@ fn store_push_status(json: String) {
     }
 }
 
+#[allow(unsafe_code)]
 #[cfg(target_os = "android")]
 mod android {
     use std::path::Path;

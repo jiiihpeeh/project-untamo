@@ -1,3 +1,6 @@
+#![allow(unsafe_code)]
+// Wayland foreign-pointer/display integration required for the desktop host.
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};

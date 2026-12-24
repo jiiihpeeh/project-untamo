@@ -14,8 +14,9 @@ use tokio::runtime::Runtime;
 use tokio::sync::{mpsc, watch};
 
 use untamo_core::api::{ActionEvent, ApiClient};
+use untamo_core::domain::sync::{apply_alarm_response, apply_server_alarm};
 use untamo_core::models::*;
-use untamo_core::{PersistedState, load_state, save_state};
+use untamo_core::{PersistedState, load_state, merge_server_alarms, save_state};
 
 use crate::audio::AudioHandle;
 use crate::ui::state::*;
@@ -882,7 +883,6 @@ impl UntamoApp {
     fn spawn_offline_alarm_insert(&mut self, local_id: String, mut alarm: Alarm) {
         let api = self.api.clone();
         let events = self.events.clone();
-        alarm.id.clear();
         alarm.offline = false;
         self.runtime.spawn(async move {
             let result = api.create_alarm(&alarm).await;
@@ -1227,24 +1227,20 @@ impl UntamoApp {
             ActionEvent::Envelope(envelope) => match envelope.kind.as_str() {
                 "alarmAdd" | "alarmEdit" => {
                     if let Ok(alarm) = serde_json::from_value::<Alarm>(envelope.data) {
-                        if self.route == Route::PlayAlarm
-                            && self.ringing_alarm.as_deref() == Some(alarm.id.as_str())
-                        {
-                            self.stop_audio();
-                            self.ringing_alarm = None;
-                            self.ring_started_at = None;
-                            self.ring_start_angles = None;
-                            self.task = TaskUi::default();
-                            self.redirect(Route::Alarms);
+                        let applied = apply_server_alarm(&mut self.state.alarms, alarm.clone());
+                        if applied {
+                            if self.route == Route::PlayAlarm
+                                && self.ringing_alarm.as_deref() == Some(alarm.id.as_str())
+                            {
+                                self.stop_audio();
+                                self.ringing_alarm = None;
+                                self.ring_started_at = None;
+                                self.ring_start_angles = None;
+                                self.task = TaskUi::default();
+                                self.redirect(Route::Alarms);
+                            }
+                            self.save();
                         }
-                        if let Some(existing) =
-                            self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
-                        {
-                            *existing = alarm;
-                        } else {
-                            self.state.alarms.push(alarm);
-                        }
-                        self.save();
                     }
                 }
                 "alarmDelete" => {
@@ -1630,12 +1626,7 @@ impl UntamoApp {
             },
             AppEvent::AlarmCreated { alarm, result } => match result {
                 Ok(alarm) => {
-                    if let Some(existing) = self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
-                    {
-                        *existing = alarm;
-                    } else {
-                        self.state.alarms.push(alarm);
-                    }
+                    apply_server_alarm(&mut self.state.alarms, alarm);
                     self.alarm_editor = AlarmEditorUi::default();
                     self.save();
                     self.notify(ToastKind::Success, "Alarm", "Alarm inserted");
@@ -1659,18 +1650,22 @@ impl UntamoApp {
                 result,
                 from_toggle,
             } => match result {
-                Ok(alarm) => {
-                    if let Some(existing) = self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
-                    {
-                        *existing = alarm;
-                    } else {
-                        self.state.alarms.push(alarm);
-                    }
+                Ok(saved) => {
+                    let applied =
+                        apply_alarm_response(&mut self.state.alarms, saved, alarm.modified);
                     if !from_toggle {
                         self.alarm_editor = AlarmEditorUi::default();
                     }
                     self.save();
-                    self.notify(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                    if applied {
+                        self.notify(ToastKind::Success, "Edit Alarm", "Alarm modified");
+                    } else {
+                        self.notify(
+                            ToastKind::Info,
+                            "Edit Alarm",
+                            "Alarm was modified on another device",
+                        );
+                    }
                 }
                 Err(_) => {
                     let mut offline = alarm;
@@ -1700,12 +1695,7 @@ impl UntamoApp {
             AppEvent::OfflineAlarmInserted { local_id, result } => match result {
                 Ok(alarm) => {
                     self.state.alarms.retain(|a| a.id != local_id);
-                    if let Some(existing) = self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
-                    {
-                        *existing = alarm;
-                    } else {
-                        self.state.alarms.push(alarm);
-                    }
+                    apply_server_alarm(&mut self.state.alarms, alarm);
                     self.save();
                     self.notify(
                         ToastKind::Success,
@@ -1721,17 +1711,7 @@ impl UntamoApp {
             },
             AppEvent::OfflineAlarmEdited { alarm, result } => match result {
                 Ok(server_alarm) => {
-                    if let Some(existing) = self
-                        .state
-                        .alarms
-                        .iter_mut()
-                        .find(|a| a.id == server_alarm.id)
-                    {
-                        *existing = server_alarm;
-                    } else {
-                        self.state.alarms.retain(|a| a.id != alarm.id);
-                        self.state.alarms.push(server_alarm);
-                    }
+                    apply_alarm_response(&mut self.state.alarms, server_alarm, alarm.modified);
                     self.save();
                     self.notify(
                         ToastKind::Success,
@@ -1939,14 +1919,10 @@ impl UntamoApp {
                 }
             }
             AppEvent::AlarmSynced { alarm, result } => match result {
-                Ok(alarm) => {
-                    if let Some(existing) = self.state.alarms.iter_mut().find(|a| a.id == alarm.id)
-                    {
-                        *existing = alarm;
-                    } else {
-                        self.state.alarms.push(alarm);
+                Ok(saved) => {
+                    if apply_alarm_response(&mut self.state.alarms, saved, alarm.modified) {
+                        self.save();
                     }
-                    self.save();
                 }
                 Err(_) => {
                     let mut offline = alarm;
@@ -2718,40 +2694,6 @@ impl UntamoApp {
         self.show_qr_login_modal(ctx, p);
         self.show_timer_picker_modal(ctx, p);
         self.show_emoji_picker_modal(ctx, p);
-    }
-}
-
-struct AlarmMerge {
-    alarms: Vec<Alarm>,
-    offline_inserts: Vec<Alarm>,
-    offline_edits: Vec<Alarm>,
-}
-
-fn merge_server_alarms(local_alarms: Vec<Alarm>, server_alarms: Vec<Alarm>) -> AlarmMerge {
-    let mut merged: Vec<Alarm> = Vec::new();
-    let mut offline_inserts: Vec<Alarm> = Vec::new();
-    let mut offline_edits: Vec<Alarm> = Vec::new();
-    for server_alarm in server_alarms {
-        if let Some(local) = local_alarms.iter().find(|a| a.id == server_alarm.id)
-            && local.offline
-            && local.modified > server_alarm.modified
-        {
-            merged.push(local.clone());
-            offline_edits.push(local.clone());
-        } else {
-            merged.push(server_alarm);
-        }
-    }
-    for local in &local_alarms {
-        if local.id.ends_with("OFFLINE") {
-            merged.push(local.clone());
-            offline_inserts.push(local.clone());
-        }
-    }
-    AlarmMerge {
-        alarms: PersistedState::unique_alarms(merged),
-        offline_inserts,
-        offline_edits,
     }
 }
 
@@ -3693,6 +3635,7 @@ pub fn run_desktop() -> eframe::Result {
 }
 
 #[cfg(target_os = "android")]
+#[allow(unsafe_code)]
 pub fn run_android(app: winit::platform::android::activity::AndroidApp) {
     use std::sync::OnceLock;
     use tracing_subscriber::prelude::*;

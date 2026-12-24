@@ -53,6 +53,8 @@ security are demonstrated with evidence.
   [`docs/CBOR_PLAN.md`](docs/CBOR_PLAN.md) — web and transport status.
 - [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md) —
   platform delivery guarantees, scenario matrix, and release evidence gate.
+- [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md) — conflict resolution,
+  event ordering, retry semantics, and idempotency contract.
 - [`android/README.md`](android/README.md), [`web/README.md`](web/README.md), and
   [`deploy/README.md`](deploy/README.md) — platform and deployment notes.
 
@@ -110,21 +112,31 @@ and accepted.
 
 Define the sync contract before expanding tests further.
 
-- [ ] Document conflict resolution, authority/ownership, event ordering, retry and
+- [x] Document conflict resolution, authority/ownership, event ordering, retry and
   acknowledgement semantics, idempotency keys/deduplication, reconnect recovery, and
   what happens when server updates arrive while local edits are pending.
-- [ ] Specify behavior for:
+  See [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md).
+- [x] Specify behavior for:
   - two devices editing, toggling, or deleting the same alarm;
   - a stale device reconnecting after a long offline period;
   - duplicate or out-of-order REST/WebSocket/push events;
   - interrupted syncs and retries across app/process restarts;
   - timezone/DST changes accumulated while offline;
   - push wake-ups referring to an alarm that was already deleted.
+  Conflict matrix is in [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md).
 - [ ] Audit `core/` and `backend/` against that contract, including transaction
-  boundaries and concurrent writes.
+  boundaries and concurrent writes. In progress: shared reconciliation helpers,
+  stale-response guards, server monotonic `modified`, and idempotent offline
+  creates are implemented; full audit and concurrent-writer integration coverage
+  remain.
 - [ ] Add property-based/model-based tests over sync event sequences and multi-client
   integration tests for offline, reconnect, duplicate, and reconnect-after-crash flows.
-- [ ] Add a failing-then-passing regression test for every defect found.
+  Started: `core/src/domain/sync.rs` has property tests for ordering/duplicates,
+  merge idempotency, offline precedence, and id uniqueness. Multi-client
+  integration suite remains pending.
+- [x] Add a failing-then-passing regression test for every defect found.
+  Current fixes are covered by stale-event/idempotency tests, stale-response
+  guard tests, monotonic backend update/replay tests, and offline-edit merge tests.
 
 **Acceptance:** the written contract matches the implementation; sequence/property
 tests demonstrate convergence and idempotency; known conflict outcomes are explicit.

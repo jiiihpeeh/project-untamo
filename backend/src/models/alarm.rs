@@ -34,6 +34,8 @@ pub struct Alarm {
     pub close_task: bool,
     #[column("Offline")]
     pub offline: bool,
+    #[column("ClientKey")]
+    pub client_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

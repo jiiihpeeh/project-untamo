@@ -109,10 +109,13 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
     alarm.assert_ok();
     let alarm_json = alarm.json();
     let alarm_id = alarm_json["id"].as_str().unwrap().to_owned();
+    let created_modified = alarm_json["modified"].as_i64().unwrap();
+    assert_ne!(created_modified, 123);
     assert_eq!(alarm_json["time"], json!([8, 0]));
     assert_eq!(alarm_json["date"], json!([2024, 1, 1]));
 
-    app.put(format!("/api/alarm/{alarm_id}"))
+    let updated = app
+        .put(format!("/api/alarm/{alarm_id}"))
         .header("token", &token)
         .json(json!({
             "id": alarm_id,
@@ -129,9 +132,67 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
             "fingerprint": "def",
             "closeTask": true
         }))
-        .await
-        .assert_ok()
-        .assert_json_path("label", json!("Updated"));
+        .await;
+    updated.assert_ok().assert_json_path("label", json!("Updated"));
+    let updated_modified = updated.json()["modified"].as_i64().unwrap();
+    assert!(updated_modified > created_modified);
+
+    let replay = app
+        .post("/api/alarm")
+        .header("token", &token)
+        .json(json!({
+            "id": "replayAlarm1",
+            "occurrence": "daily",
+            "time": [7, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Replay",
+            "devices": [device_id],
+            "snooze": [],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "replay",
+            "closeTask": false
+        }))
+        .await;
+    replay.assert_ok();
+    let replay_id = replay.json()["id"].as_str().unwrap().to_owned();
+    assert_ne!(replay_id, "replayAlarm1");
+    let replay_again = app
+        .post("/api/alarm")
+        .header("token", &token)
+        .json(json!({
+            "id": "replayAlarm1",
+            "occurrence": "daily",
+            "time": [9, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Changed on retry",
+            "devices": [device_id],
+            "snooze": [],
+            "tune": "analog-watch",
+            "active": false,
+            "modified": 2,
+            "fingerprint": "replay",
+            "closeTask": true
+        }))
+        .await;
+    replay_again.assert_ok();
+    assert_eq!(replay_again.json()["id"].as_str().unwrap(), replay_id.as_str());
+    assert_eq!(replay_again.json()["label"], json!("Replay"));
+    let alarms_after_replay = app.get("/api/alarms").header("token", &token).await;
+    alarms_after_replay.assert_ok();
+    assert_eq!(
+        alarms_after_replay
+            .json()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|alarm| alarm["id"] == json!(replay_id))
+            .count(),
+        1
+    );
 
     let timer = app
         .post("/api/timer")
@@ -226,6 +287,10 @@ async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application
         .await
         .assert_ok();
     app.delete(format!("/api/timer/{countdown_id}"))
+        .header("token", &token)
+        .await
+        .assert_ok();
+    app.delete(format!("/api/alarm/{replay_id}"))
         .header("token", &token)
         .await
         .assert_ok();

@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.95"
 publish = false
 
+# Android JNI/Wayland FFI boundaries carry explicit, narrow allow attributes.
+[lints.rust]
+unsafe_code = "deny"
+
 [lib]
 name = "untamo_egui"
 path = "src/lib.rs"

@@ -6,3 +6,6 @@ publish = false
 
 [dependencies]
 tola-minify = "=0.8.2-pre.1"
+
+[lints.rust]
+unsafe_code = "forbid"

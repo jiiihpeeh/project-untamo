@@ -130,6 +130,7 @@ mod native {
     }
 }
 
+#[allow(unsafe_code)]
 #[cfg(target_os = "android")]
 mod android {
     use std::sync::Mutex;

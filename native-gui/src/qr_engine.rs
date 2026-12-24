@@ -334,6 +334,7 @@ pub(crate) fn decode_luma_frame(
     Ok(payload)
 }
 
+#[allow(unsafe_code)]
 #[cfg(target_os = "android")]
 mod android {
     use std::ptr;

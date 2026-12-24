@@ -199,6 +199,7 @@ pub fn regular_font(size: f32) -> FontId {
 /// mapping it lets the kernel page in only the glyphs actually rasterized and
 /// reclaim clean file-backed pages under memory pressure.
 #[cfg(unix)]
+#[allow(unsafe_code)]
 fn mapped_font_data(
     paths: &[&str],
     cache: &'static std::sync::OnceLock<Option<memmap2::Mmap>>,

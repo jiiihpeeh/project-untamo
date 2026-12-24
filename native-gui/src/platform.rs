@@ -1,3 +1,6 @@
+#![allow(unsafe_code)]
+// JNI bridge required by the Android host; keep unsafe confined to this file.
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemInsets {
     pub top: f32,
@@ -516,56 +519,33 @@ mod android {
         mut env: JNIEnv,
         _class: JClass,
         state_json: JString,
-    ) -> jstring {
-        let Ok(state_json) = env.get_string(&state_json) else {
-            return std::ptr::null_mut();
-        };
-        let state_json: String = state_json.into();
-        let result = crate::alarm_bridge::next_alarm_json(&state_json, chrono::Local::now());
-        match env.new_string(result) {
-            Ok(value) => value.into_raw(),
-            Err(_) => std::ptr::null_mut(),
-        }
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeComputeNextAlarmWithCatchUp(
-        mut env: JNIEnv,
-        _class: JClass,
-        state_json: JString,
-    ) -> jstring {
-        let Ok(state_json) = env.get_string(&state_json) else {
-            return std::ptr::null_mut();
-        };
-        let state_json: String = state_json.into();
-        let result =
-            crate::alarm_bridge::next_alarm_catch_up_json(&state_json, chrono::Local::now());
-        match env.new_string(result) {
-            Ok(value) => value.into_raw(),
-            Err(_) => std::ptr::null_mut(),
-        }
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeAlarmIsCurrent(
-        mut env: JNIEnv,
-        _class: JClass,
-        state_json: JString,
+        mode: jint,
         alarm_id: JString,
         due_at: jlong,
-    ) -> jboolean {
+    ) -> jstring {
         let Ok(state_json) = env.get_string(&state_json) else {
-            return 0;
+            return std::ptr::null_mut();
         };
         let Ok(alarm_id) = env.get_string(&alarm_id) else {
-            return 0;
+            return std::ptr::null_mut();
         };
         let state_json: String = state_json.into();
         let alarm_id: String = alarm_id.into();
-        if crate::alarm_bridge::alarm_is_current(&state_json, &alarm_id, due_at) {
-            1
-        } else {
-            0
+        let result = match mode {
+            0 => crate::alarm_bridge::next_alarm_json(&state_json, chrono::Local::now()),
+            1 => crate::alarm_bridge::next_alarm_catch_up_json(&state_json, chrono::Local::now()),
+            2 => {
+                if crate::alarm_bridge::alarm_is_current(&state_json, &alarm_id, due_at) {
+                    "1".to_owned()
+                } else {
+                    "0".to_owned()
+                }
+            }
+            _ => String::new(),
+        };
+        match env.new_string(result) {
+            Ok(value) => value.into_raw(),
+            Err(_) => std::ptr::null_mut(),
         }
     }
 
