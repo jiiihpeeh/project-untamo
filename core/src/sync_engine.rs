@@ -1195,6 +1195,111 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn baseline_sync_recovers_offline_create_after_lost_response() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-baseline-lost-response-{}.json",
+            std::process::id()
+        ));
+        let mut local_new = alarm("newOFFLINE", "Offline new");
+        local_new.modified = 300;
+        local_new.offline = true;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut initial = PersistedState {
+            token: "session-token".to_owned(),
+            fingerprint: "device-fp".to_owned(),
+            alarms: vec![local_new],
+            ..Default::default()
+        };
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let update_empty = serde_json::json!({
+            "user": { "email": "sync@example.com", "screenName": "Sync User" },
+            "alarms": [],
+            "devices": [device("dev-1", "Phone")]
+        })
+        .to_string();
+        let mut created = alarm("server-created", "Offline new");
+        created.modified = 500;
+        let update_created = serde_json::json!({
+            "user": { "email": "sync@example.com", "screenName": "Sync User" },
+            "alarms": [created],
+            "devices": [device("dev-1", "Phone")]
+        })
+        .to_string();
+        let server = tokio::spawn(async move {
+            // First sync: update, colors, POST whose 201 response is lost.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            write_http_response(&mut socket, "200 OK", &update_empty).await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/web-colors "));
+            write_http_response(&mut socket, "200 OK", "{}").await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("POST /api/alarm "));
+            let sent: crate::models::Alarm = decode_request_body(&headers, &body);
+            assert_eq!(sent.id, "newOFFLINE");
+            // Simulate server commit followed by a dropped response.
+            drop(socket);
+
+            // Second sync: the server already has the alarm and the retry
+            // reuses the same client idempotency key.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            write_http_response(&mut socket, "200 OK", &update_created).await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/web-colors "));
+            write_http_response(&mut socket, "200 OK", "{}").await;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("POST /api/alarm "));
+            let sent: crate::models::Alarm = decode_request_body(&headers, &body);
+            assert_eq!(sent.id, "newOFFLINE");
+            write_cbor_response(&mut socket, "200 OK", &created).await;
+        });
+
+        let first = sync_baseline(&path).await;
+        assert_eq!(
+            first,
+            BaselineSyncOutcome::Updated {
+                web_colors_updated: true,
+                flushed: 0,
+                pending: 1,
+            }
+        );
+        let after_first = load_state(&path);
+        assert!(
+            after_first
+                .alarms
+                .iter()
+                .any(|item| item.id == "newOFFLINE")
+        );
+        assert_eq!(after_first.alarms.len(), 1);
+
+        let second = sync_baseline(&path).await;
+        assert_eq!(
+            second,
+            BaselineSyncOutcome::Updated {
+                web_colors_updated: true,
+                flushed: 1,
+                pending: 0,
+            }
+        );
+        server.await.unwrap();
+        let state = load_state(&path);
+        assert_eq!(state.alarms.len(), 1);
+        assert_eq!(state.alarms[0].id, "server-created");
+        assert!(!state.alarms[0].offline);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
     async fn baseline_sync_keeps_pending_offline_alarms_on_flush_failure() {
         let path = std::env::temp_dir().join(format!(
             "untamo-baseline-pending-{}.json",

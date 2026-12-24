@@ -188,7 +188,7 @@ CI already runs these suites in `.github/workflows/ci.yml`.
 
 ## Last automated verification (2026-12-24)
 
-- `core`: `cargo test --offline` — 67 unit tests and 8 CBOR/WS transport tests
+- `core`: `cargo test --offline` — 68 unit tests and 8 CBOR/WS transport tests
   passed; the live-backend test remained ignored as designed.
 - `native-gui`: `cargo test --offline` — 131 tests passed (including snapshots,
   scheduler/watcher catch-up, DST/due-window bridge tests, and stale-occurrence

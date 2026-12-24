@@ -115,9 +115,9 @@ clients:
   and offline delete is not supported.
 - WebSocket delivery is not durable; `/api/update` polling/reconnect remains
   required for eventual convergence.
-- Multi-client integration coverage for concurrent online writers is not yet a
-  dedicated end-to-end suite; the ordering rules are covered by pure and
-  property tests plus backend handler tests.
+- Multi-client WebSocket end-to-end concurrency is not yet automated; ordering
+  rules are covered by pure/property tests, handler-level two-session tests, and
+  the WebSocket hub tests.
 
 ## Verification
 

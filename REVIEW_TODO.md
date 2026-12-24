@@ -124,16 +124,17 @@ Define the sync contract before expanding tests further.
   - timezone/DST changes accumulated while offline;
   - push wake-ups referring to an alarm that was already deleted.
   Conflict matrix is in [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md).
-- [ ] Audit `core/` and `backend/` against that contract, including transaction
-  boundaries and concurrent writes. In progress: shared reconciliation helpers,
-  stale-response guards, server monotonic `modified`, and idempotent offline
-  creates are implemented; full audit and concurrent-writer integration coverage
-  remain.
-- [ ] Add property-based/model-based tests over sync event sequences and multi-client
+- [x] Audit `core/` and `backend/` against that contract, including transaction
+  boundaries and concurrent writes. Audited and fixed: shared reconciliation
+  helpers, stale-response guards, atomic server monotonic `modified`, and
+  idempotent offline creates with per-user client keys. Remaining limitations
+  (no tombstones, offline delete unsupported, clock-skew effects) are explicit in
+  [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md).
+- [x] Add property-based/model-based tests over sync event sequences and multi-client
   integration tests for offline, reconnect, duplicate, and reconnect-after-crash flows.
-  Started: `core/src/domain/sync.rs` has property tests for ordering/duplicates,
-  merge idempotency, offline precedence, and id uniqueness. Multi-client
-  integration suite remains pending.
+  Covered by property tests in `core/src/domain/sync.rs`, lost-response sync
+  recovery in `core/src/sync_engine.rs`, and two-session monotonic update,
+  idempotent replay, and delete-vs-late-edit tests in `backend/tests/untamo.rs`.
 - [x] Add a failing-then-passing regression test for every defect found.
   Current fixes are covered by stale-event/idempotency tests, stale-response
   guard tests, monotonic backend update/replay tests, and offline-edit merge tests.

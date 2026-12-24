@@ -53,6 +53,196 @@ async fn registration_uses_argon2_and_login_creates_a_session(app: Application) 
 }
 
 #[laravel::test]
+async fn two_sessions_reconcile_monotonic_updates_and_idempotent_creates(app: Application) -> laravel::Result<()> {
+    let email = "sessions@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "S", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+
+    let login_a = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login_a.assert_ok();
+    let token_a = login_a.json()["token"].as_str().unwrap().to_owned();
+    assert_ne!(login_a.json()["wsToken"].as_str().unwrap(), "");
+    let login_b = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login_b.assert_ok();
+    let token_b = login_b.json()["token"].as_str().unwrap().to_owned();
+    assert_ne!(token_a, token_b);
+
+    let device = app
+        .post("/api/device")
+        .header("token", &token_a)
+        .json(json!({ "deviceName": "Phone", "type": "Phone" }))
+        .await;
+    device.assert_ok();
+    let device_id = device.json()["id"].as_str().unwrap().to_owned();
+
+    let created = app
+        .post("/api/alarm")
+        .header("token", &token_a)
+        .json(json!({
+            "occurrence": "daily",
+            "time": [8, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Initial",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "device-a",
+            "closeTask": false
+        }))
+        .await;
+    created.assert_ok();
+    let alarm_id = created.json()["id"].as_str().unwrap().to_owned();
+    let created_modified = created.json()["modified"].as_i64().unwrap();
+
+    let update_b = app
+        .put(format!("/api/alarm/{alarm_id}"))
+        .header("token", &token_b)
+        .json(json!({
+            "id": alarm_id,
+            "occurrence": "daily",
+            "time": [9, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "From B",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 2,
+            "fingerprint": "device-b",
+            "closeTask": false
+        }))
+        .await;
+    update_b.assert_ok();
+    let modified_b = update_b.json()["modified"].as_i64().unwrap();
+    assert!(modified_b > created_modified);
+
+    let update_a = app
+        .put(format!("/api/alarm/{alarm_id}"))
+        .header("token", &token_a)
+        .json(json!({
+            "id": alarm_id,
+            "occurrence": "daily",
+            "time": [10, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "From A",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 3,
+            "fingerprint": "device-a",
+            "closeTask": false
+        }))
+        .await;
+    update_a.assert_ok();
+    let modified_a = update_a.json()["modified"].as_i64().unwrap();
+    assert!(modified_a > modified_b);
+
+    app.get("/api/update")
+        .header("token", &token_b)
+        .await
+        .assert_ok()
+        .assert_json_path("alarms.0.label", json!("From A"))
+        .assert_json_path("alarms.0.modified", json!(modified_a));
+
+    // Retrying an offline create with the same client id is idempotent and
+    // returns the original server-created alarm.
+    let first_create = app
+        .post("/api/alarm")
+        .header("token", &token_a)
+        .json(json!({
+            "id": "offlineCreateKey1",
+            "occurrence": "daily",
+            "time": [7, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Offline Created",
+            "devices": [device_id],
+            "snooze": [],
+            "tune": "rooster",
+            "active": true,
+            "modified": 4,
+            "fingerprint": "device-a",
+            "closeTask": false
+        }))
+        .await;
+    first_create.assert_ok();
+    let offline_id = first_create.json()["id"].as_str().unwrap().to_owned();
+    let replay = app
+        .post("/api/alarm")
+        .header("token", &token_b)
+        .json(json!({
+            "id": "offlineCreateKey1",
+            "occurrence": "daily",
+            "time": [7, 30],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Should not replace",
+            "devices": [device_id],
+            "snooze": [],
+            "tune": "analog-watch",
+            "active": false,
+            "modified": 5,
+            "fingerprint": "device-b",
+            "closeTask": true
+        }))
+        .await;
+    replay.assert_ok();
+    assert_eq!(replay.json()["id"].as_str().unwrap(), offline_id);
+    assert_eq!(replay.json()["label"], json!("Offline Created"));
+
+    // Delete from one session beats a late edit from the other session.
+    app.delete(format!("/api/alarm/{alarm_id}"))
+        .header("token", &token_b)
+        .await
+        .assert_ok();
+    app.put(format!("/api/alarm/{alarm_id}"))
+        .header("token", &token_a)
+        .json(json!({
+            "id": alarm_id,
+            "occurrence": "daily",
+            "time": [11, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Late edit",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 6,
+            "fingerprint": "device-a",
+            "closeTask": false
+        }))
+        .await
+        .assert_not_found();
+
+    app.delete(format!("/api/alarm/{offline_id}"))
+        .header("token", &token_a)
+        .await
+        .assert_ok();
+    app.delete(format!("/api/device/{device_id}"))
+        .header("token", &token_a)
+        .await
+        .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn protected_routes_require_a_valid_session(app: Application) {
     app.get("/api/user").await.assert_unauthorized();
     app.get("/api/user")
