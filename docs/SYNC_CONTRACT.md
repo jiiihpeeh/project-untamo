@@ -86,6 +86,9 @@ clients:
 | Offline edit vs newer server edit | Newer server copy wins; local edit cleared | `merge_server_alarms` tests |
 | Offline edit newer than (or tied with) server edit | Pending local edit kept, displayed, and flushed with `PUT` | `offline_edit_survives_merge_if_not_older_than_server` |
 | Offline edit vs server delete | Server delete wins (no tombstones) | `merge_preserves_offline_inserts_and_server_delete_wins` |
+| Device removed while pending offline changes exist | Pending offline alarms strip removed device ids; inserts with no remaining device are dropped, and edits with no remaining device are discarded so server state wins | `removed_devices_filter_or_drop_only_pending_offline_alarms`, `baseline_sync_reconciles_removed_device_pending_changes` |
+| Session expires or is revoked during queued operations | `401` clears session/snapshot; pending offline changes are explicitly discarded (logged as `sync_session_expired`) rather than replayed under another account | `sync_from_push_clears_session_on_unauthorized` |
+| Long-offline reconnect with stale edits and inserts | Newer server edit wins, server delete drops stale local edit, pending insert flushes, and snapshot converges | `baseline_sync_converges_after_long_offline_period` |
 | Offline create retried after lost response | Stable local id is reused as idempotency key; backend returns existing alarm | Backend replay test + core sync test |
 | Two alarms edited out of order / duplicated | Per-alarm highest `modified` wins; event order convergence property | `server_event_sequences_converge_regardless_of_order_and_duplicates` |
 | Notification/broadcast after alarm deleted | Delivery validation rejects the stale occurrence | Android stale-occurrence tests |
@@ -99,7 +102,10 @@ clients:
 - Failed offline edits/inserts remain marked `offline = true` and are retried by
   the next baseline/push sync or foreground refresh; successful items are
   removed from the pending queue and replaced with the server copy.
-- A `401` during sync clears the session/snapshot rather than retrying forever.
+- A `401` during sync clears the session/snapshot, including pending offline
+  changes, rather than retrying forever. The discard is recorded in a structured
+  `sync_session_expired` event with the pending count; changes are not replayed
+  under a later/different account.
 - Network failures are retryable; malformed/non-retryable errors surface as
   sync errors and leave pending offline items intact for inspection/retry.
 - The client applies server events only when they supersede local state, so
@@ -113,24 +119,34 @@ clients:
   edit wins a conflict.
 - Deletions have no tombstone, so an offline edit of a deleted alarm is dropped
   and offline delete is not supported.
-- A `401` during sync clears the session and local snapshot, including pending
-  offline edits; preservation/warning behavior for unsynced changes across
-  reauthentication is not yet decided or covered by a test.
-- Device removal while that device has pending offline edits/inserts is not yet
-  specified or covered by tests.
+- A `401` during sync explicitly discards pending offline edits/inserts;
+  there is no pending-change preservation or replay across reauthentication.
+- Device removal reconciles pending offline alarms by stripping removed device
+  ids; server-side device deletion does not itself rewrite existing alarm device
+  lists, so non-pending alarms may keep stale device ids until edited.
 - WebSocket delivery is not durable; `/api/update` polling/reconnect remains
-  required for eventual convergence; reconnect lifecycle behavior is tracked
-  under `REVIEW_TODO.md` P1.4.
-- Multi-client WebSocket end-to-end concurrency is not yet automated; ordering
-  rules are covered by pure/property tests, handler-level two-session tests, and
-  the WebSocket hub tests. Live multi-client convergence tests remain open.
+  required for eventual convergence. Live WebSocket tests cover concurrent
+  edits, delete/reconnect convergence, token rotation, and expired/revoked
+  session rejection (`backend/tests/ws_sync.rs`); dropped connection mid-sync
+  retry is covered in `core/src/sync_engine.rs`. Live server-restart mid-sync and
+  client reconnect-loop/network-switch coverage is tracked in `REVIEW_TODO.md`
+  P1.4.
+- Multi-client WebSocket duplicate/out-of-order delivery remains covered by
+  pure/property tests; live injection of duplicate or out-of-order events is
+  still open.
 
 ## Verification
 
 ```sh
 (cd core && cargo test)
-(cd backend && cargo test --test untamo)
+(cd backend && cargo test --test untamo --test ws_sync)
 ```
 
 `core/src/domain/sync.rs` includes property tests for event order/duplicate
-convergence, merge idempotency, offline edit precedence, and unique alarm ids.
+convergence, merge idempotency, offline edit precedence, removed-device
+reconciliation, and unique alarm ids. `core/src/sync_engine.rs` covers offline
+merge/flush failures, long-offline reconnect convergence, device-removal
+reconciliation, and expired-session discard behavior. `backend/tests/ws_sync.rs`
+runs two real WebSocket/HTTP clients against a served app for concurrent-edit
+convergence, delete/offline-edit conflicts, token rotation, and expired/revoked
+session reconnect rejection.

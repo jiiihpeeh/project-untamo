@@ -47,7 +47,11 @@ Structured tracing/log events use target `untamo_reliability` on desktop/core an
   Android baseline sync.
 - Sync conflict/merge: `sync_conflict` (`outcome`: local offline retained,
   server replaced offline, stale/duplicate ignored, stale/deleted response
-  ignored) and `sync_merge` counters for offline-edit resolution.
+  ignored, removed-device pending changes reconciled) and `sync_merge` counters
+  for offline-edit resolution.
+- Sync session expiry: `sync_session_expired`
+  (`outcome=pending_offline_changes_discarded`, `pending_discarded` count) when a
+  `401` clears queued offline work.
 - Desktop scheduler/watcher: `alarm_scheduled`, `alarm_rescheduled`,
   `alarm_fired` (`wake_source`, `lateness_ms`).
 - Android alarms: `alarm_scheduled`, `alarm_fired` (`wake_source=alarmmanager`,
@@ -88,7 +92,8 @@ only with user opt-in if uploaded.
 | `alarm_action` | action (`stop/snooze/dismiss`), source (`ui/notification/headless`) | No alarm id |
 | `sync_attempt` | trigger (`startup/online/push/timer/manual`), transport (`cbor/json`) | No user/email/token |
 | `sync_result` | outcome (`updated/unauthorized/error`), retryable, pending count bucket, duration_ms | No error text in metrics |
-| `sync_conflict` | resolution (`local_won/server_won/deleted/duplicate_ignored`) | No alarm content |
+| `sync_conflict` | resolution (`local_won/server_won/deleted/duplicate_ignored/removed_device_pending_changes_reconciled`) | No alarm content |
+| `sync_session_expired` | outcome, pending_discarded count | No user id/email/token |
 | `push_delivery` | existing `/admin/push-status` counters | Existing redaction rules |
 
 For local debugging, structured tracing logs may include an opaque session-local

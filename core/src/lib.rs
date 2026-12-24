@@ -11,7 +11,10 @@ pub mod sync_engine;
 
 #[cfg(feature = "native")]
 pub use api::{ActionEvent, ApiClient, ApiError, action_socket_loop, check_password_strength};
-pub use domain::sync::{AlarmMerge, merge_server_alarms};
+pub use domain::sync::{
+    AlarmMerge, RemovedDeviceReconciliation, merge_server_alarms,
+    reconcile_offline_alarms_for_devices,
+};
 pub use models::*;
 #[cfg(feature = "native")]
 pub use state::{PersistedState, load_state, merge_web_colors, save_state};

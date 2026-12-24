@@ -1215,6 +1215,19 @@ impl UntamoApp {
         });
     }
 
+    fn invalidate_session(&mut self) {
+        self.session = SessionStatus::NotValid;
+        self.session_offline = false;
+        self.state.clear_session();
+        self.last_rung_alarms.clear();
+        self.stop_ws();
+        self.finished_timers.clear();
+        self.reset_push_on_session_end();
+        self.save();
+        self.redirect(Route::Login);
+        self.notify(ToastKind::Error, "Session", "Session invalid.");
+    }
+
     fn handle_action(&mut self, event: ActionEvent) {
         match event {
             ActionEvent::Connected => {
@@ -1223,6 +1236,9 @@ impl UntamoApp {
             }
             ActionEvent::Disconnected => {
                 self.ws_connected = false;
+            }
+            ActionEvent::Unauthorized => {
+                self.invalidate_session();
             }
             ActionEvent::Envelope(envelope) => match envelope.kind.as_str() {
                 "alarmAdd" | "alarmEdit" => {
@@ -1389,16 +1405,7 @@ impl UntamoApp {
                     self.spawn_audio_list();
                 }
                 Err(err) if err.is_unauthorized() => {
-                    self.session = SessionStatus::NotValid;
-                    self.session_offline = false;
-                    self.state.clear_session();
-                    self.last_rung_alarms.clear();
-                    self.stop_ws();
-                    self.finished_timers.clear();
-                    self.reset_push_on_session_end();
-                    self.save();
-                    self.redirect(Route::Login);
-                    self.notify(ToastKind::Error, "Session", "Session invalid.");
+                    self.invalidate_session();
                 }
                 Err(_) => {
                     if !self.state.token.is_empty() {
@@ -1468,16 +1475,7 @@ impl UntamoApp {
                     }
                 }
                 Err(err) if err.is_unauthorized() => {
-                    self.session = SessionStatus::NotValid;
-                    self.session_offline = false;
-                    self.state.clear_session();
-                    self.last_rung_alarms.clear();
-                    self.stop_ws();
-                    self.finished_timers.clear();
-                    self.reset_push_on_session_end();
-                    self.save();
-                    self.redirect(Route::Login);
-                    self.notify(ToastKind::Error, "Session", "Session invalid.");
+                    self.invalidate_session();
                 }
                 Err(err) if err.status.is_none() && !self.state.token.is_empty() => {
                     self.mark_session_offline(true);

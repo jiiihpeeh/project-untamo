@@ -187,6 +187,7 @@ pub enum ActionEvent {
     Connected,
     Envelope(ActionEnvelope),
     Disconnected,
+    Unauthorized,
 }
 
 /// Runs the authenticated `/action/{ws_token}` socket loop.
@@ -295,6 +296,17 @@ pub async fn action_socket_loop(
                 let _ = socket.close(None).await;
                 let _ = tx.send(ActionEvent::Disconnected);
             }
+            Err(WsError::Http(response)) if response.status() == 401 => {
+                if cfg!(debug_assertions) {
+                    tracing::info!(
+                        target: "untamo_wire",
+                        "wire WS connect route=/action rejected unauthorized",
+                    );
+                }
+                let _ = tx.send(ActionEvent::Unauthorized);
+                let _ = tx.send(ActionEvent::Disconnected);
+                return;
+            }
             Err(err) => {
                 tracing::debug!("action socket connection failed: {err}");
                 let _ = tx.send(ActionEvent::Disconnected);
@@ -313,5 +325,58 @@ async fn sleep_or_stop(duration: Duration, stop: &mut watch::Receiver<bool>) -> 
             let _ = changed;
             *stop.borrow()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn action_socket_loop_stops_after_unauthorized_handshake() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 1024];
+            let _ = socket.read(&mut buffer).await;
+            let _ = socket
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                    .await
+                    .is_err(),
+                "action socket loop must not retry an unauthorized handshake"
+            );
+        });
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (_stop_tx, stop_rx) = watch::channel(false);
+        let base = format!("http://{address}");
+        let task = tokio::spawn(action_socket_loop(
+            base,
+            "valid-ws-token".to_owned(),
+            "pair".to_owned(),
+            tx,
+            stop_rx,
+        ));
+
+        let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("unauthorized event timed out");
+        assert!(matches!(first, Some(ActionEvent::Unauthorized)));
+        let second = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("disconnected event timed out");
+        assert!(matches!(second, Some(ActionEvent::Disconnected)));
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("action socket loop should exit after unauthorized")
+            .unwrap();
+        server.await.unwrap();
     }
 }

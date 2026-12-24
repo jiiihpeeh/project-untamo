@@ -38,6 +38,10 @@ ring = "0.17"
 brotli = "9"
 flate2 = "1"
 
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+tokio-tungstenite = "0.29"
+
 [profile.dev]
 debug = "line-tables-only"
 

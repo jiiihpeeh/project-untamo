@@ -406,10 +406,11 @@ mod tests {
     #[test]
     fn old_connection_cleanup_does_not_remove_reconnected_session() {
         let hub = WsHub::default();
-        let (old_tx, _old_rx, old_close, _old_close_rx) = test_channel(4);
+        let (old_tx, _old_rx, old_close, old_close_rx) = test_channel(4);
         let old_id = hub.register("same-token", "user-1", old_tx, WireFormat::Json, old_close);
         let (new_tx, mut new_rx, new_close, _new_close_rx) = test_channel(4);
         hub.register("same-token", "user-1", new_tx, WireFormat::Json, new_close);
+        assert!(*old_close_rx.borrow(), "reconnecting must close the old socket");
 
         hub.unregister("same-token", old_id);
         hub.mark_paired("same-token", "pair", "pair");
@@ -426,9 +427,9 @@ mod tests {
     }
 
     #[test]
-    fn slow_connections_are_dropped_when_queue_is_full() {
+    fn slow_connections_are_dropped_and_can_recover_after_reconnect() {
         let hub = WsHub::default();
-        let (tx, mut rx, close, _close_rx) = test_channel(1);
+        let (tx, mut rx, close, close_rx) = test_channel(1);
         hub.register("slow", "user-1", tx, WireFormat::Json, close);
         hub.mark_paired("slow", "pair", "pair");
 
@@ -441,5 +442,18 @@ mod tests {
         }
         assert!(rx.try_recv().is_err());
         assert!(!hub.inner.state.lock().unwrap().connections.contains_key("slow"));
+        assert!(close_rx.has_changed().unwrap_or(true));
+        assert!(*close_rx.borrow());
+
+        // A dropped slow client can reconnect and recover via a fresh paired
+        // connection; no stale queue state remains.
+        let (new_tx, mut new_rx, new_close, _new_close_rx) = test_channel(4);
+        hub.register("slow", "user-1", new_tx, WireFormat::Json, new_close);
+        hub.mark_paired("slow", "pair", "pair");
+        hub.broadcast("user-1", "origin", "after_reconnect", json!({ "index": 3 }));
+        match recv(&mut new_rx) {
+            Message::Text(text) => assert!(text.contains("after_reconnect")),
+            other => panic!("expected broadcast after reconnect, got {other:?}"),
+        }
     }
 }

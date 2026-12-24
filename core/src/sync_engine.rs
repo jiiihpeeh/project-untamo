@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::api::ApiClient;
 use crate::domain::reminder::timer_reminder_due;
-use crate::domain::sync::merge_server_alarms;
+use crate::domain::sync::{merge_server_alarms, reconcile_offline_alarms_for_devices};
 use crate::models::{Timer, UpdateResponse, UserColors};
 use crate::state::{PersistedState, load_state, merge_web_colors, save_state};
 
@@ -362,7 +362,17 @@ enum SyncFailure {
 fn clear_session_for_sync(state_path: &Path, used_token: &str) -> SyncFailure {
     let mut latest = load_state(state_path);
     if latest.token == used_token {
+        let pending_discarded = latest.alarms.iter().filter(|alarm| alarm.offline).count();
         latest.clear_session();
+        if pending_discarded > 0 {
+            tracing::info!(
+                target: "untamo_reliability",
+                event = "sync_session_expired",
+                outcome = "pending_offline_changes_discarded",
+                pending_discarded,
+                "session expired during queued sync; pending offline changes discarded"
+            );
+        }
         if let Err(error) = save_state(state_path, &latest) {
             return SyncFailure::Error {
                 message: format!("Failed to save state: {error}"),
@@ -421,6 +431,23 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
         devices,
         timers,
     } = update;
+    let server_device_ids: Vec<String> = devices.iter().map(|device| device.id.clone()).collect();
+    let (local_alarms, removed_devices) =
+        reconcile_offline_alarms_for_devices(local_alarms, &server_device_ids);
+    if removed_devices.dropped_inserts > 0
+        || removed_devices.dropped_edits > 0
+        || removed_devices.filtered_alarms > 0
+    {
+        tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_conflict",
+            outcome = "removed_device_pending_changes_reconciled",
+            dropped_inserts = removed_devices.dropped_inserts,
+            dropped_edits = removed_devices.dropped_edits,
+            filtered_alarms = removed_devices.filtered_alarms,
+            "pending offline alarm changes reconciled against removed devices"
+        );
+    }
     let merged = merge_server_alarms(local_alarms, server_alarms);
     apply_update(
         &mut next,
@@ -820,8 +847,11 @@ mod tests {
     async fn sync_from_push_clears_session_on_unauthorized() {
         let path =
             std::env::temp_dir().join(format!("untamo-sync-unauth-{}.json", std::process::id()));
+        let mut pending = alarm("pending-offline", "Pending offline edit");
+        pending.offline = true;
         let mut initial = PersistedState {
             token: "expired-token".to_owned(),
+            alarms: vec![pending],
             ..Default::default()
         };
         initial.user.email = "expired@example.com".to_owned();
@@ -847,6 +877,10 @@ mod tests {
         let state = load_state(&path);
         assert!(state.token.is_empty());
         assert!(state.user.email.is_empty());
+        assert!(
+            state.alarms.is_empty(),
+            "expired-session sync must explicitly discard pending offline edits"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1280,6 +1314,316 @@ mod tests {
         assert_eq!(created.label, "Offline new");
         assert!(!created.offline);
         assert_eq!(state.web_colors["Custom"].background, "#444444");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn baseline_sync_reconciles_removed_device_pending_changes() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-baseline-removed-device-{}.json",
+            std::process::id()
+        ));
+        let mut shared_edit = alarm("alarm-shared", "Edited shared");
+        shared_edit.modified = 200;
+        shared_edit.offline = true;
+        shared_edit.devices = vec!["dev-1".to_owned(), "dev-2".to_owned()];
+        let mut removed_only_edit = alarm("alarm-removed", "Edited removed");
+        removed_only_edit.modified = 200;
+        removed_only_edit.offline = true;
+        removed_only_edit.devices = vec!["dev-1".to_owned()];
+        let mut dropped_insert = alarm("goneOFFLINE", "Dropped insert");
+        dropped_insert.modified = 300;
+        dropped_insert.offline = true;
+        dropped_insert.devices = vec!["dev-1".to_owned()];
+        let mut kept_insert = alarm("keepOFFLINE", "Kept insert");
+        kept_insert.modified = 300;
+        kept_insert.offline = true;
+        kept_insert.devices = vec!["dev-1".to_owned(), "dev-2".to_owned()];
+
+        let mut server_shared = alarm("alarm-shared", "Server shared");
+        server_shared.modified = 100;
+        server_shared.devices = vec!["dev-1".to_owned(), "dev-2".to_owned()];
+        let mut server_removed = alarm("alarm-removed", "Server removed");
+        server_removed.modified = 100;
+        server_removed.devices = vec!["dev-1".to_owned()];
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut initial = PersistedState {
+            token: "session-token".to_owned(),
+            fingerprint: "device-fp".to_owned(),
+            alarms: vec![shared_edit, removed_only_edit, dropped_insert, kept_insert],
+            devices: vec![
+                device("dev-1", "Removed Phone"),
+                device("dev-2", "Kept Phone"),
+            ],
+            viewable_devices: vec!["dev-1".to_owned(), "dev-2".to_owned()],
+            current_device: Some("dev-1".to_owned()),
+            ..Default::default()
+        };
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let update_body = serde_json::json!({
+            "user": { "email": "sync@example.com", "screenName": "Sync User" },
+            "alarms": [server_shared, server_removed],
+            "devices": [device("dev-2", "Kept Phone")]
+        })
+        .to_string();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            write_http_response(&mut socket, "200 OK", &update_body).await;
+
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/web-colors "));
+            write_http_response(&mut socket, "200 OK", "{}").await;
+
+            // The removed device is stripped from the shared edit before flush.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("PUT /api/alarm/alarm-shared "));
+            let mut updated: crate::models::Alarm = decode_request_body(&headers, &body);
+            assert_eq!(updated.label, "Edited shared");
+            assert_eq!(updated.devices, vec!["dev-2".to_owned()]);
+            updated.offline = false;
+            updated.modified = 500;
+            write_cbor_response(&mut socket, "200 OK", &updated).await;
+
+            // The removed-device-only edit and insert are not sent; only the
+            // shared insert is flushed with surviving devices.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("POST /api/alarm "));
+            let mut created: crate::models::Alarm = decode_request_body(&headers, &body);
+            assert_eq!(created.id, "keepOFFLINE");
+            assert_eq!(created.devices, vec!["dev-2".to_owned()]);
+            assert!(!created.offline);
+            created.id = "server-kept".to_owned();
+            created.modified = 600;
+            write_cbor_response(&mut socket, "201 Created", &created).await;
+        });
+
+        let outcome = sync_baseline(&path).await;
+        assert_eq!(
+            outcome,
+            BaselineSyncOutcome::Updated {
+                web_colors_updated: true,
+                flushed: 2,
+                pending: 0,
+            }
+        );
+        server.await.unwrap();
+        let state = load_state(&path);
+        assert_eq!(state.current_device, None);
+        assert_eq!(state.devices.len(), 1);
+        assert_eq!(state.devices[0].id, "dev-2");
+        let shared = state
+            .alarms
+            .iter()
+            .find(|item| item.id == "alarm-shared")
+            .unwrap();
+        assert_eq!(shared.label, "Edited shared");
+        assert_eq!(shared.devices, vec!["dev-2".to_owned()]);
+        assert!(!shared.offline);
+        let removed = state
+            .alarms
+            .iter()
+            .find(|item| item.id == "alarm-removed")
+            .unwrap();
+        assert_eq!(removed.label, "Server removed");
+        assert!(!removed.offline);
+        assert!(state.alarms.iter().any(|item| item.id == "server-kept"));
+        assert!(!state.alarms.iter().any(|item| item.id == "goneOFFLINE"));
+        assert!(!state.alarms.iter().any(|item| item.id == "keepOFFLINE"));
+        assert!(
+            !state
+                .alarms
+                .iter()
+                .any(|item| item.id == "alarm-removed" && item.offline)
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn baseline_sync_converges_after_long_offline_period() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-baseline-long-offline-{}.json",
+            std::process::id()
+        ));
+        let mut older_edit = alarm("alarm-older", "Old offline edit");
+        older_edit.modified = 100;
+        older_edit.offline = true;
+        let mut deleted_edit = alarm("alarm-deleted", "Edit of deleted");
+        deleted_edit.modified = 900;
+        deleted_edit.offline = true;
+        let mut pending_insert = alarm("longOFFLINE", "Long offline new");
+        pending_insert.modified = 950;
+        pending_insert.offline = true;
+
+        let mut server_older = alarm("alarm-older", "Newer server");
+        server_older.modified = 500;
+        let mut server_new = alarm("alarm-new", "New server alarm");
+        server_new.modified = 600;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut initial = PersistedState {
+            token: "session-token".to_owned(),
+            fingerprint: "device-fp".to_owned(),
+            alarms: vec![older_edit, deleted_edit, pending_insert],
+            devices: vec![device("dev-1", "Old Phone Name")],
+            viewable_devices: vec!["dev-1".to_owned()],
+            current_device: Some("dev-1".to_owned()),
+            ..Default::default()
+        };
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let update_body = serde_json::json!({
+            "user": { "email": "long@example.com", "screenName": "Long Offline" },
+            "alarms": [server_older, server_new],
+            "devices": [device("dev-1", "Renamed Phone")]
+        })
+        .to_string();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            write_http_response(&mut socket, "200 OK", &update_body).await;
+
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/web-colors "));
+            write_http_response(&mut socket, "200 OK", "{}").await;
+
+            // Older/deleted pending edits are not sent; the pending insert is.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("POST /api/alarm "));
+            let mut created: crate::models::Alarm = decode_request_body(&headers, &body);
+            assert_eq!(created.id, "longOFFLINE");
+            assert_eq!(created.label, "Long offline new");
+            created.id = "server-long".to_owned();
+            created.modified = 1000;
+            write_cbor_response(&mut socket, "201 Created", &created).await;
+        });
+
+        let outcome = sync_baseline(&path).await;
+        assert_eq!(
+            outcome,
+            BaselineSyncOutcome::Updated {
+                web_colors_updated: true,
+                flushed: 1,
+                pending: 0,
+            }
+        );
+        server.await.unwrap();
+        let state = load_state(&path);
+        assert_eq!(state.current_device.as_deref(), Some("dev-1"));
+        assert_eq!(state.devices[0].device_name, "Renamed Phone");
+        let older = state
+            .alarms
+            .iter()
+            .find(|item| item.id == "alarm-older")
+            .unwrap();
+        assert_eq!(older.label, "Newer server");
+        assert!(!older.offline);
+        assert!(state.alarms.iter().any(|item| item.id == "alarm-new"));
+        assert!(state.alarms.iter().any(|item| item.id == "server-long"));
+        assert!(!state.alarms.iter().any(|item| item.id == "alarm-deleted"));
+        assert!(!state.alarms.iter().any(|item| item.id == "longOFFLINE"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn baseline_sync_retries_after_connection_drop_during_update() {
+        let path = std::env::temp_dir().join(format!(
+            "untamo-baseline-server-restart-{}.json",
+            std::process::id()
+        ));
+        let mut pending = alarm("retryOFFLINE", "Pending before restart");
+        pending.offline = true;
+        pending.modified = 100;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut initial = PersistedState {
+            token: "session-token".to_owned(),
+            fingerprint: "device-fp".to_owned(),
+            alarms: vec![pending],
+            ..Default::default()
+        };
+        initial.set_address(format!("http://{address}"));
+        save_state(&path, &initial).unwrap();
+
+        let update_body = serde_json::json!({
+            "user": { "email": "restart@example.com", "screenName": "Restart User" },
+            "alarms": [],
+            "devices": [device("dev-1", "Phone")]
+        })
+        .to_string();
+        let server = tokio::spawn(async move {
+            // First attempt: the server drops the connection mid-sync.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            drop(socket);
+
+            // Retry after restart: fetch snapshot and flush the preserved insert.
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/update "));
+            write_http_response(&mut socket, "200 OK", &update_body).await;
+
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, _) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("GET /api/web-colors "));
+            write_http_response(&mut socket, "200 OK", "{}").await;
+
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            assert!(headers.starts_with("POST /api/alarm "));
+            let mut created: crate::models::Alarm = decode_request_body(&headers, &body);
+            assert_eq!(created.id, "retryOFFLINE");
+            created.id = "server-after-restart".to_owned();
+            created.offline = false;
+            created.modified = 700;
+            write_cbor_response(&mut socket, "201 Created", &created).await;
+        });
+
+        let first = sync_baseline(&path).await;
+        assert!(matches!(
+            first,
+            BaselineSyncOutcome::Error {
+                retryable: true,
+                ..
+            }
+        ));
+        let after_failure = load_state(&path);
+        assert!(after_failure.token == "session-token");
+        assert!(
+            after_failure
+                .alarms
+                .iter()
+                .any(|item| item.id == "retryOFFLINE" && item.offline)
+        );
+
+        let second = sync_baseline(&path).await;
+        assert_eq!(
+            second,
+            BaselineSyncOutcome::Updated {
+                web_colors_updated: true,
+                flushed: 1,
+                pending: 0,
+            }
+        );
+        server.await.unwrap();
+        let state = load_state(&path);
+        assert_eq!(state.alarms.len(), 1);
+        assert_eq!(state.alarms[0].id, "server-after-restart");
+        assert!(!state.alarms[0].offline);
         let _ = std::fs::remove_file(&path);
     }
 

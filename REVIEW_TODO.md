@@ -193,21 +193,30 @@ Define the sync contract before expanding tests further.
 - [ ] Add a live multi-client WebSocket convergence test with at least two
   authenticated clients: simultaneous edits, delete-vs-offline-edit conflict,
   duplicate/out-of-order events, reconnect after a long offline period, and
-  confirmation that all clients converge on the server snapshot. Current
-  evidence is pure/property tests plus two-session HTTP integration tests; live
-  multi-client WebSocket end-to-end coverage is the remaining gap.
-- [ ] Define and test device removal while that device has pending offline
-  changes (queued alarm edits/inserts referencing the removed device,
-  current-device clearing, and cleanup of local scheduling state). Confirm a
-  removed device cannot continue flushing stale changes or ringing for it.
-- [ ] Define and test expired sessions during queued operations. A `401` during
-  sync currently clears the local session and snapshot, including pending
-  offline edits; decide whether unsynced changes need preservation/warning or
-  explicitly documented discard behavior, and cover the chosen behavior with a
-  test.
+  confirmation that all clients converge on the server snapshot. In progress:
+  `backend/tests/ws_sync.rs` now runs two real HTTP/WebSocket clients for
+  concurrent edits and delete/offline-edit reconnect convergence; live
+  duplicate/out-of-order event injection remains.
+- [x] Define and test device removal while that device has pending offline
+  changes. Pending offline alarms now strip removed device ids; inserts with no
+  remaining device are dropped and edits with no remaining device are discarded
+  so server state wins, with `current_device` cleared and a privacy-safe
+  `sync_conflict` event logged. Covered by
+  `removed_devices_filter_or_drop_only_pending_offline_alarms` and
+  `baseline_sync_reconciles_removed_device_pending_changes`, and documented in
+  [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md).
+- [x] Define and test expired sessions during queued operations. Chosen behavior:
+  a `401` clears the session/snapshot and explicitly discards pending offline
+  changes (logged via `sync_session_expired` with the pending count), never
+  replaying them under a later account. Covered by
+  `sync_from_push_clears_session_on_unauthorized` and documented in
+  [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md).
 - [ ] Add long-offline reconnect coverage at the client boundary (pending queue
   age/contents, session expiry or refresh while offline, and convergence against
-  the current server snapshot), coordinating with P1.4.
+  the current server snapshot), coordinating with P1.4. In progress:
+  `baseline_sync_converges_after_long_offline_period` covers stale edits,
+  server deletes, pending inserts, device rename, and snapshot convergence;
+  pending-queue age observability remains in P1.3.
 
 **Acceptance:** the written contract matches the implementation; sequence/property
 tests and live multi-client tests demonstrate convergence and idempotency;
@@ -327,19 +336,32 @@ The latest review calls out reconnect/lifecycle paths that can silently leave
 clients displaying different alarm states.
 
 - [ ] Add automated reconnect tests covering:
-  - reconnect with an expired or revoked session (rejected, client notified and
-    does not loop), and token rotation during an active connection (old socket
-    closed, client reconnects with the rotated token);
-  - server restart during synchronization (clients reconnect, fetch
-    `/api/update`, preserve/retry pending offline edits without duplicates);
-  - slow-client queue overflow/disconnect and subsequent recovery (reconnect
-    forces a full snapshot refresh rather than assuming missed events);
-  - duplicate event prevention after reconnect (idempotent apply + snapshot).
+  - [x] reconnect with an expired or revoked session (rejected, client notified
+    and does not loop), and token rotation during an active connection (old
+    socket closed, client reconnects with the rotated token). Covered by
+    `expired_and_revoked_sessions_cannot_reconnect`,
+    `token_rotation_closes_active_socket_and_rejects_old_token`, and
+    `action_socket_loop_stops_after_unauthorized_handshake`; native clients now
+    invalidate the session on `ActionEvent::Unauthorized`.
+  - [ ] server restart during synchronization (clients reconnect, fetch
+    `/api/update`, preserve/retry pending offline edits without duplicates). In
+    progress: `baseline_sync_retries_after_connection_drop_during_update`
+    covers dropped connection mid-sync preserving pending work and flushing on
+    retry; live backend restart/reconnect evidence remains.
+  - [x] slow-client queue overflow/disconnect and subsequent recovery (reconnect
+    replaces the dropped connection and delivers later broadcasts):
+    `slow_connections_are_dropped_and_can_recover_after_reconnect`; client-side
+    full snapshot refresh after reconnect is covered by the core sync/live
+    reconnect tests.
+  - [ ] duplicate event prevention after reconnect (idempotent apply + snapshot)
+    in a live two-client test.
 - [ ] Verify network switching (Wi-Fi ↔ mobile) and intermittent connectivity
   recovery on desktop/Android/browser where applicable, recording evidence.
 - [ ] Confirm and extend negative tests around hub cleanup, reconnect replacing
   an old connection, session revalidation, and bounded slow-client queues in
-  `backend/src/services/ws_hub.rs` and route tests.
+  `backend/src/services/ws_hub.rs` and route tests. In progress: old socket
+  close on reconnect and slow-client recovery are now asserted; periodic
+  session-revalidation closure and client reconnect-loop tests remain.
 - [ ] Emit/log reconnect attempt/outcome and closure-reason metrics without
   tokens or payloads (cross-references P1.3).
 

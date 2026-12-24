@@ -102,6 +102,64 @@ fn unique_alarms(alarms: Vec<Alarm>) -> Vec<Alarm> {
     unique
 }
 
+/// Outcome of reconciling pending offline alarm changes against the server's
+/// authoritative device list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RemovedDeviceReconciliation {
+    pub dropped_inserts: usize,
+    pub dropped_edits: usize,
+    pub filtered_alarms: usize,
+}
+
+/// Removes references to devices that no longer exist on the server from
+/// pending offline alarm changes before they are flushed.
+///
+/// - A pending offline insert with no remaining device is dropped.
+/// - A pending offline edit with no remaining device is discarded
+///   (`offline = false`) so the server copy wins (or the alarm is removed if the
+///   server deleted it).
+/// - An alarm with multiple devices keeps the surviving assignments.
+/// - Empty-device offline alarms are left unchanged, and non-offline alarms are
+///   not modified here.
+pub fn reconcile_offline_alarms_for_devices(
+    alarms: Vec<Alarm>,
+    server_device_ids: &[String],
+) -> (Vec<Alarm>, RemovedDeviceReconciliation) {
+    let valid_devices: std::collections::HashSet<&str> =
+        server_device_ids.iter().map(String::as_str).collect();
+    let mut reconciled = Vec::with_capacity(alarms.len());
+    let mut report = RemovedDeviceReconciliation::default();
+
+    for mut alarm in alarms {
+        if !alarm.offline || alarm.devices.is_empty() {
+            reconciled.push(alarm);
+            continue;
+        }
+        let before = alarm.devices.len();
+        alarm
+            .devices
+            .retain(|device| valid_devices.contains(device.as_str()));
+        if alarm.devices.len() == before {
+            reconciled.push(alarm);
+            continue;
+        }
+        if alarm.devices.is_empty() {
+            if alarm.id.ends_with("OFFLINE") {
+                report.dropped_inserts += 1;
+            } else {
+                alarm.offline = false;
+                reconciled.push(alarm);
+                report.dropped_edits += 1;
+            }
+        } else {
+            report.filtered_alarms += 1;
+            reconciled.push(alarm);
+        }
+    }
+
+    (reconciled, report)
+}
+
 /// Merges server alarms with local offline edits/inserts. Pending offline edits
 /// whose timestamp is at least as new as the server copy are kept and queued
 /// for flush; server deletes still remove edited non-insert alarms because
@@ -275,6 +333,77 @@ mod tests {
         assert!(merged.alarms.iter().any(|item| item.id == "newOFFLINE"));
         assert_eq!(merged.offline_edits.len(), 1);
         assert_eq!(merged.offline_inserts.len(), 1);
+    }
+
+    #[test]
+    fn removed_devices_filter_or_drop_only_pending_offline_alarms() {
+        let valid = vec!["keep".to_owned()];
+        let mut insert_only = alarm("goneOFFLINE", 10, "insert only");
+        insert_only.offline = true;
+        insert_only.devices = vec!["gone".to_owned()];
+        let mut insert_shared = alarm("sharedOFFLINE", 11, "insert shared");
+        insert_shared.offline = true;
+        insert_shared.devices = vec!["gone".to_owned(), "keep".to_owned()];
+        let mut edit_only = alarm("server-only", 12, "edit only");
+        edit_only.offline = true;
+        edit_only.devices = vec!["gone".to_owned()];
+        let mut edit_shared = alarm("server-shared", 13, "edit shared");
+        edit_shared.offline = true;
+        edit_shared.devices = vec!["gone".to_owned(), "keep".to_owned()];
+        let mut empty_insert = alarm("emptyOFFLINE", 14, "empty");
+        empty_insert.offline = true;
+        empty_insert.devices = vec![];
+        let mut server_alarm = alarm("server-fresh", 1, "server");
+        server_alarm.devices = vec!["gone".to_owned()];
+
+        let input = vec![
+            insert_only,
+            insert_shared,
+            edit_only,
+            edit_shared,
+            empty_insert,
+            server_alarm,
+        ];
+        let (reconciled, report) = reconcile_offline_alarms_for_devices(input, &valid);
+
+        assert_eq!(
+            report,
+            RemovedDeviceReconciliation {
+                dropped_inserts: 1,
+                dropped_edits: 1,
+                filtered_alarms: 2,
+            }
+        );
+        assert!(!reconciled.iter().any(|item| item.id == "goneOFFLINE"));
+        let shared = reconciled
+            .iter()
+            .find(|item| item.id == "sharedOFFLINE")
+            .unwrap();
+        assert!(shared.offline);
+        assert_eq!(shared.devices, vec!["keep".to_owned()]);
+        let edit_only = reconciled
+            .iter()
+            .find(|item| item.id == "server-only")
+            .unwrap();
+        assert!(!edit_only.offline);
+        assert!(edit_only.devices.is_empty());
+        let edit_shared = reconciled
+            .iter()
+            .find(|item| item.id == "server-shared")
+            .unwrap();
+        assert!(edit_shared.offline);
+        assert_eq!(edit_shared.devices, vec!["keep".to_owned()]);
+        let empty_insert = reconciled
+            .iter()
+            .find(|item| item.id == "emptyOFFLINE")
+            .unwrap();
+        assert!(empty_insert.offline);
+        assert!(empty_insert.devices.is_empty());
+        let server_alarm = reconciled
+            .iter()
+            .find(|item| item.id == "server-fresh")
+            .unwrap();
+        assert_eq!(server_alarm.devices, vec!["gone".to_owned()]);
     }
 
     proptest! {

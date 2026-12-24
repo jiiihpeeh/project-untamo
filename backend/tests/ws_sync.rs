@@ -1,0 +1,471 @@
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use laravel::db;
+use laravel::testing::prelude::*;
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn start_server(app: Application) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    app.boot().await.expect("boot test app");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind test listener");
+    let address = listener.local_addr().expect("listener address");
+    let router = app.clone().into_router();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    (address, server)
+}
+
+async fn register_and_login(http: &reqwest::Client, base: &str, email: &str, password: &str) -> Value {
+    let register = http
+        .post(format!("{base}/register"))
+        .json(&json!({
+            "email": email,
+            "password": password,
+            "firstName": "Live",
+            "lastName": "Client",
+            "question": ""
+        }))
+        .send()
+        .await
+        .expect("register request");
+    assert!(register.status().is_success(), "register failed: {}", register.status());
+
+    let login = http
+        .post(format!("{base}/login"))
+        .json(&json!({ "email": email, "password": password }))
+        .send()
+        .await
+        .expect("login request");
+    assert!(login.status().is_success(), "login failed: {}", login.status());
+    login.json().await.expect("login json")
+}
+
+async fn create_device(http: &reqwest::Client, base: &str, token: &str) -> String {
+    let response = http
+        .post(format!("{base}/api/device"))
+        .header("token", token)
+        .json(&json!({ "deviceName": "Phone", "type": "Phone" }))
+        .send()
+        .await
+        .expect("device request");
+    assert!(
+        response.status().is_success(),
+        "device create failed: {}",
+        response.status()
+    );
+    response.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .expect("device id")
+        .to_owned()
+}
+
+async fn create_alarm(http: &reqwest::Client, base: &str, token: &str, device_id: &str, label: &str) -> Value {
+    let response = http
+        .post(format!("{base}/api/alarm"))
+        .header("token", token)
+        .json(&json!({
+            "occurrence": "daily",
+            "time": [8, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": label,
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "device-a",
+            "closeTask": false
+        }))
+        .send()
+        .await
+        .expect("alarm create request");
+    assert!(
+        response.status().is_success(),
+        "alarm create failed: {}",
+        response.status()
+    );
+    response.json().await.expect("alarm json")
+}
+
+async fn update_alarm(
+    http: &reqwest::Client,
+    base: &str,
+    token: &str,
+    alarm_id: &str,
+    device_id: &str,
+    label: &str,
+    modified: i64,
+) -> reqwest::Response {
+    http.put(format!("{base}/api/alarm/{alarm_id}"))
+        .header("token", token)
+        .json(&json!({
+            "id": alarm_id,
+            "occurrence": "daily",
+            "time": [9, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": label,
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": modified,
+            "fingerprint": "device-a",
+            "closeTask": false
+        }))
+        .send()
+        .await
+        .expect("alarm update request")
+}
+
+async fn connect_action_result(
+    address: SocketAddr,
+    ws_token: &str,
+    ws_pair: &str,
+) -> Result<Ws, tokio_tungstenite::tungstenite::Error> {
+    let url = format!("ws://{address}/action/{ws_token}");
+    let (mut socket, _) = tokio_tungstenite::connect_async(url).await?;
+    socket
+        .send(Message::text(ws_pair.to_owned()))
+        .await
+        .expect("send ws pair");
+    Ok(socket)
+}
+
+async fn connect_action(address: SocketAddr, ws_token: &str, ws_pair: &str) -> Ws {
+    connect_action_result(address, ws_token, ws_pair)
+        .await
+        .expect("websocket connect")
+}
+
+fn assert_ws_unauthorized(result: Result<Ws, tokio_tungstenite::tungstenite::Error>) {
+    match result {
+        Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status().as_u16(), 401);
+        }
+        Err(error) => panic!("expected websocket HTTP 401, got {error:?}"),
+        Ok(_) => panic!("expected unauthorized websocket handshake to fail"),
+    }
+}
+
+async fn expect_closed(socket: &mut Ws) {
+    let closed = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "expected server to close the websocket");
+}
+
+async fn recv_envelope(socket: &mut Ws) -> Value {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    return serde_json::from_str(text.as_str()).expect("json envelope");
+                }
+                Some(Ok(Message::Binary(bytes))) => {
+                    return ciborium::from_reader(bytes.as_ref()).expect("cbor envelope");
+                }
+                Some(Ok(Message::Ping(data))) => {
+                    let _ = socket.send(Message::Pong(data)).await;
+                }
+                Some(Ok(Message::Pong(_))) => {}
+                other => panic!("unexpected websocket message: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for websocket envelope")
+}
+
+async fn snapshot_alarm(http: &reqwest::Client, base: &str, token: &str, alarm_id: &str) -> Option<Value> {
+    let response = http
+        .get(format!("{base}/api/update"))
+        .header("token", token)
+        .send()
+        .await
+        .expect("update request");
+    assert!(response.status().is_success(), "update failed: {}", response.status());
+    let body: Value = response.json().await.expect("update json");
+    body["alarms"]
+        .as_array()
+        .expect("alarms array")
+        .iter()
+        .find(|alarm| alarm["id"] == alarm_id)
+        .cloned()
+}
+
+#[laravel::test]
+async fn live_websocket_clients_converge_after_concurrent_edits(app: Application) {
+    let (address, server) = start_server(app).await;
+    let base = format!("http://{address}");
+    let http = reqwest::Client::new();
+    let password = "Correct-Horse-Battery-Staple-77!";
+
+    let login_a = register_and_login(&http, &base, "live-ws@example.com", password).await;
+    let login_b = {
+        let response = http
+            .post(format!("{base}/login"))
+            .json(&json!({ "email": "live-ws@example.com", "password": password }))
+            .send()
+            .await
+            .expect("second login");
+        assert!(response.status().is_success());
+        response.json::<Value>().await.unwrap()
+    };
+    let token_a = login_a["token"].as_str().unwrap();
+    let token_b = login_b["token"].as_str().unwrap();
+    let device_id = create_device(&http, &base, token_a).await;
+    let created = create_alarm(&http, &base, token_a, &device_id, "Initial").await;
+    let alarm_id = created["id"].as_str().unwrap();
+    let created_modified = created["modified"].as_i64().unwrap();
+
+    let mut ws_a = connect_action(
+        address,
+        login_a["wsToken"].as_str().unwrap(),
+        login_a["wsPair"].as_str().unwrap(),
+    )
+    .await;
+    let mut ws_b = connect_action(
+        address,
+        login_b["wsToken"].as_str().unwrap(),
+        login_b["wsPair"].as_str().unwrap(),
+    )
+    .await;
+    // Let the hub mark both sockets paired before broadcasts are asserted.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let (response_a, response_b) = tokio::join!(
+        update_alarm(&http, &base, token_a, alarm_id, &device_id, "From A", 10),
+        update_alarm(&http, &base, token_b, alarm_id, &device_id, "From B", 11),
+    );
+    assert!(response_a.status().is_success());
+    assert!(response_b.status().is_success());
+    let updated_a: Value = response_a.json().await.unwrap();
+    let updated_b: Value = response_b.json().await.unwrap();
+    let modified_a = updated_a["modified"].as_i64().unwrap();
+    let modified_b = updated_b["modified"].as_i64().unwrap();
+    assert!(modified_a > created_modified);
+    assert!(modified_b > created_modified);
+    assert_ne!(modified_a, modified_b);
+    let (expected_label, expected_modified) = if modified_a > modified_b {
+        ("From A", modified_a)
+    } else {
+        ("From B", modified_b)
+    };
+
+    // Each origin is excluded from its own broadcast and receives the other
+    // client's event. Stale/duplicate events are handled by the shared sync
+    // guard in core; here we assert the live events carry the authoritative shape.
+    let event_for_a = recv_envelope(&mut ws_a).await;
+    assert_eq!(event_for_a["type"], "alarmEdit");
+    assert_eq!(event_for_a["data"]["id"], alarm_id);
+    let event_for_b = recv_envelope(&mut ws_b).await;
+    assert_eq!(event_for_b["type"], "alarmEdit");
+    assert_eq!(event_for_b["data"]["id"], alarm_id);
+
+    // Both clients reconcile by fetching the snapshot and converge on the same
+    // highest-modified server state.
+    let snapshot_a = snapshot_alarm(&http, &base, token_a, alarm_id)
+        .await
+        .expect("alarm for A");
+    let snapshot_b = snapshot_alarm(&http, &base, token_b, alarm_id)
+        .await
+        .expect("alarm for B");
+    assert_eq!(snapshot_a, snapshot_b);
+    assert_eq!(snapshot_a["label"], expected_label);
+    assert_eq!(snapshot_a["modified"], expected_modified);
+
+    server.abort();
+}
+
+#[laravel::test]
+async fn offline_client_reconnects_after_delete_and_converges(app: Application) {
+    let (address, server) = start_server(app).await;
+    let base = format!("http://{address}");
+    let http = reqwest::Client::new();
+    let password = "Correct-Horse-Battery-Staple-77!";
+
+    let login_a = register_and_login(&http, &base, "delete-conflict@example.com", password).await;
+    let login_b = {
+        let response = http
+            .post(format!("{base}/login"))
+            .json(&json!({ "email": "delete-conflict@example.com", "password": password }))
+            .send()
+            .await
+            .expect("second login");
+        assert!(response.status().is_success());
+        response.json::<Value>().await.unwrap()
+    };
+    let token_a = login_a["token"].as_str().unwrap();
+    let token_b = login_b["token"].as_str().unwrap();
+    let device_id = create_device(&http, &base, token_a).await;
+    let created = create_alarm(&http, &base, token_a, &device_id, "Before delete").await;
+    let alarm_id = created["id"].as_str().unwrap().to_owned();
+
+    // Client B connects, then goes offline while A deletes the alarm.
+    let ws_b = connect_action(
+        address,
+        login_b["wsToken"].as_str().unwrap(),
+        login_b["wsPair"].as_str().unwrap(),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(ws_b);
+
+    let deleted = http
+        .delete(format!("{base}/api/alarm/{alarm_id}"))
+        .header("token", token_a)
+        .send()
+        .await
+        .expect("delete request");
+    assert!(deleted.status().is_success());
+
+    // B reconnects with the same session. WebSockets have no replay log, so B
+    // must reconcile via /api/update rather than assume it received the delete.
+    let mut ws_b = connect_action(
+        address,
+        login_b["wsToken"].as_str().unwrap(),
+        login_b["wsPair"].as_str().unwrap(),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), ws_b.next())
+            .await
+            .is_err(),
+        "reconnected socket should not receive a replayed delete event"
+    );
+
+    // B's stale offline edit is rejected instead of resurrecting the alarm.
+    let stale_edit = update_alarm(&http, &base, token_b, &alarm_id, &device_id, "Stale offline edit", 99).await;
+    assert_eq!(stale_edit.status(), reqwest::StatusCode::NOT_FOUND);
+
+    assert!(snapshot_alarm(&http, &base, token_a, &alarm_id).await.is_none());
+    assert!(snapshot_alarm(&http, &base, token_b, &alarm_id).await.is_none());
+
+    server.abort();
+}
+
+#[laravel::test]
+async fn token_rotation_closes_active_socket_and_rejects_old_token(app: Application) {
+    let (address, server) = start_server(app).await;
+    let base = format!("http://{address}");
+    let http = reqwest::Client::new();
+    let password = "Correct-Horse-Battery-Staple-77!";
+
+    let login_a = register_and_login(&http, &base, "rotation@example.com", password).await;
+    let login_b = {
+        let response = http
+            .post(format!("{base}/login"))
+            .json(&json!({ "email": "rotation@example.com", "password": password }))
+            .send()
+            .await
+            .expect("second login");
+        assert!(response.status().is_success());
+        response.json::<Value>().await.unwrap()
+    };
+    let token_a = login_a["token"].as_str().unwrap().to_owned();
+    let token_b = login_b["token"].as_str().unwrap().to_owned();
+    let old_ws_token = login_a["wsToken"].as_str().unwrap().to_owned();
+    let ws_pair = login_a["wsPair"].as_str().unwrap().to_owned();
+
+    let mut ws_a = connect_action(address, &old_ws_token, &ws_pair).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let rotated = http
+        .get(format!("{base}/api/ws-token"))
+        .header("token", &token_a)
+        .send()
+        .await
+        .expect("ws-token request");
+    assert!(rotated.status().is_success());
+    let rotated_body: Value = rotated.json().await.unwrap();
+    let new_ws_token = rotated_body["wsToken"].as_str().unwrap().to_owned();
+    assert_ne!(new_ws_token, old_ws_token);
+
+    expect_closed(&mut ws_a).await;
+    assert_ws_unauthorized(connect_action_result(address, &old_ws_token, &ws_pair).await);
+
+    let mut ws_new = connect_action(address, &new_ws_token, &ws_pair).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // A broadcast from another session reaches the rotated connection.
+    let device = http
+        .post(format!("{base}/api/device"))
+        .header("token", &token_b)
+        .json(&json!({ "deviceName": "Other", "type": "Phone" }))
+        .send()
+        .await
+        .expect("device broadcast trigger");
+    assert!(device.status().is_success());
+    let event = recv_envelope(&mut ws_new).await;
+    assert_eq!(event["type"], "deviceAdd");
+
+    server.abort();
+}
+
+#[laravel::test]
+async fn expired_and_revoked_sessions_cannot_reconnect(app: Application) {
+    let (address, server) = start_server(app).await;
+    let base = format!("http://{address}");
+    let http = reqwest::Client::new();
+    let password = "Correct-Horse-Battery-Staple-77!";
+
+    let login = register_and_login(&http, &base, "expired-ws@example.com", password).await;
+    let token = login["token"].as_str().unwrap().to_owned();
+    let ws_token = login["wsToken"].as_str().unwrap().to_owned();
+    let ws_pair = login["wsPair"].as_str().unwrap().to_owned();
+
+    db::query!("UPDATE sessions SET Time = 0 WHERE Token = {token}")
+        .update()
+        .await
+        .unwrap();
+    assert_ws_unauthorized(connect_action_result(address, &ws_token, &ws_pair).await);
+
+    // A fresh session connects, then is revoked via logout; both the active
+    // socket and any reconnect attempt are rejected.
+    let login = {
+        let response = http
+            .post(format!("{base}/login"))
+            .json(&json!({ "email": "expired-ws@example.com", "password": password }))
+            .send()
+            .await
+            .expect("second login");
+        assert!(response.status().is_success());
+        response.json::<Value>().await.unwrap()
+    };
+    let token = login["token"].as_str().unwrap().to_owned();
+    let ws_token = login["wsToken"].as_str().unwrap().to_owned();
+    let ws_pair = login["wsPair"].as_str().unwrap().to_owned();
+    let mut ws = connect_action(address, &ws_token, &ws_pair).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let logout = http
+        .post(format!("{base}/logout"))
+        .header("token", &token)
+        .json(&json!({ "msg": "smell you later" }))
+        .send()
+        .await
+        .expect("logout request");
+    assert!(logout.status().is_success());
+    expect_closed(&mut ws).await;
+    assert_ws_unauthorized(connect_action_result(address, &ws_token, &ws_pair).await);
+
+    server.abort();
+}
