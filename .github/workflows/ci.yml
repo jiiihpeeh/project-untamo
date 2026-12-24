@@ -130,5 +130,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sh -n build.sh && sh -n deploy/backup.sh
+      - run: sh -n build.sh && sh -n deploy/backup.sh && sh -n deploy/restore.sh
+      - run: python3 -m unittest discover -s deploy -p 'test_*.py'
       - run: cp deploy/.env.example deploy/.env && docker compose -f deploy/docker-compose.yml config --quiet

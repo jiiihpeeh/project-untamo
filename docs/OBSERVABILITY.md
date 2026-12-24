@@ -128,13 +128,18 @@ client/server metrics are implemented:
     indicate expired-session churn, credential attack, or proxy issues);
   - push delivery failures or stale `lastSuccessAt` (see push guidance).
 
+## Executable alert checks (2026-12-24)
+
+`deploy/check-health.py` evaluates `/admin/push-status` and
+`/admin/reliability-status` against thresholds for push config/delivery
+failures, stale push success, sync failure ratio/count, and auth/WebSocket
+failure counts. Unit tests in `deploy/test_check_health.py` cover healthy and
+failing cases and run in CI deploy-config validation. It is suitable for cron,
+systemd timers, or monitoring probes; dashboards still require a durable metrics
+store.
+
 ## Next implementation steps
 
-1. Add local structured counters/log events to the desktop scheduler and Android
-   `AlarmScheduler`/`BaselineSync` paths using the schema above.
-2. Add backend request/sync outcome counters and expose them in an
-   owner-authenticated diagnostics endpoint if operationally needed.
-3. Define alert rules with tested thresholds and document them in deployment
-   runbooks.
-4. Verify redaction with tests that assert no tokens/emails/alarm labels appear
-   in logs/metrics.
+1. Add durable metrics storage and dashboards from the structured events.
+2. Add automated log-redaction tests for client events.
+3. Run alert checks against a production-style deployment and tune thresholds.

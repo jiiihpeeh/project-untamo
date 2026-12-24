@@ -14,6 +14,7 @@ sync, audio resources, and (when configured) the FCM/Web Push wake-up sender.
 - `Caddyfile` — TLS reverse-proxy example (Caddy handles WebSockets).
 - `backup.sh` — online SQLite backup using `sqlite3 .backup`.
 - `restore.sh` — local database/settings restore helper with integrity check and pre-restore snapshots.
+- `check-health.py` — owner-authenticated alert-threshold evaluator for `/admin/push-status` and `/admin/reliability-status`; tested by `test_check_health.py`.
 
 ## Secrets and configuration
 
@@ -109,6 +110,20 @@ deployments. Restrict `UNTAMO_CORS_ORIGINS` to explicit extra origins only.
 Alert on `configErrors`, `lastError`, sustained `deliveryFailures`, stalled
 `lastSuccessAt`, and unexpected subscription/bridge drops. Keep alerts
 best-effort: local alarms on Android/desktop/web still run without push.
+
+`check-health.py` evaluates those counters plus `/admin/reliability-status`
+against configurable thresholds and exits non-zero on findings:
+
+```sh
+python3 deploy/check-health.py \
+  --base-url https://alarm.example.com \
+  --token "$UNTAMO_SESSION_TOKEN" \
+  --admin-token "$UNTAMO_ADMIN_TOKEN"
+```
+
+Thresholds are CLI flags (for example `--max-sync-failure-ratio 0.2`,
+`--stale-push-seconds 3600`); see `--help`. It prints only aggregate finding
+messages, never response payloads or secrets.
 
 ## Backups and restore
 

@@ -229,8 +229,9 @@ Make reliability failures measurable instead of relying on manual smoke tests.
   define how (or whether) offline clients report them. Policy documented and
   implemented as local-only events/counters; opt-in upload/export remains future.
 - [ ] Add dashboards, alert thresholds, and a response runbook for missed/late alarms,
-  sync failure spikes, and push delivery failures. Draft runbook/thresholds and
-  reliability counters exist; tested alert rules/durable metrics remain.
+  sync failure spikes, and push delivery failures. Draft runbook and executable
+  threshold checker (`deploy/check-health.py` + unit tests/CI) added; dashboards
+  and durable metrics remain.
 - [ ] Exclude alarm contents, tokens, and personal data; verify redaction.
   Aggregate endpoint redaction is tested; client event fields are privacy-safe by
   construction, with automated log-redaction tests still to add.
