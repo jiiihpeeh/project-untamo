@@ -1,46 +1,85 @@
 # Review TODO — external code-review follow-up
 
-Follow-up checklist for the provided repository-level code review of project-Untamo.
-Added: 2026-12-24.
+Follow-up checklist for repository-level reviews of project-Untamo.
+Added: 2026-12-24; updated with the latest "Project Untamo — Technical Review"
+repository-level pass.
 
-The review assessed repository structure, documentation, and available engineering
-evidence. It did **not** clone or compile the project, run the test suites, or
-perform a line-by-line security audit. Treat its conclusions as priorities and
-hypotheses to verify, not confirmed defects. This file owns the review follow-up;
+The reviews assessed repository structure, documentation, and available engineering
+evidence. They did **not** clone or compile the project, run the test suites, or
+perform a line-by-line security audit. Treat conclusions as priorities and
+hypotheses to verify, not confirmed defects. This file owns review follow-up;
 detailed feature and implementation tracking stays in the existing checklists.
 
 ## Review baseline
 
-**Verdict:** promising, technically ambitious advanced personal project; not yet a
-verified production-grade alarm service.
+**Latest review:** "Project Untamo — Technical Review" (repository-level,
+architecture/documentation/CI-based; it did not independently compile the
+repository or audit every source file). The earlier repository-level baseline is
+superseded and kept in git history.
 
-**Scores (subjective, from the review):**
+**Verdict:** ambitious, technically interesting cross-platform application with
+substantial engineering already implemented and a solid architecture worth
+preserving. Production readiness still depends on completing verification work,
+especially real-device Android alarm reliability, synchronization/reconnect
+testing, database recovery validation, and release gates.
+
+**Scores (subjective, latest review):**
 
 | Area | Score |
 | --- | --- |
-| Overall | 8.0 / 10 |
-| Architecture | 9.0 / 10 |
-| Code organization | 8.5 / 10 |
-| Cross-platform design | 9.0 / 10 |
-| Build automation | 8.5 / 10 |
-| Testing infrastructure | 8.0 / 10 |
-| Documentation | 8.0 / 10 |
-| Production readiness | 6.5 / 10 |
-| Verified operational reliability | 5.5 / 10 |
+| Overall engineering potential | 8.2 / 10 |
+| Architecture | 9.2 / 10 |
+| Technology choices | 9.0 / 10 |
+| Feature completeness | 9.0 / 10 |
+| Security groundwork | 8.0 / 10 |
+| Testing infrastructure | 8.5 / 10 |
+| Operational readiness | 7.0 / 10 |
+| Verified reliability | 6.5 / 10 |
 
 **Strengths to preserve:**
 
-- Shared `untamo-core` domain, persistence, API, and sync layer across native and web.
-- Offline-first behavior: persisted alarms, queued edits, reconnection, timezone/DST,
-  and background synchronization.
+- Shared `untamo-core` domain, persistence, API, and sync layer across native and
+  web.
+- Offline-first behavior: persisted alarms, queued edits, reconnection,
+  timezone/DST, and background synchronization.
 - CBOR-first native transport with JSON fallback.
-- Desktop reliability work: scheduler process, tray/autostart, suspend/resume, and
-  persisted-snapshot alarm firing.
+- Meaningful security hardening: constant-time token comparison, session
+  revocation after password changes, WebSocket session validation, throttles,
+  atomic QR login, CORS restrictions, endpoint allowlists, and ownership checks.
+- Existing CI coverage, deployment documentation, push infrastructure, and
+  extensive implementation history.
 
-**Primary risk:** proving alarm delivery across very different platform lifecycles
-and power-management regimes is harder than implementing the UI. Adding major
-features should pause until alarm reliability, synchronization correctness, and
-security are demonstrated with evidence.
+**Primary risk:** reliability is still assumed from implementation and
+documentation rather than demonstrated through real-world testing. Pause major
+feature work until alarm delivery, synchronization convergence, WebSocket
+recovery, database recovery, and release gates have recorded evidence.
+
+**Latest review priority map:**
+
+| Latest review priority | Tracked under | Current status |
+| --- | --- | --- |
+| P0 Real Android alarm reliability testing | P0.1, P1.2 | Open — matrix defined, device execution pending |
+| P0 FCM and Doze end-to-end testing | P1.2 | Open — real credentials/hardware required |
+| P0 Concurrent synchronization tests | P0.2 | Partial — property/two-session tests exist; live multi-client WebSocket convergence pending |
+| P1 Database recovery testing | P2.2 | Partial — local restore drill done; automated backup/restore and migration recovery pending |
+| P1 WebSocket reconnection testing | P1.4 | Open — added below |
+| P1 Physical Android device compatibility | P1.2 | Open |
+| P2 Web/mobile visual polish | P2.3 | Open — detail in `CROSS_PLATFORM_TODO.md` / `EGUI_AND_ANDROID_TODO.md` |
+| P2 Performance and battery profiling | P2.4 | Open — detail in `CROSS_PLATFORM_TODO.md` / `EGUI_AND_ANDROID_TODO.md` |
+| P2 Accessibility testing on real devices | P2.5 | Open — detail in `EGUI_AND_ANDROID_TODO.md` |
+
+The latest review's architectural recommendations map as follows:
+
+- Alarm reliability contract — defined in
+  [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md).
+- Formally testable synchronization — shared reconciliation and property tests
+  exist; live multi-client end-to-end convergence still needs coverage.
+- Stronger observability — partially implemented; remaining signals are in P1.3
+  and P1.4.
+- Platform-independent reliability suite — shared core DST/catch-up/due-window
+  tests implemented.
+- Release gates — template defined in the test plan, but not yet enforced or
+  evidenced for an actual release.
 
 **Related tracking documents:**
 
@@ -98,6 +137,11 @@ Turn alarm delivery into a repeatable, release-blocking test discipline.
   - audio/notification permission denial and notification-channel restrictions.
   Matrix with current coverage and known gaps is in
   [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md).
+- [ ] Add the latest review's explicit matrix cases that are not yet called out:
+  push disabled, network unavailable, server unavailable, and alarm modified on
+  another device (process kill, reboot, Doze, timezone/DST, and battery
+  optimization are already listed). Verify locally scheduled alarms still fire
+  with push disabled and with the server unreachable.
 - [ ] Automate scenarios that can run in CI, local harnesses, or emulators; add
   explicit manual scripts for behavior only observable on physical devices.
   In progress: shared DST/catch-up/due-window and stale-occurrence validation
@@ -106,8 +150,8 @@ Turn alarm delivery into a repeatable, release-blocking test discipline.
   and device harnesses.
 - [ ] Make critical scenarios a release gate and store a pass/fail result for each
   release with build, platform, device/OS, timings, and log references.
-  Gate template is defined in `docs/ALARM_DELIVERY_TEST_PLAN.md`; release runs
-  still need to be recorded.
+  Gate template and Android matrix are defined, but the gate is not yet wired
+  into a release sign-off path and release runs still need to be recorded.
 
 **Acceptance:** every scenario has an expected result and named verification path;
 critical scenarios pass on each supported platform, or the limitation is documented
@@ -146,9 +190,29 @@ Define the sync contract before expanding tests further.
 - [x] Add a failing-then-passing regression test for every defect found.
   Current fixes are covered by stale-event/idempotency tests, stale-response
   guard tests, monotonic backend update/replay tests, and offline-edit merge tests.
+- [ ] Add a live multi-client WebSocket convergence test with at least two
+  authenticated clients: simultaneous edits, delete-vs-offline-edit conflict,
+  duplicate/out-of-order events, reconnect after a long offline period, and
+  confirmation that all clients converge on the server snapshot. Current
+  evidence is pure/property tests plus two-session HTTP integration tests; live
+  multi-client WebSocket end-to-end coverage is the remaining gap.
+- [ ] Define and test device removal while that device has pending offline
+  changes (queued alarm edits/inserts referencing the removed device,
+  current-device clearing, and cleanup of local scheduling state). Confirm a
+  removed device cannot continue flushing stale changes or ringing for it.
+- [ ] Define and test expired sessions during queued operations. A `401` during
+  sync currently clears the local session and snapshot, including pending
+  offline edits; decide whether unsynced changes need preservation/warning or
+  explicitly documented discard behavior, and cover the chosen behavior with a
+  test.
+- [ ] Add long-offline reconnect coverage at the client boundary (pending queue
+  age/contents, session expiry or refresh while offline, and convergence against
+  the current server snapshot), coordinating with P1.4.
 
 **Acceptance:** the written contract matches the implementation; sequence/property
-tests demonstrate convergence and idempotency; known conflict outcomes are explicit.
+tests and live multi-client tests demonstrate convergence and idempotency;
+removed-device and expired-session queue behavior is explicit and tested; known
+conflict outcomes are explicit.
 
 ## P1 — Required before production
 
@@ -202,13 +266,23 @@ An APK that builds in CI is not evidence that background alarms work on real dev
   [`docs/ANDROID_DEVICE_TEST_MATRIX.md`](docs/ANDROID_DEVICE_TEST_MATRIX.md).
 - [ ] Run real FCM/autopush end-to-end tests with real project credentials while the
   app is foregrounded, backgrounded, killed, and in Doze.
+- [ ] Verify locally scheduled alarms fire with push disabled, with network
+  unavailable, and with the server unreachable; separately modify an alarm on
+  another device while the target device is offline/backgrounded and confirm
+  rescheduling and stale-intent rejection.
 - [ ] Verify 15-minute WorkManager baseline sync, exact `AlarmManager` firing, boot and
-  time/timezone rescheduling, offline queue flush, notification actions
+  time/timezone/DST rescheduling, offline queue flush, notification actions
   (snooze/stop), audio playback, and push-triggered snapshot rescheduling.
+- [ ] Resolve or explicitly document the headless emulator wgpu/SwiftShader crash
+  noted in `docs/EGUI_AND_ANDROID_TODO.md` so E1 emulator validation is
+  repeatable, and re-verify baseline WorkManager sync on the emulator.
 - [ ] Measure background/Doze delivery latency against the product requirement and
   document required battery-optimization guidance.
 - [ ] Record device model, OS/API level, build, steps, latency, result, and
   reproduction details for failures.
+- [ ] Operationalize a dedicated physical-device release-validation process for
+  release candidates: required device slots, scenario results, attached redacted
+  evidence, and explicit sign-off that blocks release.
 
 **Acceptance:** the matrix passes on physical hardware, or failures/limitations have
 user-facing documentation and an accepted mitigation.
@@ -221,23 +295,58 @@ Make reliability failures measurable instead of relying on manual smoke tests.
   scheduler logs, client diagnostics) and identify blind spots. See
   [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md).
 - [ ] Define and add structured metrics/events for alarm scheduled, rescheduled,
-  fired, firing latency, late/missed alarms, wake source, sync attempt/failure/retry,
-  sync age, conflict/duplicate handling, and recovery. In progress: backend
-  aggregate counters plus desktop/Android `untamo_reliability` structured events
-  and conflict/merge outcomes added; sync-age event coverage remains.
+  fired, firing latency, late/missed alarms, wake source, alarm scheduling
+  failures, sync attempt/failure/retry, last successful sync/sync age, pending
+  offline operations, conflict/duplicate handling, recovery, WebSocket reconnect
+  outcomes, and push delivery latency. In progress: backend aggregate counters,
+  owner `/admin/reliability-status`, desktop/Android `untamo_reliability`
+  structured events, and conflict/merge outcomes exist. Remaining: sync
+  age/last-success, pending-operation age, alarm scheduling-failure events,
+  WebSocket reconnect metrics, push delivery latency, and explicit alarm-mutation
+  failure monitoring.
 - [ ] Keep local/client diagnostics distinguishable from backend-visible events and
   define how (or whether) offline clients report them. Policy documented and
   implemented as local-only events/counters; opt-in upload/export remains future.
 - [ ] Add dashboards, alert thresholds, and a response runbook for missed/late alarms,
   sync failure spikes, and push delivery failures. Draft runbook and executable
-  threshold checker (`deploy/check-health.py` + unit tests/CI) added; dashboards
-  and durable metrics remain.
+  threshold checker (`deploy/check-health.py` + unit tests/CI) added; dashboards,
+  durable metrics, and a production-deployment alert check remain.
 - [ ] Exclude alarm contents, tokens, and personal data; verify redaction.
   Aggregate endpoint redaction is tested; client event fields are privacy-safe by
-  construction, with automated log-redaction tests still to add.
+  construction, with automated server/client log-redaction tests still to add.
+- [ ] Define and implement log retention/rotation and deletion for backend,
+  deployment, and local client logs, including sensitive-data audit and redaction
+  requirements for retained support logs.
 
 **Acceptance:** metrics are visible in a test deployment, alerts are tested, the
 runbook is documented, and privacy review is complete.
+
+### P1.4 WebSocket lifecycle and reconnect verification
+
+The latest review calls out reconnect/lifecycle paths that can silently leave
+clients displaying different alarm states.
+
+- [ ] Add automated reconnect tests covering:
+  - reconnect with an expired or revoked session (rejected, client notified and
+    does not loop), and token rotation during an active connection (old socket
+    closed, client reconnects with the rotated token);
+  - server restart during synchronization (clients reconnect, fetch
+    `/api/update`, preserve/retry pending offline edits without duplicates);
+  - slow-client queue overflow/disconnect and subsequent recovery (reconnect
+    forces a full snapshot refresh rather than assuming missed events);
+  - duplicate event prevention after reconnect (idempotent apply + snapshot).
+- [ ] Verify network switching (Wi-Fi ↔ mobile) and intermittent connectivity
+  recovery on desktop/Android/browser where applicable, recording evidence.
+- [ ] Confirm and extend negative tests around hub cleanup, reconnect replacing
+  an old connection, session revalidation, and bounded slow-client queues in
+  `backend/src/services/ws_hub.rs` and route tests.
+- [ ] Emit/log reconnect attempt/outcome and closure-reason metrics without
+  tokens or payloads (cross-references P1.3).
+
+**Acceptance:** reconnect/lifecycle scenarios have automated coverage or
+recorded manual evidence, clients always reconcile to `/api/update` after a
+gap/restart, duplicate events are harmless, and slow/disconnected clients cannot
+leave stale state silently.
 
 ## P2 — Consolidation and maintenance
 
@@ -277,14 +386,63 @@ without contradictory claims.
 - [x] Record actual recovery time/point objectives, failed steps, and rollback.
   Local drill recorded ~0.06 s restore + ~0.21 s startup; no failed steps; rollback
   snapshots and RPO/RTO limitations documented.
+- [ ] Add an automated backup-and-restore integration test (SQLite backup +
+  settings, integrity check, pre-restore snapshot/rollback, startup with restored
+  data, sessions/login/relationships/new write) to CI; the local drill is recorded
+  but is not an automated regression test.
+- [ ] Test and document database migration failure/recovery: a failed forward
+  migration, restoring the matching pre-upgrade backup/prior binary, then rolling
+  forward again, including expected data loss and exact operator steps.
+- [ ] Provide and verify scheduled backup automation (cron/systemd timer/container
+  job), retention, encryption, offsite copy, and periodic restore verification;
+  remote Turso point-in-time restore remains part of the production drill.
 
 **Acceptance:** at least one restore drill is executed from backup to a working
-environment with recorded evidence and documented limitations.
+environment with recorded evidence and documented limitations; automated
+backup/restore and migration-recovery checks pass in CI; production/Turso/live
+push recovery is documented and exercised when the environment is available.
+
+### P2.3 Web/mobile visual polish
+
+The latest review rates visual polish as P2, and detailed remaining UI items
+already exist in the historical checklists.
+
+- [ ] Complete a final visual/interaction review of web, Android, and desktop
+  alarm, timer, settings, modal, loading/error/empty, dark/light, responsive,
+  and alarm-ringing screens; record screenshots/findings and fix or track them.
+- [ ] Sign off the mobile/touch web layout and reference-screenshot comparisons
+  tracked in `docs/CROSS_PLATFORM_TODO.md`; verify Android rotation/theme
+  recreation on device/emulator.
+
+### P2.4 Performance and battery profiling
+
+- [ ] Baseline startup time, memory/texture leaks, APK size, alarm-list load,
+  and sync payload/transfer on representative builds.
+- [ ] Measure Android background wake-ups (WorkManager cadence, FCM, exact
+  alarms) and battery/network impact; measure desktop scheduler idle CPU and
+  wake cadence; document results and fix regressions.
+- [ ] Record accepted baselines or regression thresholds.
+
+### P2.5 Accessibility testing on real devices
+
+Automated accessibility groundwork exists; the latest review calls for manual
+device verification.
+
+- [ ] Run browser keyboard/focus, screen-reader, zoom/large-text, contrast, and
+  reduced-motion checks on web flows.
+- [ ] Run TalkBack, large-font, and keyboard/D-pad checks on Android flows
+  including alarm ringing/actions.
+- [ ] Run desktop keyboard/focus and available screen-reader checks (for example
+  Orca) on alarm, timer, settings, and modal flows; record results and fix
+  blockers.
 
 ## Deeper source-review backlog
 
-The review was repository-level. Perform a line-by-line review, starting with
-`core/` and `backend/` because they determine correctness and security for all clients.
+Both review passes were repository-level; the latest review explicitly notes it
+did not compile the repository or audit every source file and recommends a
+file-by-file pass starting with `core/` and `backend/`. The internal source-review
+pass below was completed in the prior work and linked to evidence; it must still
+be independently re-verified against the release commit (see Definition of done).
 
 ### 1. `core/`
 
@@ -358,12 +516,17 @@ The review was repository-level. Perform a line-by-line review, starting with
 ## Definition of done
 
 - [ ] All P0 items complete with linked automated and device-run evidence.
-- [ ] P1 security findings resolved/accepted; threat model approved; Android matrix
-  passed or explicitly limited in user docs.
-- [ ] Observability alerts and runbook active.
-- [ ] Documentation consolidated with verified behavior separated from claims; DR
-  rehearsal completed.
-- [ ] Deeper source review completed for all five areas, with findings fixed or
-  tracked.
+- [ ] P1 items complete: security findings resolved/accepted, Android matrix
+  passed or explicitly limited in user docs, observability signals/alerts
+  active, and WebSocket reconnect/lifecycle behavior verified.
+- [ ] Release gates for alarm delivery, Android physical validation, database
+  backup/restore/migration recovery, and observability are enforced for a
+  release candidate with stored evidence.
+- [ ] Documentation consolidated with verified behavior separated from claims;
+  DR rehearsal and automated backup/restore tests completed.
+- [ ] Latest review P2 items (visual polish, performance/battery profiling,
+  real-device accessibility) completed or explicitly accepted with evidence.
+- [ ] Deeper source review re-verified for all five areas against the release
+  commit, with findings fixed or tracked.
 - [ ] Re-review based on an actual build, executed tests, and source audit updates the
   scores and production-readiness verdict.

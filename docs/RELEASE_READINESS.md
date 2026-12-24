@@ -15,13 +15,14 @@ working notes remain in the linked checklists; they are not release claims.
 | Backend API/REST/WebSocket (`backend/`) | Axum REST + WS hub, CBOR negotiation, auth/admin/owner, push bridge, migrations | Backend 21 unit + 4 CBOR + 3 compression + 9 push + 19 `untamo` integration tests; clippy | Deployment smoke pending | Multi-instance rate limits need shared store |
 | Web client (`web/`) | Leptos/WASM SPA, PWA, alarms, timers, stopwatch, settings, push sync | 5 wasm tests (headless Firefox), wasm clippy; release build | Browser/PWA matrix pending | Closed tab cannot ring locally; Web Push sync only |
 | Desktop Linux (`native-gui/`) | egui app, tray/autostart, scheduler, suspend/resume, offline alarms | 131 tests incl. snapshots; clippy | Desktop release matrix pending | Session process, not OS service; Linux only |
-| Android host (`android/`) | JNI GameActivity, AlarmManager, WorkManager, FCM/push, audio/notifications | Rust Android check + Kotlin compile; emulator notes in history | Physical device matrix pending | Doze/OEM and Keystore fallback require hardware validation |
-| Alarm delivery | Shared due/catch-up/DST rules; Android stale-intent validation | `docs/ALARM_DELIVERY_TEST_PLAN.md` P0/C/D/A/W tests | Physical/browser rows open | 60s catch-up; OS/browser constraints documented |
-| Sync correctness | Contract, monotonic server timestamps, offline merge, idempotent creates, stale-response guards | Property tests in `core/src/domain/sync.rs`; lost-response and two-session tests | Full WS multi-client e2e pending | Whole-alarm LWW, no tombstones/offline delete, clock skew |
+| Android host (`android/`) | JNI GameActivity, AlarmManager, WorkManager, FCM/push, audio/notifications | Rust Android check + Kotlin compile; emulator notes in history | Physical device matrix pending | Doze/OEM and Keystore fallback require hardware validation; dedicated physical-device release sign-off pending |
+| Alarm delivery | Shared due/catch-up/DST rules; Android stale-intent validation | `docs/ALARM_DELIVERY_TEST_PLAN.md` P0/C/D/A/W tests | Physical/browser rows open | 60s catch-up; OS/browser constraints documented; push-disabled/network/server-unreachable cases need explicit evidence |
+| Sync correctness | Contract, monotonic server timestamps, offline merge, idempotent creates, stale-response guards | Property tests in `core/src/domain/sync.rs`; lost-response and two-session tests | Full WS multi-client e2e pending | Whole-alarm LWW, no tombstones/offline delete, clock skew; live multi-client WS convergence, device-removal pending edits, and expired-session queue behavior pending |
 | Security baseline | Auth/session rotation, ownership checks, throttles, WS expiry revalidation, push validation, threat model | Security tests in `backend/tests/untamo.rs`/`push.rs`; clippy | Physical Android Keystore/TLS proxy audit pending | See `docs/SECURITY_THREAT_MODEL.md` residual risks |
-| Android device verification | Matrix and scenario scripts defined | Build/install checks | **Not executed** | Blocks verified Android reliability claim |
-| Observability | Push status, logs, scheduler/device status, owner `/admin/reliability-status` counters, structured client events, health-check script | Backend redaction test; Python health-check threshold unit tests in CI; clippy | Alert check not yet run against production deployment | Dashboards/durable metrics and client redaction tests pending |
-| Deployment & DR | Docker/systemd/Caddy/backup/restore docs and scripts | Config validation in CI; restore helper shell check; local backup/restore drill recorded in `DISASTER_RECOVERY_DRILL.md` | Production deployment/Turso/live-push restore drill pending | Local file restore verified; remote Turso and live push recovery pending |
+| Android device verification | Matrix and scenario scripts defined | Build/install checks | **Not executed** | Blocks verified Android reliability claim; emulator wgpu/SwiftShader crash needs resolution/documentation |
+| Observability | Push status, logs, scheduler/device status, owner `/admin/reliability-status` counters, structured client events, health-check script | Backend redaction test; Python health-check threshold unit tests in CI; clippy | Alert check not yet run against production deployment | Dashboards/durable metrics; sync-age/last-success, pending-op age, WS reconnect, scheduling-failure, push-latency signals; log retention and client redaction tests pending |
+| UI, accessibility, performance | Cross-platform UI; automated accessibility/contrast and kittest groundwork | Core/native/web tests and clippy | Final visual review, real-device screen-reader, and battery/performance profiling pending | Tracked in historical `CROSS_PLATFORM_TODO.md` / `EGUI_AND_ANDROID_TODO.md` |
+| Deployment & DR | Docker/systemd/Caddy/backup/restore docs and scripts | Config validation in CI; restore helper shell check; local backup/restore drill recorded in `DISASTER_RECOVERY_DRILL.md` | Production deployment/Turso/live-push restore drill pending | Local file restore verified; automated restore/migration-recovery CI tests, scheduled backups/retention, remote Turso and live push recovery pending |
 | Build/release automation | CI for backend/core/web/native/Android; release packaging | `.github/workflows/ci.yml`; local verification runs | Signed release/Play pipeline pending | Release signing requires external keys |
 
 ## Authoritative supporting documents
@@ -51,10 +52,18 @@ stale progress claims that are superseded by this checklist:
 
 ## Release blockers
 
-- [ ] Execute the Android physical-device matrix and record evidence.
+- [ ] Execute the Android physical-device matrix and record evidence, including
+      push-disabled/network-unavailable/server-unavailable and remote-edit cases,
+      and operationalize the dedicated release-validation sign-off.
 - [ ] Execute desktop/browser alarm-delivery matrix rows.
-- [ ] Instrument and deploy observability for alarm/sync/push failures, with
-      tested alert thresholds/runbook.
+- [ ] Add live multi-client WebSocket convergence/reconnect tests and define/test
+      device-removal pending-change and expired-session queue behavior.
+- [ ] Finish observability signals (sync age/last success, pending offline
+      operations, WebSocket reconnects, alarm scheduling failures, push delivery
+      latency), log retention/redaction tests, and deploy/validate alert checks in
+      production.
+- [ ] Add automated backup/restore and migration-recovery tests in CI and verify
+      scheduled backup automation/retention.
 - [ ] Complete a production-environment backup restore drill (Docker/systemd
       volume, remote Turso/PITR, and live push credentials); local file drill is
       recorded in `DISASTER_RECOVERY_DRILL.md`.

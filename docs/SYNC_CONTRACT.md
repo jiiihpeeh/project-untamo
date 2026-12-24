@@ -113,11 +113,17 @@ clients:
   edit wins a conflict.
 - Deletions have no tombstone, so an offline edit of a deleted alarm is dropped
   and offline delete is not supported.
+- A `401` during sync clears the session and local snapshot, including pending
+  offline edits; preservation/warning behavior for unsynced changes across
+  reauthentication is not yet decided or covered by a test.
+- Device removal while that device has pending offline edits/inserts is not yet
+  specified or covered by tests.
 - WebSocket delivery is not durable; `/api/update` polling/reconnect remains
-  required for eventual convergence.
+  required for eventual convergence; reconnect lifecycle behavior is tracked
+  under `REVIEW_TODO.md` P1.4.
 - Multi-client WebSocket end-to-end concurrency is not yet automated; ordering
   rules are covered by pure/property tests, handler-level two-session tests, and
-  the WebSocket hub tests.
+  the WebSocket hub tests. Live multi-client convergence tests remain open.
 
 ## Verification
 

@@ -23,14 +23,18 @@ Last updated: 2026-12-24
 
 ### Blind spots
 
-- Client-side counters for alarm scheduled, rescheduled, fired, firing latency,
-  missed/late, and wake source are not yet emitted; current server counters cover
-  mutations, sync requests/failures, auth/WS failures, and push delivery.
+- Client events are emitted locally, but there are no aggregated counters yet for
+  last successful sync/sync age, pending offline operation age, WebSocket
+  reconnect outcomes, explicit alarm scheduling failures, or push delivery
+  latency beyond `lastSuccessAt`; current server counters cover mutations, sync
+  requests/failures, auth/WS failures, and push delivery.
 - No automatic correlation ID spanning client mutation → sync/push → other
   client application.
-- No dashboards or tested alert thresholds yet (process-local counters reset on
-  restart and are not a historical metrics store).
-- Sync conflict/duplicate resolution counts exist only in unit/property tests.
+- No durable metrics store or dashboards; process-local counters reset on restart
+  and timestamp metrics are not historical. The alert threshold checker exists but
+  has not yet been run against a production-style deployment to tune thresholds.
+- No automated server/client log-redaction tests and no defined log
+  retention/rotation policy.
 - No privacy-reviewed opt-in client diagnostics upload.
 
 ## Implemented client/local structured events (2026-12-24)
@@ -140,6 +144,11 @@ store.
 
 ## Next implementation steps
 
-1. Add durable metrics storage and dashboards from the structured events.
-2. Add automated log-redaction tests for client events.
-3. Run alert checks against a production-style deployment and tune thresholds.
+1. Add remaining review-requested signals: last successful sync/sync age,
+   pending offline operations and age, WebSocket reconnect outcomes, explicit
+   alarm scheduling failures, alarm-mutation failure monitoring, and push
+   delivery latency.
+2. Add durable metrics storage and dashboards from the structured events.
+3. Add automated server/client log-redaction tests and define log
+   retention/rotation/deletion for backend and local client logs.
+4. Run alert checks against a production-style deployment and tune thresholds.
