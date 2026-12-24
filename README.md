@@ -218,8 +218,8 @@ loopback host (`localhost`, `127.0.0.1`, `[::1]`, or the Android emulator alias
 `10.0.2.2`) the backend advertises the machine's LAN IPv4 address instead so a
 phone on the same network can connect. The backend must be reachable on that
 interface (`SERVER_HOST=0.0.0.0`, or `--lan` with the test session); set
-`UNTAMO_PAIRING_SERVER` to an explicit URL to override the advertised address
-(for example behind a LAN reverse proxy).
+`UNTAMO_SERVER_URL` to an explicit URL to override the advertised address
+(for example behind a LAN reverse proxy or when published behind DNS).
 
 ## Documentation
 

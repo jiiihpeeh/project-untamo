@@ -7,7 +7,7 @@ use url::Url;
 /// If the app reached the backend over a loopback/localhost address (common
 /// for desktop dev sessions), replace the host with the machine's LAN IPv4
 /// address so a phone on the same network can reach it. Non-loopback origins
-/// keep the client's own address, and `UNTAMO_PAIRING_SERVER` can explicitly
+/// keep the client's own address, and `UNTAMO_SERVER_URL` can explicitly
 /// override the advertised URL.
 pub fn pairing_server(origin: &str, override_server: Option<&str>, lan_ip: Option<Ipv4Addr>) -> String {
     if let Some(value) = override_server.map(str::trim).filter(|value| !value.is_empty()) {
@@ -59,7 +59,7 @@ pub fn local_lan_ipv4() -> Option<Ipv4Addr> {
 }
 
 pub fn pairing_server_from_request(request: &laravel::http::Request) -> String {
-    let override_server = std::env::var("UNTAMO_PAIRING_SERVER").ok();
+    let override_server = std::env::var("UNTAMO_SERVER_URL").ok();
     pairing_server(&request.origin(), override_server.as_deref(), local_lan_ipv4())
 }
 
