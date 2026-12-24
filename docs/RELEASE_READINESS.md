@@ -22,7 +22,7 @@ working notes remain in the linked checklists; they are not release claims.
 | Android device verification | Matrix and scenario scripts defined | Build/install checks | **Not executed** | Blocks verified Android reliability claim; emulator wgpu/SwiftShader crash needs resolution/documentation |
 | Observability | Push status incl. delivery latency, logs, scheduler/device status, owner `/admin/reliability-status` counters incl. alarm failures and WS reconnect/closure reasons, structured client events incl. sync/pending age and WS/reconnect and alarm scheduling failures, health-check script | Backend redaction and counter tests; Python health-check threshold unit tests in CI; clippy | Alert check not yet run against production deployment | Dashboards/durable metrics/aggregation of local signals; automated log-redaction tests and log retention policy pending |
 | UI, accessibility, performance | Cross-platform UI; automated accessibility/contrast and kittest groundwork | Core/native/web tests and clippy | Final visual review, real-device screen-reader, and battery/performance profiling pending | Tracked in historical `CROSS_PLATFORM_TODO.md` / `EGUI_AND_ANDROID_TODO.md` |
-| Deployment & DR | Docker/systemd/Caddy/backup/restore docs and scripts | Config validation in CI; restore helper shell check; local backup/restore drill recorded in `DISASTER_RECOVERY_DRILL.md` | Production deployment/Turso/live-push restore drill pending | Local file restore verified; automated restore/migration-recovery CI tests, scheduled backups/retention, remote Turso and live push recovery pending |
+| Deployment & DR | Docker/systemd/Caddy/backup/restore/prune/scheduled backup scripts, migration recovery procedure, health-check script | Config/shell checks and Python backup/restore/migration/retention/hook tests in CI; local backup/restore drill recorded in `DISASTER_RECOVERY_DRILL.md` | Production deployment/Turso/live-push/offsite-hook restore drill pending | Automated local scripts verified; actual production offsite/encryption transport, remote Turso PITR, and live push recovery pending |
 | Build/release automation | CI for backend/core/web/native/Android; release packaging | `.github/workflows/ci.yml`; local verification runs | Signed release/Play pipeline pending | Release signing requires external keys |
 
 ## Authoritative supporting documents
@@ -61,11 +61,10 @@ stale progress claims that are superseded by this checklist:
       and network-switch/manual evidence.
 - [ ] Add durable metrics/dashboards, automated log redaction and retention
       policy/tests, and deploy/validate alert checks in production.
-- [ ] Add automated backup/restore and migration-recovery tests in CI and verify
-      scheduled backup automation/retention.
-- [ ] Complete a production-environment backup restore drill (Docker/systemd
-      volume, remote Turso/PITR, and live push credentials); local file drill is
-      recorded in `DISASTER_RECOVERY_DRILL.md`.
+- [ ] Complete production-environment recovery drill (Docker/systemd volume,
+      remote Turso/PITR, live push credentials, and actual offsite/encryption
+      hook); local scripts and automated backup/restore/migration/retention tests
+      are recorded in `DISASTER_RECOVERY_DRILL.md`.
 - [ ] Finish physical-device Keystore fallback validation and any chosen
       fail-closed hardening.
 - [ ] Re-run security review against the production TLS/proxy/logging topology.

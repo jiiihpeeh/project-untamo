@@ -27,12 +27,29 @@ if [ -n "$SETTINGS_BACKUP" ] && [ ! -f "$SETTINGS_BACKUP" ]; then
     exit 1
 fi
 
+check=""
 if command -v sqlite3 >/dev/null 2>&1; then
-    check="$(sqlite3 "$BACKUP_DB" 'PRAGMA integrity_check;' 2>/dev/null || true)"
-    if [ "$check" != "ok" ]; then
-        echo "backup database failed integrity_check: $BACKUP_DB" >&2
-        exit 1
+    if ! check="$(sqlite3 "$BACKUP_DB" 'PRAGMA integrity_check;' 2>/dev/null)"; then
+        check="failed"
     fi
+elif command -v python3 >/dev/null 2>&1; then
+    if ! check="$(DB="$BACKUP_DB" python3 - <<'PY'
+import os
+import sqlite3
+
+conn = sqlite3.connect(f"file:{os.environ['DB']}?mode=ro", uri=True)
+try:
+    print(conn.execute("PRAGMA integrity_check").fetchone()[0])
+finally:
+    conn.close()
+PY
+)"; then
+        check="failed"
+    fi
+fi
+if [ -n "$check" ] && [ "$check" != "ok" ]; then
+    echo "backup database failed integrity_check: $BACKUP_DB" >&2
+    exit 1
 fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"

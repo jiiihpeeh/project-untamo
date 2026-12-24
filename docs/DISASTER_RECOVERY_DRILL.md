@@ -92,10 +92,29 @@ manager restart, DNS/TLS, and remote Turso restore time.
   and settings as `.pre-restore-<timestamp>` files. If validation fails, stop
   the service and copy those files back.
 
+## Automated verification (2026-12-24)
+
+`deploy/test_backup_restore.py` (run in the CI `deploy-config` job) now covers:
+
+- online backup via `backup.sh` (CLI with Python `sqlite3` fallback), `0600`
+  permissions, and integrity/row-count verification;
+- restore of database + settings, pre-restore rollback snapshots, and corrupt
+  backup rejection without modifying the target;
+- migration-failure recovery using a pre-upgrade backup, verifying the
+  pre-restore upgraded database snapshot, then rolling the schema forward again
+  with the `alarms.ClientKey` migration;
+- scheduled backup wrapper, retention pruning per backup type, and offsite/
+  encryption hook path propagation.
+
+`deploy/scheduled-backup.sh`, `deploy/prune-backups.sh`,
+`deploy/untamo-backup.service`, and `deploy/untamo-backup.timer` provide the
+scheduled automation and hook point; production offsite/encryption execution
+and remote Turso point-in-time restore still require the production environment.
+
 ## Follow-ups
 
 - Repeat this drill against the production deployment artifacts (Docker volume
-  or systemd data directory) and with real encrypted/shared storage.
+  or systemd data directory) and with real encrypted/offsite/shared storage
+  configured through `UNTAMO_BACKUP_HOOK`.
 - Include a remote Turso restore drill if that backend is used.
-- Add retention/offsite backup verification and a real end-to-end alarm sync
-  check after restore.
+- Add a real end-to-end alarm sync check after restore.

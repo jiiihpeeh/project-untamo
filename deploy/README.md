@@ -12,9 +12,13 @@ sync, audio resources, and (when configured) the FCM/Web Push wake-up sender.
 - `.env.example` — production environment template.
 - `untamo.service` — hardened systemd unit for bare-metal/VM installs.
 - `Caddyfile` — TLS reverse-proxy example (Caddy handles WebSockets).
-- `backup.sh` — online SQLite backup using `sqlite3 .backup`.
+- `backup.sh` — online SQLite backup using `sqlite3 .backup` (Python `sqlite3` fallback when the CLI is unavailable).
 - `restore.sh` — local database/settings restore helper with integrity check and pre-restore snapshots.
+- `prune-backups.sh` — keeps the newest N database/settings backups.
+- `scheduled-backup.sh` — database + settings snapshot wrapper, retention pruning, and optional offsite/encryption hook.
+- `untamo-backup.service` / `untamo-backup.timer` — example daily systemd backup units.
 - `check-health.py` — owner-authenticated alert-threshold evaluator for `/admin/push-status` and `/admin/reliability-status`; tested by `test_check_health.py`.
+- `test_backup_restore.py` — integration tests for backup, restore, corrupt-backup rejection, migration rollback/roll-forward, retention, and hook execution.
 
 ## Secrets and configuration
 
@@ -147,12 +151,47 @@ For local SQLite/libSQL, take online backups with:
 ./deploy/backup.sh /var/lib/untamo/storage/app/untamo.db /var/backups/untamo
 ```
 
-For Docker Compose, run the script inside the container or copy the database
-from the volume after stopping briefly, or run `sqlite3` against a mounted
-volume path. Keep backups off-host, restrict permissions (`0600`), encrypt
-backups, and test restores periodically. Back up both the database and
-`storage/app/settings.json` when using local storage. Remote Turso databases
-should use Turso's backup/point-in-time restore facilities.
+For scheduled backups including `settings.json`, retention, and an optional
+offsite/encryption hook:
+
+```sh
+./deploy/scheduled-backup.sh /var/lib/untamo/storage/app /var/backups/untamo 14
+```
+
+`prune-backups.sh` keeps the newest 14 `untamo-*.db` and `settings-*.json`
+files by default. Set `UNTAMO_BACKUP_HOOK` to a shell command to encrypt/copy
+the backup; it receives `UNTAMO_BACKUP_DB` and `UNTAMO_BACKUP_SETTINGS` paths,
+for example:
+
+```sh
+export UNTAMO_BACKUP_HOOK='restic backup "$UNTAMO_BACKUP_DB" "$UNTAMO_BACKUP_SETTINGS"'
+```
+
+For systemd, copy `backup.sh`, `prune-backups.sh`, and
+`scheduled-backup.sh` to `/usr/local/lib/untamo/` (owned/readable by the
+service user), then:
+
+```sh
+sudo install -m 0644 deploy/untamo-backup.service deploy/untamo-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now untamo-backup.timer
+```
+
+For cron, run the same wrapper daily as the service user, for example:
+
+```cron
+15 3 * * * untamo /usr/local/lib/untamo/scheduled-backup.sh /var/lib/untamo/storage/app /var/backups/untamo 14 >> /var/log/untamo-backup.log 2>&1
+```
+
+The Docker image includes the backup/restore/prune/scheduled scripts under
+`/usr/local/lib/untamo/` plus `sqlite3`. Mount a backup directory when using a
+container job, for example:
+`docker compose run --rm -v /var/backups/untamo:/backups untamo /usr/local/lib/untamo/scheduled-backup.sh /var/lib/untamo/storage/app /backups 14`.
+
+Keep backups off-host, restrict permissions (`0600`), encrypt backups (via the
+hook or storage layer), and test restores periodically. Back up both the
+database and `storage/app/settings.json` when using local storage. Remote
+Turso databases should use Turso's backup/point-in-time restore facilities.
 
 To restore, stop the service first, then use the restore helper:
 
@@ -174,6 +213,26 @@ secrets needed by the backup; rotating VAPID/FCM/SMTP/Turso credentials requires
 client re-registration/configuration updates. Startup migrations are
 forward-only, so restore a backup matching or older than the running binary's
 schema, then roll forward.
+
+### Failed migration recovery
+
+If a forward-only startup migration fails or must be rolled back:
+
+1. Stop the service and preserve the current database (the restore helper also
+   creates a `.pre-restore-<timestamp>` snapshot).
+2. Restore the last pre-upgrade backup matching the previous binary/schema with
+   `restore.sh`; keep the pre-restore snapshot and any newer backup for
+   investigation.
+3. Deploy the matching previous binary (or fix the migration), start the
+   service, and verify `/up`, login/session, alarms, devices, timers, settings,
+   and push status.
+4. Roll forward only after the fix: start the new binary and confirm migrations
+   complete and relationships/data remain intact. Changes made after the
+   restored backup point are lost unless separately exported/recovered.
+
+`deploy/test_backup_restore.py` exercises backup/restore, corrupt-backup
+rejection, pre-upgrade restore + roll-forward migration, retention, and hook
+execution in CI via `python3 -m unittest discover -s deploy -p 'test_*.py'`.
 
 See [`../docs/DISASTER_RECOVERY_DRILL.md`](../docs/DISASTER_RECOVERY_DRILL.md)
 for the recorded local drill, observed timings/RPO-RTO, and limitations.

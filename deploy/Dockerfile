@@ -7,14 +7,15 @@ RUN cargo build --release
 FROM debian:bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --system --uid 10001 --create-home --home-dir /var/lib/untamo untamo
 
 COPY --from=builder /app/backend/target/release/untamo_server /usr/local/bin/untamo_server
-
-RUN mkdir -p /var/lib/untamo/storage/app \
+COPY deploy/backup.sh deploy/restore.sh deploy/prune-backups.sh deploy/scheduled-backup.sh /usr/local/lib/untamo/
+RUN chmod 0755 /usr/local/lib/untamo/*.sh \
+    && mkdir -p /var/lib/untamo/storage/app \
     && chown -R untamo:untamo /var/lib/untamo
 
 USER untamo

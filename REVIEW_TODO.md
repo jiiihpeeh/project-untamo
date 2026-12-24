@@ -61,7 +61,7 @@ recovery, database recovery, and release gates have recorded evidence.
 | P0 Real Android alarm reliability testing | P0.1, P1.2 | Open — matrix defined, device execution pending |
 | P0 FCM and Doze end-to-end testing | P1.2 | Open — real credentials/hardware required |
 | P0 Concurrent synchronization tests | P0.2 | Partial — property/two-session tests exist; live multi-client WebSocket convergence pending |
-| P1 Database recovery testing | P2.2 | Partial — local restore drill done; automated backup/restore and migration recovery pending |
+| P1 Database recovery testing | P2.2 | Automated local backup/restore/migration/retention tests in CI; production/Turso drill pending |
 | P1 WebSocket reconnection testing | P1.4 | Open — added below |
 | P1 Physical Android device compatibility | P1.2 | Open |
 | P2 Web/mobile visual polish | P2.3 | Open — detail in `CROSS_PLATFORM_TODO.md` / `EGUI_AND_ANDROID_TODO.md` |
@@ -413,16 +413,26 @@ without contradictory claims.
 - [x] Record actual recovery time/point objectives, failed steps, and rollback.
   Local drill recorded ~0.06 s restore + ~0.21 s startup; no failed steps; rollback
   snapshots and RPO/RTO limitations documented.
-- [ ] Add an automated backup-and-restore integration test (SQLite backup +
+- [x] Add an automated backup-and-restore integration test (SQLite backup +
   settings, integrity check, pre-restore snapshot/rollback, startup with restored
   data, sessions/login/relationships/new write) to CI; the local drill is recorded
-  but is not an automated regression test.
-- [ ] Test and document database migration failure/recovery: a failed forward
+  but is not an automated regression test. Added
+  `deploy/test_backup_restore.py` covering scripts/assets and CI execution; full
+  backend-binary startup/login against the restored DB remains covered by the
+  recorded local drill and production drill.
+- [x] Test and document database migration failure/recovery: a failed forward
   migration, restoring the matching pre-upgrade backup/prior binary, then rolling
   forward again, including expected data loss and exact operator steps.
-- [ ] Provide and verify scheduled backup automation (cron/systemd timer/container
+  `deploy/test_backup_restore.py` exercises pre-upgrade backup restore,
+  pre-restore snapshot preservation, and re-applying the `alarms.ClientKey`
+  migration; steps are in `deploy/README.md`.
+- [x] Provide and verify scheduled backup automation (cron/systemd timer/container
   job), retention, encryption, offsite copy, and periodic restore verification;
   remote Turso point-in-time restore remains part of the production drill.
+  Added `deploy/scheduled-backup.sh`, `deploy/prune-backups.sh`,
+  `deploy/untamo-backup.service`/`.timer`, Docker image script/sqlite packaging,
+  and hook-path/retention tests. Actual production offsite/encryption transport
+  and remote Turso PITR still need environment execution.
 
 **Acceptance:** at least one restore drill is executed from backup to a working
 environment with recorded evidence and documented limitations; automated
