@@ -234,15 +234,24 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
         last_utc_offset = Some(utc_offset);
         if jumped_backward || offset_changed {
             scheduled_alarm = None;
+            tracing::info!(
+                target: "untamo_reliability",
+                event = "alarm_rescheduled",
+                platform = "linux-desktop",
+                reason = if jumped_backward { "clock_change" } else { "timezone_change" },
+                "alarm rescheduled"
+            );
         }
 
         let current_device = state.current_device.clone();
         let mut due_alarm_id = None;
+        let mut due_lateness_ms = 0i64;
         if let Some(scheduled) = scheduled_alarm.clone() {
             if !scheduled_alarm_is_current(&scheduled, &state, current_device.as_deref()) {
                 scheduled_alarm = None;
             } else if now >= scheduled.due_ms {
                 scheduled_alarm = None;
+                due_lateness_ms = now.saturating_sub(scheduled.due_ms);
                 due_alarm_id = Some(scheduled.alarm.id.clone());
             }
         }
@@ -253,6 +262,14 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
                         .as_ref()
                         .is_none_or(|current| candidate.due_ms < current.due_ms) =>
                 {
+                    tracing::info!(
+                        target: "untamo_reliability",
+                        event = "alarm_scheduled",
+                        platform = "linux-desktop",
+                        source = "scheduler",
+                        occurrence = candidate.alarm.occurrence.as_str(),
+                        "alarm scheduled"
+                    );
                     scheduled_alarm = Some(candidate);
                 }
                 None if scheduled_alarm.is_none() => {}
@@ -260,7 +277,14 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
             }
         }
         if let Some(alarm_id) = due_alarm_id {
-            tracing::info!(alarm = %alarm_id, "alarm due; launching foreground app");
+            tracing::info!(
+                target: "untamo_reliability",
+                event = "alarm_fired",
+                platform = "linux-desktop",
+                wake_source = "scheduler",
+                lateness_ms = due_lateness_ms,
+                "alarm due; launching foreground app"
+            );
             spawn_foreground(&state_path, Some(&alarm_id))?;
             return Ok(());
         }

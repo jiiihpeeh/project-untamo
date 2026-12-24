@@ -83,6 +83,14 @@ impl UntamoApp {
         let now = local_now.timestamp_millis();
         let due = next_alarm_due_ms(&alarm, local_now, ALARM_CATCH_UP_MS).unwrap_or(now);
         self.last_rung_alarms.insert(alarm.id.clone(), due);
+        tracing::info!(
+            target: "untamo_reliability",
+            event = "alarm_fired",
+            platform = "desktop",
+            wake_source = "watcher",
+            lateness_ms = now.saturating_sub(due),
+            "alarm ringing"
+        );
         self.scheduled_alarm = None;
         self.ringing_alarm = Some(alarm.id.clone());
         self.ring_started_at = Some(now);

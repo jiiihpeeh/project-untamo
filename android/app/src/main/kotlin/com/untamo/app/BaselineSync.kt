@@ -95,6 +95,10 @@ object BaselineSync {
             editor.putLong(KEY_LAST_SYNCED_AT, System.currentTimeMillis())
         }
         editor.apply()
+        Log.i(
+            "UntamoReliability",
+            "event=sync_result platform=android trigger=workmanager status=$status pending=$pending",
+        )
     }
 
     fun statusJson(context: Context): String {

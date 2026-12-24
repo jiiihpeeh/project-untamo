@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::Instant;
 
 use crate::api::ApiClient;
 use crate::domain::reminder::timer_reminder_due;
@@ -514,17 +515,61 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
 }
 
 pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
-    match sync_snapshot(state_path).await {
+    let started = Instant::now();
+    tracing::info!(
+        target: "untamo_reliability",
+        event = "sync_attempt",
+        trigger = "push",
+        "sync attempt"
+    );
+    let outcome = match sync_snapshot(state_path).await {
         Ok(report) => SyncOutcome::Updated {
             web_colors_updated: report.web_colors_updated,
         },
         Err(SyncFailure::NoSession | SyncFailure::Unauthorized) => SyncOutcome::Unauthorized,
         Err(SyncFailure::Error { message, retryable }) => SyncOutcome::Error { message, retryable },
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    match &outcome {
+        SyncOutcome::Updated { web_colors_updated } => tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_result",
+            trigger = "push",
+            outcome = "updated",
+            duration_ms,
+            web_colors_updated,
+            "sync result"
+        ),
+        SyncOutcome::Unauthorized => tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_result",
+            trigger = "push",
+            outcome = "unauthorized",
+            duration_ms,
+            "sync result"
+        ),
+        SyncOutcome::Error { retryable, .. } => tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_result",
+            trigger = "push",
+            outcome = "error",
+            retryable,
+            duration_ms,
+            "sync result"
+        ),
     }
+    outcome
 }
 
 pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
-    match sync_snapshot(state_path).await {
+    let started = Instant::now();
+    tracing::info!(
+        target: "untamo_reliability",
+        event = "sync_attempt",
+        trigger = "baseline",
+        "sync attempt"
+    );
+    let outcome = match sync_snapshot(state_path).await {
         Ok(report) => BaselineSyncOutcome::Updated {
             web_colors_updated: report.web_colors_updated,
             flushed: report.flushed,
@@ -535,7 +580,51 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
         Err(SyncFailure::Error { message, retryable }) => {
             BaselineSyncOutcome::Error { message, retryable }
         }
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    match &outcome {
+        BaselineSyncOutcome::Updated {
+            web_colors_updated,
+            flushed,
+            pending,
+        } => tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_result",
+            trigger = "baseline",
+            outcome = "updated",
+            duration_ms,
+            web_colors_updated,
+            flushed,
+            pending,
+            "sync result"
+        ),
+        BaselineSyncOutcome::NoSession => tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_result",
+            trigger = "baseline",
+            outcome = "no_session",
+            duration_ms,
+            "sync result"
+        ),
+        BaselineSyncOutcome::Unauthorized => tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_result",
+            trigger = "baseline",
+            outcome = "unauthorized",
+            duration_ms,
+            "sync result"
+        ),
+        BaselineSyncOutcome::Error { retryable, .. } => tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_result",
+            trigger = "baseline",
+            outcome = "error",
+            retryable,
+            duration_ms,
+            "sync result"
+        ),
     }
+    outcome
 }
 
 #[cfg(test)]

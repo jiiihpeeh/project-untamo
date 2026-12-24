@@ -33,6 +33,23 @@ Last updated: 2026-12-24
 - Sync conflict/duplicate resolution counts exist only in unit/property tests.
 - No privacy-reviewed opt-in client diagnostics upload.
 
+## Implemented client/local structured events (2026-12-24)
+
+Structured tracing/log events use target `untamo_reliability` on desktop/core and
+`UntamoReliability` tag on Android logcat:
+
+- Sync: `sync_attempt` and `sync_result` (`trigger`, `outcome`, `duration_ms`,
+  pending/flushed counts, retryable) from core; WorkManager status event from
+  Android baseline sync.
+- Desktop scheduler/watcher: `alarm_scheduled`, `alarm_rescheduled`,
+  `alarm_fired` (`wake_source`, `lateness_ms`).
+- Android alarms: `alarm_scheduled`, `alarm_fired` (`wake_source=alarmmanager`,
+  `lateness_ms`), `alarm_missed` (`reason=stale_or_invalid`), and rejected/action
+  events.
+
+These events contain enums, timestamps, counts, and durations only: no alarm
+labels, emails, device names, session tokens, or WebSocket/push secrets.
+
 ## Implemented server-side counters (2026-12-24)
 
 Owner-authenticated `GET /admin/reliability-status` (requires `token` and
@@ -100,6 +117,13 @@ client/server metrics are implemented:
 - **Client alarm missed/late:** collect device-local `dumpsys alarm`,
   scheduler/logcat/app logs and battery/exact-alarm permission state; check
   whether the failure is OS restriction, stale schedule, or missed catch-up.
+  Suggested investigation thresholds (calibrate during device runs):
+  - desktop/Android `lateness_ms > 15_000` or any `alarm_missed` event;
+  - repeated sync `outcome=error` / rising `syncFailures` over a 15-minute
+    window;
+  - `authFailures` or `wsAuthFailures` rising sharply versus baseline (may
+    indicate expired-session churn, credential attack, or proxy issues);
+  - push delivery failures or stale `lastSuccessAt` (see push guidance).
 
 ## Next implementation steps
 

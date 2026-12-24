@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import org.json.JSONObject
 import java.io.File
@@ -30,6 +31,7 @@ object AlarmScheduler {
     private const val REQUEST_CODE = 9001
     private const val REQUEST_ALARM_SNOOZE = 9005
     private const val REQUEST_ALARM_STOP = 9006
+    private const val RELIABILITY_TAG = "UntamoReliability"
     const val ALARM_CHANNEL_ID = "untamo_alarms"
     private const val ALARM_CHANNEL_NAME = "Alarms"
     private const val FIRING_NOTIFICATION_ID = 4202
@@ -96,9 +98,17 @@ object AlarmScheduler {
             || isRecentlyDismissed(appContext, alarmId)
             || !isAlarmOccurrenceCurrent(appContext, alarmId, dueAt)
         ) {
+            Log.i(
+                RELIABILITY_TAG,
+                "event=alarm_action platform=android outcome=rejected",
+            )
             pendingResult?.finish()
             return
         }
+        Log.i(
+            RELIABILITY_TAG,
+            "event=alarm_action platform=android action=$action source=notification",
+        )
         appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_DISMISSED_ALARM_ID, alarmId)
@@ -224,6 +234,17 @@ object AlarmScheduler {
         if (next != null && wasAlreadyFired(context, next.id, next.dueAt)) {
             next = computeNext(context, catchUp = false)
         }
+        if (next == null) {
+            Log.i(
+                RELIABILITY_TAG,
+                "event=alarm_scheduled platform=android source=${if (catchUp) "catch_up" else "schedule"} next=none",
+            )
+        } else {
+            Log.i(
+                RELIABILITY_TAG,
+                "event=alarm_scheduled platform=android source=${if (catchUp) "catch_up" else "schedule"} due_at_ms=${next.dueAt}",
+            )
+        }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_SNAPSHOT, if (next == null) "" else JSONObject().apply {
             put("id", next.id)
@@ -287,11 +308,20 @@ object AlarmScheduler {
             || !pendingSnapshotMatches(context, alarmId, dueAt)
             || !isAlarmOccurrenceCurrent(context, alarmId, dueAt)
         ) {
+            Log.i(
+                RELIABILITY_TAG,
+                "event=alarm_missed platform=android reason=stale_or_invalid",
+            )
             return
         }
         val label = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifEmpty { "Alarm" }
         val tune = intent.getStringExtra(EXTRA_TUNE).orEmpty().ifEmpty { "rooster" }
         val volume = intent.getFloatExtra(EXTRA_VOLUME, 0.9f).coerceIn(0f, 1f)
+        val latenessMs = (System.currentTimeMillis() - dueAt).coerceAtLeast(0L)
+        Log.i(
+            RELIABILITY_TAG,
+            "event=alarm_fired platform=android wake_source=alarmmanager lateness_ms=$latenessMs",
+        )
         recordFired(context, alarmId, dueAt)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()

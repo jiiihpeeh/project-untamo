@@ -223,18 +223,17 @@ Make reliability failures measurable instead of relying on manual smoke tests.
 - [ ] Define and add structured metrics/events for alarm scheduled, rescheduled,
   fired, firing latency, late/missed alarms, wake source, sync attempt/failure/retry,
   sync age, conflict/duplicate handling, and recovery. In progress: backend
-  aggregate counters and `/admin/reliability-status` added; client alarm
-  scheduling/firing/latency events remain pending.
+  aggregate counters plus desktop/Android `untamo_reliability` structured events
+  added; sync-age/conflict/duplicate event coverage remains.
 - [ ] Keep local/client diagnostics distinguishable from backend-visible events and
-  define how (or whether) offline clients report them. Policy is documented
-  (local-only by default; opt-in redacted export only).
+  define how (or whether) offline clients report them. Policy documented and
+  implemented as local-only events/counters; opt-in upload/export remains future.
 - [ ] Add dashboards, alert thresholds, and a response runbook for missed/late alarms,
-  sync failure spikes, and push delivery failures. Draft guidance and new
+  sync failure spikes, and push delivery failures. Draft runbook/thresholds and
   reliability counters exist; tested alert rules/durable metrics remain.
 - [ ] Exclude alarm contents, tokens, and personal data; verify redaction.
-  Aggregate endpoint redaction is covered by
-  `owner_can_view_aggregate_reliability_metrics`; client telemetry redaction tests
-  remain when those events are added.
+  Aggregate endpoint redaction is tested; client event fields are privacy-safe by
+  construction, with automated log-redaction tests still to add.
 
 **Acceptance:** metrics are visible in a test deployment, alerts are tested, the
 runbook is documented, and privacy review is complete.
