@@ -18,6 +18,7 @@ sync, audio resources, and (when configured) the FCM/Web Push wake-up sender.
 - `scheduled-backup.sh` — database + settings snapshot wrapper, retention pruning, and optional offsite/encryption hook.
 - `untamo-backup.service` / `untamo-backup.timer` — example daily systemd backup units.
 - `check-health.py` — owner-authenticated alert-threshold evaluator for `/admin/push-status` and `/admin/reliability-status`; tested by `test_check_health.py`.
+- `collect-metrics.py` — appends allowlisted aggregate push/reliability counters as privacy-safe JSONL history; tested by `test_collect_metrics.py`.
 - `test_backup_restore.py` — integration tests for backup, restore, corrupt-backup rejection, migration rollback/roll-forward, retention, and hook execution.
 
 ## Secrets and configuration
@@ -128,6 +129,21 @@ python3 deploy/check-health.py \
 Thresholds are CLI flags (for example `--max-sync-failure-ratio 0.2`,
 `--stale-push-seconds 3600`); see `--help`. It prints only aggregate finding
 messages, never response payloads or secrets.
+
+For durable history/dashboards, append privacy-safe snapshots with:
+
+```sh
+python3 deploy/collect-metrics.py \
+  --base-url https://alarm.example.com \
+  --token "$UNTAMO_SESSION_TOKEN" \
+  --admin-token "$UNTAMO_ADMIN_TOKEN" \
+  --output /var/lib/untamo/metrics/metrics.jsonl
+```
+
+Run it from cron/systemd every 5 minutes; output is JSONL with `ts` and
+allowlisted aggregate numeric fields only (`0600` permissions), suitable for a
+metrics/log pipeline or dashboard exporter. Rotate/retain the file with host log
+rotation and keep tokens in a protected environment file/secret store.
 
 ## Backups and restore
 

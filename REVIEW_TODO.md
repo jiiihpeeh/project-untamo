@@ -324,8 +324,10 @@ Make reliability failures measurable instead of relying on manual smoke tests.
   separate and opt-in upload/export remains future.
 - [ ] Add dashboards, alert thresholds, and a response runbook for missed/late alarms,
   sync failure spikes, and push delivery failures. Draft runbook and executable
-  threshold checker (`deploy/check-health.py` + unit tests/CI) added; dashboards,
-  durable metrics, and a production-deployment alert check remain.
+  threshold checker (`deploy/check-health.py` + unit tests/CI) added, plus a
+  privacy-safe durable JSONL snapshot collector (`deploy/collect-metrics.py` +
+  tests); external dashboard/metrics-pipeline configuration and a
+  production-deployment alert/collector run remain.
 - [x] Exclude alarm contents, tokens, and personal data; verify redaction.
   Aggregate endpoint redaction is tested; core tracing-log capture tests cover
   sync/expiry/WebSocket events, and `backend/tests/log_redaction.rs` covers

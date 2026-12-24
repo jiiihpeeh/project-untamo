@@ -28,9 +28,11 @@ Last updated: 2026-12-24
   failures, and WebSocket reconnect outcomes).
 - No automatic correlation ID spanning client mutation → sync/push → other
   client application.
-- No durable metrics store or dashboards; process-local counters reset on restart
-  and timestamp metrics are not historical. The alert threshold checker exists but
-  has not yet been run against a production-style deployment to tune thresholds.
+- A JSONL snapshot collector (`deploy/collect-metrics.py`) persists allowlisted
+  numeric push/reliability counters with timestamps and is tested in CI, but
+  there is no bundled dashboard/visualization configuration and no production
+  scrape cadence/retention deployment yet. Process-local counters still reset on
+  backend restart; history exists only from collected snapshots.
 - Server log rotation/retention is configured at deployment time
   (systemd/journald or Docker log driver) and must be verified there; local
   desktop logs are bounded by rotation, while Android logcat/web console are
@@ -90,8 +92,9 @@ Owner-authenticated `GET /admin/reliability-status` (requires `token` and
 
 These are process-local atomics for the reference single-instance deployment and
 contain no user, alarm, device, or token data. Restarting the backend resets
-them. Use them for live troubleshooting/initial alerting; add a durable metrics
-store before scaling or historical dashboards.
+them; use `deploy/collect-metrics.py` to retain periodic snapshots. Use live
+counters for troubleshooting/initial alerting and collected JSONL snapshots for
+history/dashboards.
 
 ## Structured event schema (planned for client-side expansion)
 
@@ -170,8 +173,28 @@ client/server metrics are implemented:
 failures, stale push success, sync failure ratio/count, and auth/WebSocket
 failure counts. Unit tests in `deploy/test_check_health.py` cover healthy and
 failing cases and run in CI deploy-config validation. It is suitable for cron,
-systemd timers, or monitoring probes; dashboards still require a durable metrics
-store.
+systemd timers, or monitoring probes.
+
+## Durable metrics snapshots (2026-12-24)
+
+`deploy/collect-metrics.py` fetches the owner endpoints and appends one JSONL
+record per run containing `ts` plus allowlisted aggregate numeric fields only
+(no `lastError`, tokens, emails, alarm contents, or arbitrary response strings).
+Files are created/appended with `0600`; failed fetches exit non-zero without
+appending partial data. Tests in `deploy/test_collect_metrics.py` verify
+allowlisting, secret exclusion, permissions, append behavior, and failure
+handling in CI.
+
+Example cron run (every 5 minutes, tokens from a protected environment/secret
+store rather than literal crontab text):
+
+```cron
+*/5 * * * * /usr/local/bin/collect-metrics.py --base-url https://alarm.example.com --token "$UNTAMO_SESSION_TOKEN" --admin-token "$UNTAMO_ADMIN_TOKEN" --output /var/lib/untamo/metrics/metrics.jsonl
+```
+
+Retain/rotate the JSONL file with the host's log-rotation policy and feed it to
+the deployment's chosen dashboard or metrics pipeline (for example a
+JSONL/Prometheus exporter or log/metric collector).
 
 ## Log retention and redaction (2026-12-24)
 
@@ -202,7 +225,8 @@ store.
 
 ## Next implementation steps
 
-1. Add durable metrics storage/dashboards and aggregate the local client signals
-   without exposing tokens, alarms, or personal data.
+1. Provide/configure a dashboard or metrics pipeline on top of the JSONL
+   snapshots and aggregate local client signals without exposing tokens, alarms,
+   or personal data; schedule the collector in production.
 2. Run alert checks against a production-style deployment and tune thresholds,
    including verifying configured server log rotation/retention.
