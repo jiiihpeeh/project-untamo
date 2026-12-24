@@ -468,6 +468,10 @@ logs, or CI run).
   setup; release build now includes `arm64-v8a`; deploy CI builds the Docker
   image; dev launcher rejects occupied fixed ports and no longer accepts the
   misleading `--no-ui` alias.
+- [x] Browser smoke E2E: `web/e2e-smoke.mjs` updated for icon-only timer
+  spinboxes and extended with service-worker assertions (controller active,
+  `/admin/`/API paths absent from shell cache, offline app-shell reload works).
+  Passed against a seeded backend in both default CBOR and forced-JSON modes.
 - [x] Docs: QR debug-only manual entry, `UNTAMO_SERVER_URL` and trusted proxy
   docs, test counts (`core` 85+8, backend 24 unit + 25 integration incl.
   edit-user rate-limit, native 142, web 6), sync contract cleanup, and release
@@ -475,10 +479,11 @@ logs, or CI run).
 
 ### Still open after this pass
 
-- [ ] Browser service-worker offline/update behavior, web offline alarm ring, and
-  new web/native UI flows need manual/browser verification.
+- [ ] Final visual/mobile/browser review of new UI and offline alarm-ring UX on
+  real browsers/devices.
 - [ ] Physical Android device matrix, production observability pipeline,
   production/Turso DR drill, TLS proxy/Keystore audit, and release signing remain
   required for release sign-off.
-- [ ] Confirm CI green after push (the follow-up native clippy issue is fixed
-  locally; the pushed commit run failed only that step and all other jobs passed).
+- [ ] Confirm CI green after push of the latest changes (the prior pushed commit
+  `2ac45ce` CI run passed; `e637458` only failed the now-fixed native clippy
+  step).

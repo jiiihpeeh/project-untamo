@@ -761,8 +761,7 @@ async function main() {
         const label = [...document.querySelectorAll('span')]
             .find((el) => el.textContent.trim() === 'Seconds');
         const root = label && label.parentElement;
-        const plus = root && [...root.querySelectorAll('button')]
-            .find((el) => el.textContent.trim() === '+');
+        const plus = root && root.querySelector('button[aria-label="Increase"]');
         if (!plus) throw new Error('Seconds increment button not found');
         for (let i = 0; i < 20; i++) plus.click();
         return true;
@@ -873,6 +872,49 @@ async function main() {
         'logout returns to login',
         20000,
     );
+
+    // Service worker: shell is controlled, sensitive/admin responses are not
+    // cached, and the app shell remains available when the network is offline.
+    await waitFor(
+        `!!navigator.serviceWorker && !!navigator.serviceWorker.controller`,
+        'service worker controller',
+        20000,
+    );
+    await evaluate(`fetch('/admin/users').then((response) => response.status)`);
+    await delay(200);
+    const swState = await evaluate(`(async () => {
+        const names = await caches.keys();
+        const shellName = names.find((name) => name.startsWith('untamo-shell-')) ?? '';
+        const shellKeys = shellName
+            ? (await (await caches.open(shellName)).keys()).map((request) => new URL(request.url).pathname)
+            : [];
+        return { names, shellName, shellKeys };
+    })()`);
+    if (!swState.shellName) throw new Error('service worker shell cache missing');
+    if (!swState.shellKeys.includes('/index.html')) {
+        throw new Error(`service worker shell cache missing index.html: ${JSON.stringify(swState.shellKeys)}`);
+    }
+    const forbiddenCachePaths = swState.shellKeys.filter(
+        (value) => value.startsWith('/admin/') || value.startsWith('/api/') || value === '/sw.js',
+    );
+    if (forbiddenCachePaths.length > 0) {
+        throw new Error(`sensitive paths cached by service worker: ${forbiddenCachePaths.join(', ')}`);
+    }
+    await send('Network.enable');
+    await send('Network.emulateNetworkConditions', {
+        offline: true,
+        latency: 0,
+        downloadThroughput: 0,
+        uploadThroughput: 0,
+    });
+    await send('Page.reload', { ignoreCache: true });
+    await waitFor(`!!document.querySelector('#email')`, 'offline service-worker app shell', 20000);
+    await send('Network.emulateNetworkConditions', {
+        offline: false,
+        latency: 0,
+        downloadThroughput: -1,
+        uploadThroughput: -1,
+    });
 
     if (exceptions.length > 0) {
         throw new Error(`uncaught page exceptions: ${exceptions.join('; ')}`);
