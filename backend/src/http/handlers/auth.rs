@@ -4,8 +4,9 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::macros::{parse_body_or_400, require_session};
 use crate::http::auth::{delete_session_by_token, delete_user_sessions_with_ws, find_session};
-use crate::http::response::{data, message, ok_message, parse_body};
+use crate::http::response::{data, message, ok_message};
 use crate::models::{QrToken, QueuedEmail, Session, User};
 use crate::services::captcha_store::CaptchaStore;
 use crate::services::emailer;
@@ -132,9 +133,7 @@ async fn create_session(
 }
 
 pub async fn login(settings: Inject<Settings>, request: Request) -> Response {
-    let Ok(login) = parse_body::<LogInRequest>(&request) else {
-        return message(400, "Bad request");
-    };
+    let login = parse_body_or_400!(LogInRequest, &request);
     let email = login.email.trim();
     if email.is_empty() || login.password.is_empty() {
         return message(400, "Bad request");
@@ -231,9 +230,7 @@ pub async fn logout(ws_hub: Inject<WsHub>, request: Request) -> Response {
 }
 
 pub async fn register(settings: Inject<Settings>, request: Request) -> Response {
-    let Ok(mut form) = parse_body::<RegisterRequest>(&request) else {
-        return message(400, "Bad request");
-    };
+    let mut form = parse_body_or_400!(RegisterRequest, &request);
     form.email = form.email.trim().to_owned();
     form.first_name = form.first_name.trim().to_owned();
     form.last_name = form.last_name.trim().to_owned();
@@ -362,12 +359,11 @@ pub async fn register(settings: Inject<Settings>, request: Request) -> Response 
 }
 
 pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response {
-    let Ok(qr_in) = parse_body::<QrIn>(&request) else {
+    let qr_in = parse_body_or_400!(QrIn, &request, {
         if cfg!(debug_assertions) {
             tracing::info!(target: "untamo_qr", "qr login rejected: bad request ip={}", request.ip());
         }
-        return message(400, "Bad request");
-    };
+    });
     let qr_token = qr_in.qr_token.trim();
     if qr_token.is_empty() {
         if cfg!(debug_assertions) {
@@ -478,9 +474,7 @@ pub async fn qr_login(settings: Inject<Settings>, request: Request) -> Response 
 }
 
 pub async fn get_qr_token(request: Request) -> Response {
-    let Some(context) = crate::http::middleware::session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     let user_id = context.session.user_id.clone();
     let qr_token = generate_qr_token();
@@ -543,9 +537,7 @@ pub async fn activation_captcha(store: Inject<CaptchaStore>, request: Request) -
 }
 
 pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> Response {
-    let Ok(activation) = parse_body::<ActivationRequest>(&request) else {
-        return message(400, "Bad request");
-    };
+    let activation = parse_body_or_400!(ActivationRequest, &request);
     if !activation.accepted {
         return message(400, "Bad captcha");
     }
@@ -632,9 +624,7 @@ pub async fn forgot_password(settings: Inject<Settings>, Params(param): Params<E
 }
 
 pub async fn reset_password(ws_hub: Inject<WsHub>, request: Request) -> Response {
-    let Ok(mut reset) = parse_body::<ResetPasswordRequest>(&request) else {
-        return message(400, "Bad request");
-    };
+    let mut reset = parse_body_or_400!(ResetPasswordRequest, &request);
     reset.email = reset.email.trim().to_owned();
     reset.password_reset_token = reset.password_reset_token.trim().to_owned();
 

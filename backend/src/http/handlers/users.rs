@@ -6,10 +6,10 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::macros::{parse_body_or_400, require_session};
 use crate::http::auth::{delete_admin_for_user, delete_other_user_sessions_with_ws};
 use crate::http::handlers::auth::{EmailParam, RefreshTokenResponse};
-use crate::http::middleware::session_context;
-use crate::http::response::{data, message, ok_message, parse_body};
+use crate::http::response::{data, message, ok_message};
 use crate::models::{Alarm, Device, EditUser, Timer, TimerOut, User, UserOut, WebColor};
 use crate::services::push::PushService;
 use crate::services::reliability;
@@ -42,9 +42,7 @@ pub struct UpdateResponse {
 }
 
 pub async fn get_user(request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     match User::query().filter(User::id.eq(&context.user.id)).first().await {
         Ok(Some(user)) => data(user.to_out()),
@@ -58,10 +56,9 @@ pub async fn get_user(request: Request) -> Response {
 
 pub async fn get_update(request: Request) -> Response {
     reliability::record_sync_request();
-    let Some(context) = session_context(&request) else {
+    let context = require_session!(&request, {
         reliability::record_sync_failure();
-        return message(401, "Unauthorized");
-    };
+    });
 
     let user_id = context.session.user_id.clone();
     let user = context.user.to_out();
@@ -93,9 +90,7 @@ pub async fn is_session_valid() -> Response {
 }
 
 pub async fn update_ws_token(ws_hub: Inject<WsHub>, request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     let ws_token = generate_token(WS_TOKEN_STRING_LENGTH);
     let old_ws_token = context.session.ws_token.clone();
@@ -118,9 +113,7 @@ pub async fn update_ws_token(ws_hub: Inject<WsHub>, request: Request) -> Respons
 }
 
 pub async fn refresh_token(ws_hub: Inject<WsHub>, settings: Inject<Settings>, request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     let user_id = context.user.id.clone();
     let session_length = settings.snapshot().session_length;
@@ -162,16 +155,12 @@ pub async fn edit_user(
     Params(param): Params<EmailParam>,
     request: Request,
 ) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
     if param.email != context.user.email {
         return message(400, "Bad request");
     }
 
-    let Ok(mut edit) = parse_body::<EditUser>(&request) else {
-        return message(400, "Bad request");
-    };
+    let mut edit = parse_body_or_400!(EditUser, &request);
     edit.email = edit.email.trim().to_owned();
     edit.first_name = edit.first_name.trim().to_owned();
     edit.last_name = edit.last_name.trim().to_owned();
@@ -274,9 +263,7 @@ pub async fn edit_user(
 }
 
 pub async fn get_web_colors(request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     let stored = match WebColor::query()
         .filter(WebColor::user.eq(&context.user.id))
@@ -305,13 +292,9 @@ pub async fn get_web_colors(request: Request) -> Response {
 }
 
 pub async fn set_web_colors(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
-    let Ok(mut colors) = parse_body::<WebColors>(&request) else {
-        return message(400, "Bad request");
-    };
+    let mut colors = parse_body_or_400!(WebColors, &request);
     colors.remove("Light");
     colors.remove("Dark");
     if colors.len() > 20 {

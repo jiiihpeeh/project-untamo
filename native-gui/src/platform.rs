@@ -112,6 +112,32 @@ mod android {
     static ANDROID_VM: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
     static STATE_SECRET_CLASS: Mutex<Option<jni::objects::GlobalRef>> = Mutex::new(None);
 
+    macro_rules! on_android_activity {
+        (|$env:ident, $activity:ident| $body:block) => {{
+            let app = ANDROID_APP
+                .lock()
+                .ok()
+                .and_then(|slot| slot.as_ref().cloned());
+            let Some(app) = app else {
+                return;
+            };
+            let callback_app = app.clone();
+            app.run_on_java_main_thread(Box::new(move || {
+                let Ok(vm) = (unsafe {
+                    jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
+                }) else {
+                    return;
+                };
+                let Ok(mut $env) = vm.attach_current_thread() else {
+                    return;
+                };
+                let activity_ptr = callback_app.activity_as_ptr() as jobject;
+                let $activity = unsafe { JObject::from_raw(activity_ptr) };
+                $body
+            }));
+        }};
+    }
+
     pub(super) fn init_state_crypto(vm_ptr: *mut jni::sys::JavaVM) {
         if vm_ptr.is_null() {
             return;
@@ -613,30 +639,11 @@ mod android {
     }
 
     fn call_activity_no_args(method: &'static str) {
-        let app = ANDROID_APP
-            .lock()
-            .ok()
-            .and_then(|slot| slot.as_ref().cloned());
-        let Some(app) = app else {
-            return;
-        };
-        let callback_app = app.clone();
-        app.run_on_java_main_thread(Box::new(move || {
-            let vm = unsafe {
-                jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
-            };
-            let Ok(vm) = vm else {
-                return;
-            };
-            let Ok(mut env) = vm.attach_current_thread() else {
-                return;
-            };
-            let activity_ptr = callback_app.activity_as_ptr() as jobject;
-            let activity = unsafe { JObject::from_raw(activity_ptr) };
+        on_android_activity!(|env, activity| {
             if let Err(err) = env.call_method(&activity, method, "()V", &[]) {
                 tracing::warn!("{method} failed: {err:?}");
             }
-        }));
+        });
     }
 
     pub(super) fn haptic_feedback() {
@@ -763,29 +770,15 @@ mod android {
     }
 
     pub(super) fn set_qr_scan_zoom(zoom: f32) {
-        let app = ANDROID_APP
-            .lock()
-            .ok()
-            .and_then(|slot| slot.as_ref().cloned());
-        let Some(app) = app else {
-            return;
-        };
-        let callback_app = app.clone();
-        app.run_on_java_main_thread(Box::new(move || {
+        on_android_activity!(|env, activity| {
             let result = (|| -> jni::errors::Result<()> {
-                let vm = unsafe {
-                    jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
-                }?;
-                let mut env = vm.attach_current_thread()?;
-                let activity_ptr = callback_app.activity_as_ptr() as jobject;
-                let activity = unsafe { JObject::from_raw(activity_ptr) };
                 env.call_method(&activity, "setQrZoom", "(F)V", &[JValue::Float(zoom)])?;
                 Ok(())
             })();
             if let Err(err) = result {
                 tracing::warn!("setQrZoom failed: {err:?}");
             }
-        }));
+        });
     }
 
     pub(super) fn set_qr_preview_rect(x: f32, y: f32, width: f32, height: f32) {
@@ -810,22 +803,8 @@ mod android {
         if !changed {
             return;
         }
-        let app = ANDROID_APP
-            .lock()
-            .ok()
-            .and_then(|slot| slot.as_ref().cloned());
-        let Some(app) = app else {
-            return;
-        };
-        let callback_app = app.clone();
-        app.run_on_java_main_thread(Box::new(move || {
+        on_android_activity!(|env, activity| {
             let result = (|| -> jni::errors::Result<()> {
-                let vm = unsafe {
-                    jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
-                }?;
-                let mut env = vm.attach_current_thread()?;
-                let activity_ptr = callback_app.activity_as_ptr() as jobject;
-                let activity = unsafe { JObject::from_raw(activity_ptr) };
                 env.call_method(
                     &activity,
                     "setQrPreviewRect",
@@ -842,7 +821,7 @@ mod android {
             if let Err(err) = result {
                 tracing::warn!("setQrPreviewRect failed: {err:?}");
             }
-        }));
+        });
     }
 
     pub(super) fn take_qr_code() -> Option<String> {
@@ -1024,29 +1003,10 @@ mod android {
         volume: f32,
         repeat: bool,
     ) {
-        let app = ANDROID_APP
-            .lock()
-            .ok()
-            .and_then(|slot| slot.as_ref().cloned());
-        let Some(app) = app else {
-            return;
-        };
         let track = track.to_owned();
         let bytes = bytes.to_vec();
-        let callback_app = app.clone();
-        app.run_on_java_main_thread(Box::new(move || {
-            let vm = unsafe {
-                jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
-            };
-            let Ok(vm) = vm else {
-                return;
-            };
-            let Ok(mut env) = vm.attach_current_thread() else {
-                return;
-            };
+        on_android_activity!(|env, activity| {
             let result = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
-                let activity_ptr = callback_app.activity_as_ptr() as jobject;
-                let activity = unsafe { JObject::from_raw(activity_ptr) };
                 let jtrack = env.new_string(&track)?;
                 let jbytes = env.byte_array_from_slice(&bytes)?;
                 env.call_method(
@@ -1065,7 +1025,7 @@ mod android {
             if let Err(err) = result {
                 tracing::warn!("{method} failed: {err:?}");
             }
-        }));
+        });
     }
 
     pub(super) fn audio_play(track: &str, bytes: &[u8], volume: f32, repeat: bool) {
@@ -1081,27 +1041,8 @@ mod android {
     }
 
     fn call_activity_float_method(method: &'static str, value: Option<f32>) {
-        let app = ANDROID_APP
-            .lock()
-            .ok()
-            .and_then(|slot| slot.as_ref().cloned());
-        let Some(app) = app else {
-            return;
-        };
-        let callback_app = app.clone();
-        app.run_on_java_main_thread(Box::new(move || {
-            let vm = unsafe {
-                jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
-            };
-            let Ok(vm) = vm else {
-                return;
-            };
-            let Ok(mut env) = vm.attach_current_thread() else {
-                return;
-            };
+        on_android_activity!(|env, activity| {
             let result = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
-                let activity_ptr = callback_app.activity_as_ptr() as jobject;
-                let activity = unsafe { JObject::from_raw(activity_ptr) };
                 if let Some(value) = value {
                     env.call_method(&activity, method, "(F)V", &[JValue::Float(value)])?;
                 } else {
@@ -1112,36 +1053,17 @@ mod android {
             if let Err(err) = result {
                 tracing::warn!("{method} failed: {err:?}");
             }
-        }));
+        });
     }
 
     pub(super) fn move_task_to_back() {
-        let app = ANDROID_APP
-            .lock()
-            .ok()
-            .and_then(|slot| slot.as_ref().cloned());
-        let Some(app) = app else {
-            return;
-        };
-        let callback_app = app.clone();
-        app.run_on_java_main_thread(Box::new(move || {
-            let vm = unsafe {
-                jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
-            };
-            let Ok(vm) = vm else {
-                return;
-            };
-            let Ok(mut env) = vm.attach_current_thread() else {
-                return;
-            };
-            let activity_ptr = callback_app.activity_as_ptr() as jobject;
-            let activity = unsafe { JObject::from_raw(activity_ptr) };
+        on_android_activity!(|env, activity| {
             if let Err(err) =
                 env.call_method(&activity, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)])
             {
                 tracing::warn!("moveTaskToBack failed: {err:?}");
             }
-        }));
+        });
     }
 
     fn sync_ime_state(text: &str, selection_start: usize, selection_end: usize, password: bool) {
@@ -1223,28 +1145,9 @@ mod android {
     }
 
     pub(super) fn clipboard_set_text(text: &str) {
-        let app = ANDROID_APP
-            .lock()
-            .ok()
-            .and_then(|slot| slot.as_ref().cloned());
-        let Some(app) = app else {
-            return;
-        };
         let text = text.to_owned();
-        let callback_app = app.clone();
-        app.run_on_java_main_thread(Box::new(move || {
-            let vm = unsafe {
-                jni::JavaVM::from_raw(callback_app.vm_as_ptr().cast::<jni::sys::JavaVM>())
-            };
-            let Ok(vm) = vm else {
-                return;
-            };
-            let Ok(mut env) = vm.attach_current_thread() else {
-                return;
-            };
+        on_android_activity!(|env, activity| {
             let result = (|| -> jni::errors::Result<()> {
-                let activity_ptr = callback_app.activity_as_ptr() as jobject;
-                let activity = unsafe { JObject::from_raw(activity_ptr) };
                 let jtext = env.new_string(&text)?;
                 env.call_method(
                     &activity,
@@ -1257,7 +1160,7 @@ mod android {
             if let Err(err) = result {
                 tracing::warn!("setClipboardText failed: {err:?}");
             }
-        }));
+        });
     }
 
     pub(super) fn ime_widget(

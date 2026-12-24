@@ -20,6 +20,28 @@ use crate::state::{
 };
 use crate::ui::{input_checked, input_value, select_value};
 
+macro_rules! modal_shell {
+    (z = $z:literal, close = $close:ident, { $($body:tt)* }) => {
+        modal_shell!(@render $z, $close, "modal-box", { $($body)* })
+    };
+    (z = $z:literal, box_class = $box:literal, close = $close:ident, { $($body:tt)* }) => {
+        modal_shell!(@render $z, $close, $box, { $($body)* })
+    };
+    (@render $z:literal, $close:ident, $box:literal, { $($body:tt)* }) => {
+        view! {
+            <div class="modal modal-open" role="dialog" aria-modal="true" style=concat!("z-index: ", $z, ";")>
+                <div class=$box>
+                    <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| $close()>
+                        <LucideIcon icon=Icon::Close size=16 />
+                    </button>
+                    $($body)*
+                </div>
+                <div class="modal-backdrop" on:click=move |_| $close()></div>
+            </div>
+        }
+    };
+}
+
 #[component]
 fn WheelMenu(
     options: Vec<(String, String)>,
@@ -251,43 +273,40 @@ fn AddDeviceModal() -> impl IntoView {
             device_type.set(kind);
         }
     });
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
-            <div class="modal-box max-w-sm">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Insert Device Name"</h3>
-                <div class="flex flex-col gap-3">
-                    <div class="flex gap-2">
-                        <input class="input input-bordered flex-1" type="text" placeholder="Device name"
-                            prop:value=move || name.get()
-                            on:input=move |ev| name.set(input_value(&ev)) />
-                        <button class="btn" type="button" title="Emoji"
-                            on:click=move |_| show_emoji.update(|open| *open = !*open)>
-                            <LucideIcon icon=Icon::Smile size=18 />
-                        </button>
-                    </div>
-                    {move || if show_emoji.get() {
-                        Some(view! { <EmojiPicker on_select=append_emoji /> })
-                    } else { None }}
-                    <WheelMenu
-                        options=device_options
-                        selected=device_selected
-                        on_select=device_on_select
-                        prefix="Device type"
-                    />
+    modal_shell!(
+        z = "1010",
+        box_class = "modal-box max-w-sm",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Insert Device Name"</h3>
+            <div class="flex flex-col gap-3">
+                <div class="flex gap-2">
+                    <input class="input input-bordered flex-1" type="text" placeholder="Device name"
+                        prop:value=move || name.get()
+                        on:input=move |ev| name.set(input_value(&ev)) />
+                    <button class="btn" type="button" title="Emoji"
+                        on:click=move |_| show_emoji.update(|open| *open = !*open)>
+                        <LucideIcon icon=Icon::Smile size=18 />
+                    </button>
                 </div>
-                <div class="modal-action">
-                    <button class="btn btn-outline" on:click=move |_| close()>"Cancel"</button>
-                    <button class="btn btn-primary" on:click=move |_| {
-                        store.add_device(name.get(), device_type.get());
-                    }>"Add"</button>
-                </div>
+                {move || if show_emoji.get() {
+                    Some(view! { <EmojiPicker on_select=append_emoji /> })
+                } else { None }}
+                <WheelMenu
+                    options=device_options
+                    selected=device_selected
+                    on_select=device_on_select
+                    prefix="Device type"
+                />
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <div class="modal-action">
+                <button class="btn btn-outline" on:click=move |_| close()>"Cancel"</button>
+                <button class="btn btn-primary" on:click=move |_| {
+                    store.add_device(name.get(), device_type.get());
+                }>"Add"</button>
+            </div>
+        }
+    );
 }
 
 #[component]
@@ -314,47 +333,44 @@ fn EditDeviceModal(device: Device) -> impl IntoView {
     });
     let changed =
         move || name.get() != initial.device_name || device_type.get() != initial.device_type;
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
-            <div class="modal-box max-w-sm">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Edit Device"</h3>
-                <div class="flex flex-col gap-3">
-                    <div class="flex gap-2">
-                        <input class="input input-bordered flex-1" type="text" placeholder="Device name"
-                            prop:value=move || name.get()
-                            on:input=move |ev| name.set(input_value(&ev)) />
-                        <button class="btn" type="button" title="Emoji"
-                            on:click=move |_| show_emoji.update(|open| *open = !*open)>
-                            <LucideIcon icon=Icon::Smile size=18 />
-                        </button>
-                    </div>
-                    {move || if show_emoji.get() {
-                        Some(view! { <EmojiPicker on_select=append_emoji /> })
-                    } else { None }}
-                    <WheelMenu
-                        options=device_options
-                        selected=device_selected
-                        on_select=device_on_select
-                        prefix="Device type"
-                    />
+    modal_shell!(
+        z = "1010",
+        box_class = "modal-box max-w-sm",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Edit Device"</h3>
+            <div class="flex flex-col gap-3">
+                <div class="flex gap-2">
+                    <input class="input input-bordered flex-1" type="text" placeholder="Device name"
+                        prop:value=move || name.get()
+                        on:input=move |ev| name.set(input_value(&ev)) />
+                    <button class="btn" type="button" title="Emoji"
+                        on:click=move |_| show_emoji.update(|open| *open = !*open)>
+                        <LucideIcon icon=Icon::Smile size=18 />
+                    </button>
                 </div>
-                <div class="modal-action">
-                    <button class="btn btn-outline" on:click=move |_| close()>"Cancel"</button>
-                    <button class="btn btn-primary" disabled=move || !changed() on:click=move |_| {
-                        store.edit_device(Device {
-                            id: id.clone(),
-                            device_name: name.get(),
-                            device_type: device_type.get(),
-                        });
-                    }>"Edit"</button>
-                </div>
+                {move || if show_emoji.get() {
+                    Some(view! { <EmojiPicker on_select=append_emoji /> })
+                } else { None }}
+                <WheelMenu
+                    options=device_options
+                    selected=device_selected
+                    on_select=device_on_select
+                    prefix="Device type"
+                />
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <div class="modal-action">
+                <button class="btn btn-outline" on:click=move |_| close()>"Cancel"</button>
+                <button class="btn btn-primary" disabled=move || !changed() on:click=move |_| {
+                    store.edit_device(Device {
+                        id: id.clone(),
+                        device_name: name.get(),
+                        device_type: device_type.get(),
+                    });
+                }>"Edit"</button>
+            </div>
+        }
+    );
 }
 
 #[component]
@@ -384,87 +400,84 @@ fn DeleteDeviceModal(device: Device) -> impl IntoView {
 fn DeviceMenuModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let close = move || store.close_modal();
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Device Options"</h3>
-                <div class="overflow-x-auto">
-                    <table class="table table-sm">
-                        <thead>
-                            <tr>
-                                <th>"Device"</th>
-                                <th class="text-center">"Show"</th>
-                                <th class="text-center">"Opt"</th>
-                                <th class="text-center">"Edit"</th>
-                                <th class="text-center">"Delete"</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {move || {
-                                let devices = store.data.with(|data| data.state.devices.clone());
-                                let viewable = store.data.with(|data| data.state.viewable_devices.clone());
-                                let current = store.data.with(|data| data.state.current_device.clone());
-                                devices.into_iter().map(|device| {
-                                    let id_show = device.id.clone();
-                                    let id_opt = device.id.clone();
-                                    let device_edit = device.clone();
-                                    let device_delete = device.clone();
-                                    let shown = viewable.contains(&device.id);
-                                    let selected = current.as_deref() == Some(device.id.as_str());
-                                    let device_type = device.device_type;
-                                    view! {
-                                        <tr>
-                                            <td>
-                                                <span class="text-sm flex items-center gap-1">
-                                                    {device.device_name.clone()}
-                                                    <DeviceIcon device=device_type size=16 />
-                                                </span>
-                                            </td>
-                                            <td class="text-center">
-                                                <input type="checkbox" class="checkbox checkbox-sm"
-                                                    prop:checked=shown
-                                                    on:change=move |_| store.toggle_viewable_device(&id_show) />
-                                            </td>
-                                            <td class="text-center">
-                                                <input type="radio" class="radio radio-sm" name="currentDevice"
-                                                    prop:checked=selected
-                                                    on:change=move |_| store.set_current_device(id_opt.clone()) />
-                                            </td>
-                                            <td class="text-center">
-                                                <button class="btn btn-xs btn-ghost" title="Edit device"
-                                                    on:click=move |_| store.open_modal(Modal::EditDevice(device_edit.clone()))>
-                                                    <LucideIcon icon=Icon::Pencil size=13 />
-                                                </button>
-                                            </td>
-                                            <td class="text-center">
-                                                <button class="btn btn-xs btn-ghost text-error" title="Delete device"
-                                                    on:click=move |_| store.open_modal(Modal::DeleteDevice(device_delete.clone()))>
-                                                    <LucideIcon icon=Icon::Trash size=13 />
-                                                </button>
-                                            </td>
-                                        </tr>
-                                    }
-                                }).collect_view()
-                            }}
-                        </tbody>
-                    </table>
-                </div>
-                <div class="flex flex-col gap-2 mt-4">
-                    <button class="btn btn-block" on:click=move |_| store.open_modal(Modal::QrPairing)>
-                        "Pair a device (QR code)"
-                    </button>
-                    <button id="add-device-button" class="btn btn-block"
-                        on:click=move |_| store.open_modal(Modal::AddDevice)>
-                        "Add a device"
-                    </button>
-                </div>
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Device Options"</h3>
+            <div class="overflow-x-auto">
+                <table class="table table-sm">
+                    <thead>
+                        <tr>
+                            <th>"Device"</th>
+                            <th class="text-center">"Show"</th>
+                            <th class="text-center">"Opt"</th>
+                            <th class="text-center">"Edit"</th>
+                            <th class="text-center">"Delete"</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {move || {
+                            let devices = store.data.with(|data| data.state.devices.clone());
+                            let viewable = store.data.with(|data| data.state.viewable_devices.clone());
+                            let current = store.data.with(|data| data.state.current_device.clone());
+                            devices.into_iter().map(|device| {
+                                let id_show = device.id.clone();
+                                let id_opt = device.id.clone();
+                                let device_edit = device.clone();
+                                let device_delete = device.clone();
+                                let shown = viewable.contains(&device.id);
+                                let selected = current.as_deref() == Some(device.id.as_str());
+                                let device_type = device.device_type;
+                                view! {
+                                    <tr>
+                                        <td>
+                                            <span class="text-sm flex items-center gap-1">
+                                                {device.device_name.clone()}
+                                                <DeviceIcon device=device_type size=16 />
+                                            </span>
+                                        </td>
+                                        <td class="text-center">
+                                            <input type="checkbox" class="checkbox checkbox-sm"
+                                                prop:checked=shown
+                                                on:change=move |_| store.toggle_viewable_device(&id_show) />
+                                        </td>
+                                        <td class="text-center">
+                                            <input type="radio" class="radio radio-sm" name="currentDevice"
+                                                prop:checked=selected
+                                                on:change=move |_| store.set_current_device(id_opt.clone()) />
+                                        </td>
+                                        <td class="text-center">
+                                            <button class="btn btn-xs btn-ghost" title="Edit device"
+                                                on:click=move |_| store.open_modal(Modal::EditDevice(device_edit.clone()))>
+                                                <LucideIcon icon=Icon::Pencil size=13 />
+                                            </button>
+                                        </td>
+                                        <td class="text-center">
+                                            <button class="btn btn-xs btn-ghost text-error" title="Delete device"
+                                                on:click=move |_| store.open_modal(Modal::DeleteDevice(device_delete.clone()))>
+                                                <LucideIcon icon=Icon::Trash size=13 />
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            }).collect_view()
+                        }}
+                    </tbody>
+                </table>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <div class="flex flex-col gap-2 mt-4">
+                <button class="btn btn-block" on:click=move |_| store.open_modal(Modal::QrPairing)>
+                    "Pair a device (QR code)"
+                </button>
+                <button id="add-device-button" class="btn btn-block"
+                    on:click=move |_| store.open_modal(Modal::AddDevice)>
+                    "Add a device"
+                </button>
+            </div>
+        }
+    );
 }
 
 #[component]
@@ -1672,211 +1685,208 @@ fn SettingsModal() -> impl IntoView {
             store.set_notification_type(kind);
         }
     });
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box max-w-lg overflow-y-auto">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box max-w-lg overflow-y-auto",
+        close = close,
+        {
+            <div class="flex items-center gap-2 mb-4">
+                <h3 class="font-bold text-lg">"Settings"</h3>
+                <button type="button" class="btn btn-xs btn-primary"
+                    aria-label="Increase dialog size"
+                    disabled=move || !can_increase()
+                    on:click=move |_| {
+                        dialog_size.update(|size| *size = (*size + 1).min(max_size()));
+                    }>
+                    <LucideIcon icon=Icon::Plus size=12 />
                 </button>
-                <div class="flex items-center gap-2 mb-4">
-                    <h3 class="font-bold text-lg">"Settings"</h3>
-                    <button type="button" class="btn btn-xs btn-primary"
-                        aria-label="Increase dialog size"
-                        disabled=move || !can_increase()
-                        on:click=move |_| {
-                            dialog_size.update(|size| *size = (*size + 1).min(max_size()));
-                        }>
-                        <LucideIcon icon=Icon::Plus size=12 />
-                    </button>
-                    <button type="button" class="btn btn-xs btn-primary"
-                        aria-label="Decrease dialog size"
-                        disabled=move || !can_decrease()
-                        on:click=move |_| {
-                            dialog_size.update(|size| *size = (*size - 1).max(0));
-                        }>
-                        <LucideIcon icon=Icon::Minus size=12 />
-                    </button>
-                </div>
-                <table class="table table-zebra w-full">
-                    <tbody>
-                        <tr>
-                            <td class=cell_class>"Color Mode"</td>
-                            <td class=cell_class>
-                                <div class="flex justify-center gap-3 flex-wrap">
-                                    {ColorMode::ALL.iter().map(|mode| {
-                                        let mode = *mode;
-                                        view! {
-                                            <label class="flex items-center gap-1 cursor-pointer">
-                                                <input type="radio" class="radio radio-sm" name="theme"
-                                                    prop:checked=move || theme() == mode
-                                                    on:change=move |_| store.set_color_mode(mode) />
-                                                <span>{untamo_core::domain::formatting::capitalize(mode.as_str())}</span>
-                                            </label>
-                                        }
-                                    }).collect_view()}
-                                </div>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Toolbar Position"</td>
-                            <td class=cell_class>
-                                <div class="flex justify-center gap-3">
-                                    <label class="flex items-center gap-1 cursor-pointer">
-                                        <input type="radio" class="radio radio-sm" name="toolbar"
-                                            prop:checked=nav_top
-                                            on:change=move |_| store.set_nav_bar_top(true) />
-                                        <span>"Top"</span>
-                                    </label>
-                                    <label class="flex items-center gap-1 cursor-pointer">
-                                        <input type="radio" class="radio radio-sm" name="toolbar"
-                                            prop:checked=move || !nav_top()
-                                            on:change=move |_| store.set_nav_bar_top(false) />
-                                        <span>"Bottom"</span>
-                                    </label>
-                                </div>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Panel Size"</td>
-                            <td class=cell_class>
-                                <input type="range" class="range range-primary w-full" min="25" max="80" step="1"
-                                    prop:value=move || store.data.with(|data| data.state.height.to_string())
-                                    on:input=move |ev| {
-                                        if let Ok(value) = input_value(&ev).parse::<i64>() {
-                                            store.set_panel_size(value);
-                                        }
-                                    } />
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Alarm Colors"</td>
-                            <td class=cell_class>
-                                <button class="btn btn-sm w-full" on:click=move |_| store.open_modal(Modal::AlarmColors)>
-                                    "Set Alarm Colors"
-                                </button>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Time Format"</td>
-                            <td class=cell_class>
-                                <div class="flex justify-center gap-3">
-                                    <label class="flex items-center gap-1 cursor-pointer">
-                                        <input type="radio" class="radio radio-sm" name="clock"
-                                            prop:checked=clock24
-                                            on:change=move |_| store.set_clock24(true) />
-                                        <span>"24 h"</span>
-                                    </label>
-                                    <label class="flex items-center gap-1 cursor-pointer">
-                                        <input type="radio" class="radio radio-sm" name="clock"
-                                            prop:checked=move || !clock24()
-                                            on:change=move |_| store.set_clock24(false) />
-                                        <span>"12 h"</span>
-                                    </label>
-                                </div>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Press time for snooze (ms)"</td>
-                            <td class=cell_class><PressSnoozeSlider /></td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Alarm volume"</td>
-                            <td class=cell_class>
-                                <input type="range" class="range range-primary w-full" min="0" max="1" step="0.01"
-                                    prop:value=move || store.data.with(|data| data.state.volume.to_string())
-                                    on:input=move |ev| {
-                                        if let Ok(value) = input_value(&ev).parse::<f64>() {
-                                            store.set_volume(value);
-                                        }
-                                    } />
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Close Task"</td>
-                            <td class=cell_class>
-                                <WheelMenu
-                                    options=close_task_options
-                                    selected=close_task_selected
-                                    on_select=close_task_on_select
-                                    button_class="btn-outline"
-                                />
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Clear Settings (Log Out)"</td>
-                            <td class=cell_class>
-                                <button class="btn btn-sm w-full" on:click=move |_| store.open_modal(Modal::ClearSettings)>
-                                    "Clear Settings"
-                                </button>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Notification"</td>
-                            <td class=cell_class>
-                                <WheelMenu
-                                    options=notification_options
-                                    selected=notification_selected
-                                    on_select=notification_on_select
-                                    button_class="btn-outline"
-                                />
-                            </td>
-                        </tr>
-                        <tr>
-                            <td class=cell_class>"Background sync"</td>
-                            <td class=cell_class>
-                                {move || match web_push_state.get() {
-                                    WebPushState::Unknown => view! {
-                                        <span class="text-xs opacity-70">"Checking…"</span>
-                                    }.into_any(),
-                                    WebPushState::Unsupported => view! {
-                                        <span class="text-xs opacity-70">"Not supported in this browser"</span>
-                                    }.into_any(),
-                                    WebPushState::Unavailable => view! {
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span class="text-xs opacity-70">"Server push is not configured"</span>
-                                            <button class="btn btn-xs" on:click=move |_| store.enable_web_push()>
-                                                "Retry"
-                                            </button>
-                                        </div>
-                                    }.into_any(),
-                                    WebPushState::Off => view! {
-                                        <button class="btn btn-sm w-full" on:click=move |_| store.enable_web_push()>
-                                            "Enable"
-                                        </button>
-                                    }.into_any(),
-                                    WebPushState::Enabling => view! {
-                                        <button class="btn btn-sm w-full" disabled=true>
-                                            "Enabling…"
-                                        </button>
-                                    }.into_any(),
-                                    WebPushState::On => view! {
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span class="text-sm font-medium">"On"</span>
-                                            <button class="btn btn-sm" on:click=move |_| store.disable_web_push()>
-                                                "Disable"
-                                            </button>
-                                        </div>
-                                    }.into_any(),
-                                    WebPushState::Error(message) => view! {
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span class="text-xs text-error">{message}</span>
-                                            <button class="btn btn-xs" on:click=move |_| store.enable_web_push()>
-                                                "Retry"
-                                            </button>
-                                        </div>
-                                    }.into_any(),
-                                }}
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-                <p class="text-xs opacity-70 mt-3">
-                    "Alarms ring only while this tab or installed app is open in your browser. Keep it open or install Untamo and leave it running in the background. Background sync wakes the app shell for remote updates while it is closed."
-                </p>
+                <button type="button" class="btn btn-xs btn-primary"
+                    aria-label="Decrease dialog size"
+                    disabled=move || !can_decrease()
+                    on:click=move |_| {
+                        dialog_size.update(|size| *size = (*size - 1).max(0));
+                    }>
+                    <LucideIcon icon=Icon::Minus size=12 />
+                </button>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <table class="table table-zebra w-full">
+                <tbody>
+                    <tr>
+                        <td class=cell_class>"Color Mode"</td>
+                        <td class=cell_class>
+                            <div class="flex justify-center gap-3 flex-wrap">
+                                {ColorMode::ALL.iter().map(|mode| {
+                                    let mode = *mode;
+                                    view! {
+                                        <label class="flex items-center gap-1 cursor-pointer">
+                                            <input type="radio" class="radio radio-sm" name="theme"
+                                                prop:checked=move || theme() == mode
+                                                on:change=move |_| store.set_color_mode(mode) />
+                                            <span>{untamo_core::domain::formatting::capitalize(mode.as_str())}</span>
+                                        </label>
+                                    }
+                                }).collect_view()}
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Toolbar Position"</td>
+                        <td class=cell_class>
+                            <div class="flex justify-center gap-3">
+                                <label class="flex items-center gap-1 cursor-pointer">
+                                    <input type="radio" class="radio radio-sm" name="toolbar"
+                                        prop:checked=nav_top
+                                        on:change=move |_| store.set_nav_bar_top(true) />
+                                    <span>"Top"</span>
+                                </label>
+                                <label class="flex items-center gap-1 cursor-pointer">
+                                    <input type="radio" class="radio radio-sm" name="toolbar"
+                                        prop:checked=move || !nav_top()
+                                        on:change=move |_| store.set_nav_bar_top(false) />
+                                    <span>"Bottom"</span>
+                                </label>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Panel Size"</td>
+                        <td class=cell_class>
+                            <input type="range" class="range range-primary w-full" min="25" max="80" step="1"
+                                prop:value=move || store.data.with(|data| data.state.height.to_string())
+                                on:input=move |ev| {
+                                    if let Ok(value) = input_value(&ev).parse::<i64>() {
+                                        store.set_panel_size(value);
+                                    }
+                                } />
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Alarm Colors"</td>
+                        <td class=cell_class>
+                            <button class="btn btn-sm w-full" on:click=move |_| store.open_modal(Modal::AlarmColors)>
+                                "Set Alarm Colors"
+                            </button>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Time Format"</td>
+                        <td class=cell_class>
+                            <div class="flex justify-center gap-3">
+                                <label class="flex items-center gap-1 cursor-pointer">
+                                    <input type="radio" class="radio radio-sm" name="clock"
+                                        prop:checked=clock24
+                                        on:change=move |_| store.set_clock24(true) />
+                                    <span>"24 h"</span>
+                                </label>
+                                <label class="flex items-center gap-1 cursor-pointer">
+                                    <input type="radio" class="radio radio-sm" name="clock"
+                                        prop:checked=move || !clock24()
+                                        on:change=move |_| store.set_clock24(false) />
+                                    <span>"12 h"</span>
+                                </label>
+                            </div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Press time for snooze (ms)"</td>
+                        <td class=cell_class><PressSnoozeSlider /></td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Alarm volume"</td>
+                        <td class=cell_class>
+                            <input type="range" class="range range-primary w-full" min="0" max="1" step="0.01"
+                                prop:value=move || store.data.with(|data| data.state.volume.to_string())
+                                on:input=move |ev| {
+                                    if let Ok(value) = input_value(&ev).parse::<f64>() {
+                                        store.set_volume(value);
+                                    }
+                                } />
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Close Task"</td>
+                        <td class=cell_class>
+                            <WheelMenu
+                                options=close_task_options
+                                selected=close_task_selected
+                                on_select=close_task_on_select
+                                button_class="btn-outline"
+                            />
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Clear Settings (Log Out)"</td>
+                        <td class=cell_class>
+                            <button class="btn btn-sm w-full" on:click=move |_| store.open_modal(Modal::ClearSettings)>
+                                "Clear Settings"
+                            </button>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Notification"</td>
+                        <td class=cell_class>
+                            <WheelMenu
+                                options=notification_options
+                                selected=notification_selected
+                                on_select=notification_on_select
+                                button_class="btn-outline"
+                            />
+                        </td>
+                    </tr>
+                    <tr>
+                        <td class=cell_class>"Background sync"</td>
+                        <td class=cell_class>
+                            {move || match web_push_state.get() {
+                                WebPushState::Unknown => view! {
+                                    <span class="text-xs opacity-70">"Checking…"</span>
+                                }.into_any(),
+                                WebPushState::Unsupported => view! {
+                                    <span class="text-xs opacity-70">"Not supported in this browser"</span>
+                                }.into_any(),
+                                WebPushState::Unavailable => view! {
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span class="text-xs opacity-70">"Server push is not configured"</span>
+                                        <button class="btn btn-xs" on:click=move |_| store.enable_web_push()>
+                                            "Retry"
+                                        </button>
+                                    </div>
+                                }.into_any(),
+                                WebPushState::Off => view! {
+                                    <button class="btn btn-sm w-full" on:click=move |_| store.enable_web_push()>
+                                        "Enable"
+                                    </button>
+                                }.into_any(),
+                                WebPushState::Enabling => view! {
+                                    <button class="btn btn-sm w-full" disabled=true>
+                                        "Enabling…"
+                                    </button>
+                                }.into_any(),
+                                WebPushState::On => view! {
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span class="text-sm font-medium">"On"</span>
+                                        <button class="btn btn-sm" on:click=move |_| store.disable_web_push()>
+                                            "Disable"
+                                        </button>
+                                    </div>
+                                }.into_any(),
+                                WebPushState::Error(message) => view! {
+                                    <div class="flex items-center justify-between gap-2">
+                                        <span class="text-xs text-error">{message}</span>
+                                        <button class="btn btn-xs" on:click=move |_| store.enable_web_push()>
+                                            "Retry"
+                                        </button>
+                                    </div>
+                                }.into_any(),
+                            }}
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+            <p class="text-xs opacity-70 mt-3">
+                "Alarms ring only while this tab or installed app is open in your browser. Keep it open or install Untamo and leave it running in the background. Background sync wakes the app shell for remote updates while it is closed."
+            </p>
+        }
+    );
 }
 
 #[component]
@@ -2268,42 +2278,39 @@ fn SaveColorSchemeModal() -> impl IntoView {
             String::new()
         }
     };
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1020;">
-            <div class="modal-box max-w-sm">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| back_to_colors()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Save Color Scheme"</h3>
-                <div class="form-control">
-                    <input class="input input-bordered w-full" type="text" placeholder="Scheme name"
-                        prop:value=move || scheme_name.get()
-                        on:input=move |ev| scheme_name.set(input_value(&ev)) />
-                </div>
-                {move || {
-                    let info = name_info();
-                    if info.is_empty() { None } else {
-                        Some(view! { <p class="text-error text-sm mt-1">{info}</p> })
-                    }
-                }}
-                <div class="modal-action">
-                    <button class="btn btn-outline" on:click=move |_| back_to_colors()>"Cancel"</button>
-                    <button class=move || if name_exists() { "btn btn-error" } else { "btn btn-success" }
-                        disabled=move || !save_valid()
-                        on:click=move |_| {
-                            let name = scheme_name.get().trim().to_owned();
-                            if save_valid() {
-                                store.save_color_scheme(name);
-                                back_to_colors();
-                            }
-                        }>
-                        {move || if name_exists() { "Overwrite" } else { "Save" }}
-                    </button>
-                </div>
+    modal_shell!(
+        z = "1020",
+        box_class = "modal-box max-w-sm",
+        close = back_to_colors,
+        {
+            <h3 class="font-bold text-lg mb-4">"Save Color Scheme"</h3>
+            <div class="form-control">
+                <input class="input input-bordered w-full" type="text" placeholder="Scheme name"
+                    prop:value=move || scheme_name.get()
+                    on:input=move |ev| scheme_name.set(input_value(&ev)) />
             </div>
-            <div class="modal-backdrop" on:click=move |_| back_to_colors()></div>
-        </div>
-    }
+            {move || {
+                let info = name_info();
+                if info.is_empty() { None } else {
+                    Some(view! { <p class="text-error text-sm mt-1">{info}</p> })
+                }
+            }}
+            <div class="modal-action">
+                <button class="btn btn-outline" on:click=move |_| back_to_colors()>"Cancel"</button>
+                <button class=move || if name_exists() { "btn btn-error" } else { "btn btn-success" }
+                    disabled=move || !save_valid()
+                    on:click=move |_| {
+                        let name = scheme_name.get().trim().to_owned();
+                        if save_valid() {
+                            store.save_color_scheme(name);
+                            back_to_colors();
+                        }
+                    }>
+                    {move || if name_exists() { "Overwrite" } else { "Save" }}
+                </button>
+            </div>
+        }
+    );
 }
 
 #[component]
@@ -2318,97 +2325,83 @@ fn ChangeAlarmColorsModal() -> impl IntoView {
         store.close_modal();
         store.open_modal(Modal::Settings);
     };
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1020;">
-            <div class="modal-box max-w-sm">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| cancel()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Color Mode Change"</h3>
-                <p>"Do you want to change the alarm colors?"</p>
-                <div class="form-control mt-3">
-                    <select class="select select-bordered w-full"
-                        on:change=move |ev| selected_scheme.set(select_value(&ev))>
-                        <option value="">"Load Theme"</option>
-                        {move || {
-                            store.data.with(|data| data.state.web_colors.keys().cloned().collect::<Vec<_>>())
-                                .into_iter().map(|name| {
-                                    let value = name.clone();
-                                    view! { <option value=value>{name}</option> }
-                                }).collect_view()
-                        }}
-                    </select>
-                </div>
-                <div class="modal-action flex gap-2">
-                    <button class="btn btn-error" on:click=move |_| cancel()>"Cancel"</button>
-                    <button class="btn btn-primary" on:click=move |_| {
-                        let name = selected_scheme.get();
-                        if !name.is_empty() {
-                            store.load_color_scheme(&name);
-                            apply_and_close();
-                        }
-                    }>"Load"</button>
-                    <button class="btn btn-success" on:click=move |_| {
-                        store.set_default_card_colors();
-                        apply_and_close();
-                    }>"Default"</button>
-                </div>
+    modal_shell!(
+        z = "1020",
+        box_class = "modal-box max-w-sm",
+        close = cancel,
+        {
+            <h3 class="font-bold text-lg mb-4">"Color Mode Change"</h3>
+            <p>"Do you want to change the alarm colors?"</p>
+            <div class="form-control mt-3">
+                <select class="select select-bordered w-full"
+                    on:change=move |ev| selected_scheme.set(select_value(&ev))>
+                    <option value="">"Load Theme"</option>
+                    {move || {
+                        store.data.with(|data| data.state.web_colors.keys().cloned().collect::<Vec<_>>())
+                            .into_iter().map(|name| {
+                                let value = name.clone();
+                                view! { <option value=value>{name}</option> }
+                            }).collect_view()
+                    }}
+                </select>
             </div>
-            <div class="modal-backdrop" on:click=move |_| cancel()></div>
-        </div>
-    }
+            <div class="modal-action flex gap-2">
+                <button class="btn btn-error" on:click=move |_| cancel()>"Cancel"</button>
+                <button class="btn btn-primary" on:click=move |_| {
+                    let name = selected_scheme.get();
+                    if !name.is_empty() {
+                        store.load_color_scheme(&name);
+                        apply_and_close();
+                    }
+                }>"Load"</button>
+                <button class="btn btn-success" on:click=move |_| {
+                    store.set_default_card_colors();
+                    apply_and_close();
+                }>"Default"</button>
+            </div>
+        }
+    );
 }
 
 #[component]
 fn ClearSettingsModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let close = move || store.close_modal();
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
-            <div class="modal-box max-w-sm">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Clear settings and Log Out"</h3>
-                <p>"Are you sure?"</p>
-                <div class="modal-action">
-                    <button class="btn" on:click=move |_| close()>"Cancel"</button>
-                    <button class="btn btn-error" on:click=move |_| store.clear_settings_logout()>"OK"</button>
-                </div>
+    modal_shell!(
+        z = "1010",
+        box_class = "modal-box max-w-sm",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Clear settings and Log Out"</h3>
+            <p>"Are you sure?"</p>
+            <div class="modal-action">
+                <button class="btn" on:click=move |_| close()>"Cancel"</button>
+                <button class="btn btn-error" on:click=move |_| store.clear_settings_logout()>"OK"</button>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+        }
+    );
 }
 
 #[component]
 fn AboutModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let close = move || store.close_modal();
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"About Untamo"</h3>
-                <div class="py-2">
-                    <span>"This project aims to implement a cross device alarm clock with synchronization capabilities."</span>
-                    <a class="btn btn-outline btn-sm mt-4 about-github-link"
-                        href="https://github.com/jiiihpeeh/project-untamo"
-                        target="_blank" rel="noopener noreferrer"
-                        aria-label="Open GitHub repository" title="GitHub Repository">
-                        <LucideIcon icon=Icon::Github size=16 />
-                        <span>"GitHub Repository"</span>
-                    </a>
-                </div>
-                <div class="modal-action">
-                    <button class="btn btn-primary" on:click=move |_| close()>"OK"</button>
-                </div>
-            </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
+    modal_shell!(z = "1000", close = close, {
+        <h3 class="font-bold text-lg mb-4">"About Untamo"</h3>
+        <div class="py-2">
+            <span>"This project aims to implement a cross device alarm clock with synchronization capabilities."</span>
+            <a class="btn btn-outline btn-sm mt-4 about-github-link"
+                href="https://github.com/jiiihpeeh/project-untamo"
+                target="_blank" rel="noopener noreferrer"
+                aria-label="Open GitHub repository" title="GitHub Repository">
+                <LucideIcon icon=Icon::Github size=16 />
+                <span>"GitHub Repository"</span>
+            </a>
         </div>
-    }
+        <div class="modal-action">
+            <button class="btn btn-primary" on:click=move |_| close()>"OK"</button>
+        </div>
+    });
 }
 
 #[component]
@@ -2416,42 +2409,39 @@ fn ServerLocationModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let address = RwSignal::new(store.data.with(|data| data.state.address.clone()));
     let close = move || store.close_modal();
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Set Server Address"</h3>
-                <div class="form-control">
-                    <label class="label"><span class="label-text">"Address"</span></label>
-                    <div class="flex items-center gap-2">
-                        <input class="input input-bordered flex-1" type="text"
-                            prop:value=move || address.get()
-                            on:input=move |ev| address.set(input_value(&ev)) />
-                        <button class="btn btn-neutral" on:click=move |_| {
-                            let url = address.get();
-                            spawn_local(async move {
-                                match WebClient::ping(&url).await {
-                                    Ok(_) => store.toast(ToastKind::Success, "Server Ping", "Server is online"),
-                                    Err(_) => store.toast(ToastKind::Error, "Server Ping", "Server is not responding"),
-                                }
-                            });
-                        }>"Test"</button>
-                    </div>
-                </div>
-                <div class="modal-action">
-                    <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
-                    <button class="btn btn-error btn-sm" on:click=move |_| {
-                        if store.set_address(address.get()) {
-                            close();
-                        }
-                    }>"Apply"</button>
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Set Server Address"</h3>
+            <div class="form-control">
+                <label class="label"><span class="label-text">"Address"</span></label>
+                <div class="flex items-center gap-2">
+                    <input class="input input-bordered flex-1" type="text"
+                        prop:value=move || address.get()
+                        on:input=move |ev| address.set(input_value(&ev)) />
+                    <button class="btn btn-neutral" on:click=move |_| {
+                        let url = address.get();
+                        spawn_local(async move {
+                            match WebClient::ping(&url).await {
+                                Ok(_) => store.toast(ToastKind::Success, "Server Ping", "Server is online"),
+                                Err(_) => store.toast(ToastKind::Error, "Server Ping", "Server is not responding"),
+                            }
+                        });
+                    }>"Test"</button>
                 </div>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <div class="modal-action">
+                <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
+                <button class="btn btn-error btn-sm" on:click=move |_| {
+                    if store.set_address(address.get()) {
+                        close();
+                    }
+                }>"Apply"</button>
+            </div>
+        }
+    );
 }
 
 #[component]
@@ -2558,27 +2548,24 @@ fn AdminLoginModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let password = RwSignal::new(String::new());
     let close = move || store.close_modal();
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box max-w-sm">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-semibold text-lg mb-4">"Request admin rights?"</h3>
-                <div class="form-control">
-                    <label class="label"><span class="label-text">"Password"</span></label>
-                    <input class="input input-bordered w-full" type="password"
-                        prop:value=move || password.get()
-                        on:input=move |ev| password.set(input_value(&ev)) />
-                </div>
-                <div class="modal-action">
-                    <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
-                    <button class="btn btn-error btn-sm" on:click=move |_| store.admin_login(password.get())>"Apply"</button>
-                </div>
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box max-w-sm",
+        close = close,
+        {
+            <h3 class="font-semibold text-lg mb-4">"Request admin rights?"</h3>
+            <div class="form-control">
+                <label class="label"><span class="label-text">"Password"</span></label>
+                <input class="input input-bordered w-full" type="password"
+                    prop:value=move || password.get()
+                    on:input=move |ev| password.set(input_value(&ev)) />
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <div class="modal-action">
+                <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
+                <button class="btn btn-error btn-sm" on:click=move |_| store.admin_login(password.get())>"Apply"</button>
+            </div>
+        }
+    );
 }
 
 #[component]
@@ -2637,24 +2624,21 @@ fn AdminPopModal() -> impl IntoView {
             }
         })
     };
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box max-w-xs">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-2 text-center">"Admin Info"</h3>
-                <div class="text-center mb-4">
-                    <div class="text-sm opacity-70">"Session time left"</div>
-                    <div class="text-error font-bold text-lg">{remaining}</div>
-                </div>
-                <div class="flex justify-center">
-                    <button class="btn btn-sm" on:click=move |_| store.admin_end_session()>"End Admin Session"</button>
-                </div>
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box max-w-xs",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-2 text-center">"Admin Info"</h3>
+            <div class="text-center mb-4">
+                <div class="text-sm opacity-70">"Session time left"</div>
+                <div class="text-error font-bold text-lg">{remaining}</div>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <div class="flex justify-center">
+                <button class="btn btn-sm" on:click=move |_| store.admin_end_session()>"End Admin Session"</button>
+            </div>
+        }
+    );
 }
 
 #[component]
@@ -2667,37 +2651,34 @@ fn UserMenuModal() -> impl IntoView {
             .data
             .with(|data| data.session_status == SessionStatus::Valid)
     };
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box max-w-xs">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box max-w-xs",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"User Actions"</h3>
+            <div class="flex flex-col gap-2">
+                <button class="btn btn-block" disabled=move || !valid()
+                    on:click=move |_| store.open_modal(Modal::Profile)>"Edit Profile"</button>
+                {move || if admin() {
+                    Some(view! {
+                        <button class="btn btn-block btn-error" disabled=move || !valid()
+                            on:click=move |_| store.open_modal(Modal::AdminLogin)>
+                            "Admin Log In"
+                        </button>
+                    })
+                } else { None }}
+                <button id="logout-button" class="btn btn-block btn-error btn-outline" on:click=move |_| store.logout()>
+                    "Log Out"
                 </button>
-                <h3 class="font-bold text-lg mb-4">"User Actions"</h3>
-                <div class="flex flex-col gap-2">
-                    <button class="btn btn-block" disabled=move || !valid()
-                        on:click=move |_| store.open_modal(Modal::Profile)>"Edit Profile"</button>
-                    {move || if admin() {
-                        Some(view! {
-                            <button class="btn btn-block btn-error" disabled=move || !valid()
-                                on:click=move |_| store.open_modal(Modal::AdminLogin)>
-                                "Admin Log In"
-                            </button>
-                        })
-                    } else { None }}
-                    <button id="logout-button" class="btn btn-block btn-error btn-outline" on:click=move |_| store.logout()>
-                        "Log Out"
-                    </button>
-                    <button class="btn btn-block" on:click=move |_| {
-                        store.force_update();
-                        close();
-                    }>"Check & Refresh Session"</button>
-                    <button class="btn btn-block" on:click=move |_| store.open_modal(Modal::About)>"About Untamo"</button>
-                </div>
+                <button class="btn btn-block" on:click=move |_| {
+                    store.force_update();
+                    close();
+                }>"Check & Refresh Session"</button>
+                <button class="btn btn-block" on:click=move |_| store.open_modal(Modal::About)>"About Untamo"</button>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+        }
+    );
 }
 
 #[component]
@@ -2705,34 +2686,31 @@ fn ForgotPasswordModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let email = RwSignal::new(String::new());
     let close = move || store.close_modal();
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Reset Password"</h3>
-                <div class="py-2">
-                    <span>"Enter your email address to reset your password."</span>
-                    <div class="form-control mt-2">
-                        <input class="input input-bordered w-full" type="text"
-                            prop:value=move || email.get()
-                            on:input=move |ev| email.set(input_value(&ev)) />
-                    </div>
-                </div>
-                <div class="modal-action">
-                    <button class="btn btn-primary" on:click=move |_| close()>"Cancel"</button>
-                    <div class="flex-1"></div>
-                    <button class="btn btn-success" on:click=move |_| {
-                        let email = email.get();
-                        close();
-                        store.forgot_password(email);
-                    }>"Reset"</button>
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Reset Password"</h3>
+            <div class="py-2">
+                <span>"Enter your email address to reset your password."</span>
+                <div class="form-control mt-2">
+                    <input class="input input-bordered w-full" type="text"
+                        prop:value=move || email.get()
+                        on:input=move |ev| email.set(input_value(&ev)) />
                 </div>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <div class="modal-action">
+                <button class="btn btn-primary" on:click=move |_| close()>"Cancel"</button>
+                <div class="flex-1"></div>
+                <button class="btn btn-success" on:click=move |_| {
+                    let email = email.get();
+                    close();
+                    store.forgot_password(email);
+                }>"Reset"</button>
+            </div>
+        }
+    );
 }
 
 #[component]
@@ -2740,34 +2718,31 @@ fn ResendActivationModal() -> impl IntoView {
     let store = expect_context::<Store>();
     let email = RwSignal::new(String::new());
     let close = move || store.close_modal();
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Resend Activation"</h3>
-                <div class="py-2">
-                    <span>"Enter your email address to send a new activation code."</span>
-                    <div class="form-control mt-2">
-                        <input class="input input-bordered w-full" type="text"
-                            prop:value=move || email.get()
-                            on:input=move |ev| email.set(input_value(&ev)) />
-                    </div>
-                </div>
-                <div class="modal-action">
-                    <button class="btn btn-primary" on:click=move |_| close()>"Cancel"</button>
-                    <div class="flex-1"></div>
-                    <button class="btn btn-success" on:click=move |_| {
-                        let email = email.get();
-                        close();
-                        store.resend_activation(email);
-                    }>"Send"</button>
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Resend Activation"</h3>
+            <div class="py-2">
+                <span>"Enter your email address to send a new activation code."</span>
+                <div class="form-control mt-2">
+                    <input class="input input-bordered w-full" type="text"
+                        prop:value=move || email.get()
+                        on:input=move |ev| email.set(input_value(&ev)) />
                 </div>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <div class="modal-action">
+                <button class="btn btn-primary" on:click=move |_| close()>"Cancel"</button>
+                <div class="flex-1"></div>
+                <button class="btn btn-success" on:click=move |_| {
+                    let email = email.get();
+                    close();
+                    store.resend_activation(email);
+                }>"Send"</button>
+            </div>
+        }
+    );
 }
 
 thread_local! {
@@ -3006,60 +2981,57 @@ fn QrLoginModal() -> impl IntoView {
         });
     };
 
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1000;">
-            <div class="modal-box max-w-sm">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
+    modal_shell!(
+        z = "1000",
+        box_class = "modal-box max-w-sm",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Scan QR code"</h3>
+            <div class="py-2">
+                <video id="qrScanReader" class="w-full" autoplay=true playsinline=true></video>
+            </div>
+            {move || {
+                let error = camera_error.get();
+                if error.is_empty() {
+                    None
+                } else {
+                    Some(view! { <p class="text-sm text-warning mb-2">{error}</p> })
+                }
+            }}
+            <div class="modal-action">
+                <button class="btn btn-primary" disabled=move || scanning.get() on:click=move |_| start_scan()>
+                    {move || if scanning.get() { "Camera Active" } else { "Activate Camera" }}
                 </button>
-                <h3 class="font-bold text-lg mb-4">"Scan QR code"</h3>
-                <div class="py-2">
-                    <video id="qrScanReader" class="w-full" autoplay=true playsinline=true></video>
-                </div>
-                {move || {
-                    let error = camera_error.get();
-                    if error.is_empty() {
-                        None
-                    } else {
-                        Some(view! { <p class="text-sm text-warning mb-2">{error}</p> })
-                    }
-                }}
-                <div class="modal-action">
-                    <button class="btn btn-primary" disabled=move || scanning.get() on:click=move |_| start_scan()>
-                        {move || if scanning.get() { "Camera Active" } else { "Activate Camera" }}
-                    </button>
-                </div>
+            </div>
+            {move || {
+                if cfg!(debug_assertions) {
+                    Some(view! {
+                        <>
+                        <div class="divider my-2"></div>
+                        <p class="text-sm opacity-70 mb-1">"Or enter the QR token / payload manually:"</p>
+                        <input class="input input-bordered w-full" type="text"
+                            prop:value=move || payload.get()
+                            on:input=move |ev| payload.set(input_value(&ev)) />
+                        </>
+                    })
+                } else {
+                    None
+                }
+            }}
+            <div class="modal-action">
+                <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
                 {move || {
                     if cfg!(debug_assertions) {
                         Some(view! {
-                            <>
-                            <div class="divider my-2"></div>
-                            <p class="text-sm opacity-70 mb-1">"Or enter the QR token / payload manually:"</p>
-                            <input class="input input-bordered w-full" type="text"
-                                prop:value=move || payload.get()
-                                on:input=move |ev| payload.set(input_value(&ev)) />
-                            </>
+                            <button class="btn btn-success btn-sm" on:click=move |_| submit_qr.run(payload.get())>"Log In"</button>
                         })
                     } else {
                         None
                     }
                 }}
-                <div class="modal-action">
-                    <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
-                    {move || {
-                        if cfg!(debug_assertions) {
-                            Some(view! {
-                                <button class="btn btn-success btn-sm" on:click=move |_| submit_qr.run(payload.get())>"Log In"</button>
-                            })
-                        } else {
-                            None
-                        }
-                    }}
-                </div>
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+        }
+    );
 }
 
 #[component]
@@ -3110,39 +3082,36 @@ fn QrPairingModal() -> impl IntoView {
         });
     });
 
-    view! {
-        <div class="modal modal-open" role="dialog" aria-modal="true" style="z-index: 1010;">
-            <div class="modal-box max-w-sm">
-                <button class="btn btn-sm btn-circle btn-ghost absolute right-2 top-2" aria-label="Close" title="Close" on:click=move |_| close()>
-                    <LucideIcon icon=Icon::Close size=16 />
-                </button>
-                <h3 class="font-bold text-lg mb-4">"Scan QR code"</h3>
-                <div class="flex justify-center pb-4">
-                    {move || {
-                        let image = qr_image.get();
-                        if image.is_empty() {
-                            None
-                        } else {
-                            Some(view! {
-                                <img src=image alt="Pairing QR code" width="228" height="228"
-                                    style="background: white; border-radius: 6px;" />
-                            })
-                        }
-                    }}
-                </div>
-                <p class="text-sm opacity-70 mb-2">"Scan or copy this pairing payload:"</p>
-                <textarea class="textarea textarea-bordered w-full" readonly rows="4"
-                    prop:value=move || payload.get()></textarea>
-                <div class="modal-action">
-                    <button class="btn btn-sm" on:click=move |_| refresh.run(())>
-                        <LucideIcon icon=Icon::RefreshCw size=14 />
-                        "Refresh"
-                    </button>
-                </div>
+    modal_shell!(
+        z = "1010",
+        box_class = "modal-box max-w-sm",
+        close = close,
+        {
+            <h3 class="font-bold text-lg mb-4">"Scan QR code"</h3>
+            <div class="flex justify-center pb-4">
+                {move || {
+                    let image = qr_image.get();
+                    if image.is_empty() {
+                        None
+                    } else {
+                        Some(view! {
+                            <img src=image alt="Pairing QR code" width="228" height="228"
+                                style="background: white; border-radius: 6px;" />
+                        })
+                    }
+                }}
             </div>
-            <div class="modal-backdrop" on:click=move |_| close()></div>
-        </div>
-    }
+            <p class="text-sm opacity-70 mb-2">"Scan or copy this pairing payload:"</p>
+            <textarea class="textarea textarea-bordered w-full" readonly rows="4"
+                prop:value=move || payload.get()></textarea>
+            <div class="modal-action">
+                <button class="btn btn-sm" on:click=move |_| refresh.run(())>
+                    <LucideIcon icon=Icon::RefreshCw size=14 />
+                    "Refresh"
+                </button>
+            </div>
+        }
+    );
 }
 
 #[component]

@@ -721,6 +721,24 @@ fn sync_metrics(state_path: &Path) -> SyncStateMetrics {
     sync_metrics_for_state(&state, chrono::Local::now().timestamp_millis())
 }
 
+macro_rules! log_sync_result {
+    ($trigger:expr, $outcome:expr, $duration_ms:expr, $metrics:expr $(, $field:ident = $value:expr)* $(,)?) => {{
+        let metrics = &$metrics;
+        tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_result",
+            trigger = $trigger,
+            outcome = $outcome,
+            duration_ms = $duration_ms,
+            $($field = $value,)*
+            pending_offline = metrics.pending_offline,
+            oldest_pending_age_ms = metrics.oldest_pending_age_ms,
+            last_sync_age_ms = metrics.last_sync_age_ms.unwrap_or(-1),
+            "sync result"
+        );
+    }};
+}
+
 pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
     let started = Instant::now();
     let attempt_metrics = sync_metrics(state_path);
@@ -747,40 +765,22 @@ pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
     let duration_ms = started.elapsed().as_millis() as u64;
     let result_metrics = sync_metrics(state_path);
     match &outcome {
-        SyncOutcome::Updated { web_colors_updated } => tracing::info!(
-            target: "untamo_reliability",
-            event = "sync_result",
-            trigger = "push",
-            outcome = "updated",
+        SyncOutcome::Updated { web_colors_updated } => log_sync_result!(
+            "push",
+            "updated",
             duration_ms,
-            web_colors_updated,
-            pending_offline = result_metrics.pending_offline,
-            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
-            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
-            "sync result"
+            result_metrics,
+            web_colors_updated = web_colors_updated
         ),
-        SyncOutcome::Unauthorized => tracing::info!(
-            target: "untamo_reliability",
-            event = "sync_result",
-            trigger = "push",
-            outcome = "unauthorized",
+        SyncOutcome::Unauthorized => {
+            log_sync_result!("push", "unauthorized", duration_ms, result_metrics)
+        }
+        SyncOutcome::Error { retryable, .. } => log_sync_result!(
+            "push",
+            "error",
             duration_ms,
-            pending_offline = result_metrics.pending_offline,
-            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
-            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
-            "sync result"
-        ),
-        SyncOutcome::Error { retryable, .. } => tracing::info!(
-            target: "untamo_reliability",
-            event = "sync_result",
-            trigger = "push",
-            outcome = "error",
-            retryable,
-            duration_ms,
-            pending_offline = result_metrics.pending_offline,
-            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
-            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
-            "sync result"
+            result_metrics,
+            retryable = retryable
         ),
     }
     outcome
@@ -821,53 +821,27 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
             web_colors_updated,
             flushed,
             pending,
-        } => tracing::info!(
-            target: "untamo_reliability",
-            event = "sync_result",
-            trigger = "baseline",
-            outcome = "updated",
+        } => log_sync_result!(
+            "baseline",
+            "updated",
             duration_ms,
-            web_colors_updated,
-            flushed,
-            pending,
-            pending_offline = result_metrics.pending_offline,
-            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
-            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
-            "sync result"
+            result_metrics,
+            web_colors_updated = web_colors_updated,
+            flushed = flushed,
+            pending = pending
         ),
-        BaselineSyncOutcome::NoSession => tracing::info!(
-            target: "untamo_reliability",
-            event = "sync_result",
-            trigger = "baseline",
-            outcome = "no_session",
+        BaselineSyncOutcome::NoSession => {
+            log_sync_result!("baseline", "no_session", duration_ms, result_metrics)
+        }
+        BaselineSyncOutcome::Unauthorized => {
+            log_sync_result!("baseline", "unauthorized", duration_ms, result_metrics)
+        }
+        BaselineSyncOutcome::Error { retryable, .. } => log_sync_result!(
+            "baseline",
+            "error",
             duration_ms,
-            pending_offline = result_metrics.pending_offline,
-            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
-            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
-            "sync result"
-        ),
-        BaselineSyncOutcome::Unauthorized => tracing::info!(
-            target: "untamo_reliability",
-            event = "sync_result",
-            trigger = "baseline",
-            outcome = "unauthorized",
-            duration_ms,
-            pending_offline = result_metrics.pending_offline,
-            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
-            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
-            "sync result"
-        ),
-        BaselineSyncOutcome::Error { retryable, .. } => tracing::info!(
-            target: "untamo_reliability",
-            event = "sync_result",
-            trigger = "baseline",
-            outcome = "error",
-            retryable,
-            duration_ms,
-            pending_offline = result_metrics.pending_offline,
-            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
-            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
-            "sync result"
+            result_metrics,
+            retryable = retryable
         ),
     }
     outcome

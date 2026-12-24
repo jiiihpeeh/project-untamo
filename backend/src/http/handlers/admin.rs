@@ -3,9 +3,9 @@ use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::macros::{parse_body_or_400, require_admin, require_owner, require_session};
 use crate::http::auth::{delete_admin_for_user, delete_user_sessions_with_ws};
-use crate::http::middleware::{admin_context, session_context};
-use crate::http::response::{data, message, parse_body};
+use crate::http::response::{data, message};
 use crate::models::{Admin, Device, User};
 use crate::services::push::PushService;
 use crate::services::reliability;
@@ -41,16 +41,12 @@ pub struct IdParam {
 }
 
 pub async fn login(request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
     if !context.user.admin {
         return message(401, "Unauthorized");
     }
 
-    let Ok(body) = parse_body::<AdminLogIn>(&request) else {
-        return message(400, "Bad request");
-    };
+    let body = parse_body_or_400!(AdminLogIn, &request);
     if !verify_password(&body.password, context.user.password.as_str()).await {
         return message(401, "Wrong password or failed to hash password");
     }
@@ -88,9 +84,7 @@ pub async fn login(request: Request) -> Response {
 }
 
 pub async fn get_users(request: Request) -> Response {
-    if admin_context(&request).is_none() {
-        return message(401, "Unauthorized");
-    }
+    require_admin!(&request);
 
     match User::query().get().await {
         Ok(users) => data(users.iter().map(User::to_out).collect::<Vec<_>>()),
@@ -107,16 +101,9 @@ pub async fn edit_user_state(
     Params(param): Params<IdParam>,
     request: Request,
 ) -> Response {
-    let Some(context) = admin_context(&request) else {
-        return message(401, "Unauthorized");
-    };
-    if !context.user.owner {
-        return message(401, "Unauthorized");
-    }
+    require_owner!(&request);
 
-    let Ok(body) = parse_body::<AdminRequest>(&request) else {
-        return message(400, "Bad request");
-    };
+    let body = parse_body_or_400!(AdminRequest, &request);
 
     let target = match User::query().filter(User::id.eq(&param.id)).first().await {
         Ok(Some(user)) => user,
@@ -169,12 +156,7 @@ pub async fn edit_user_state(
 }
 
 pub async fn remove_user(ws_hub: Inject<WsHub>, Params(param): Params<IdParam>, request: Request) -> Response {
-    let Some(context) = admin_context(&request) else {
-        return message(401, "Unauthorized");
-    };
-    if !context.user.owner {
-        return message(401, "Unauthorized");
-    }
+    require_owner!(&request);
 
     let target = match User::query().filter(User::id.eq(&param.id)).first().await {
         Ok(Some(user)) => user,
@@ -236,12 +218,7 @@ async fn current_owner_settings(settings: &Settings) -> OwnerSettings {
 }
 
 pub async fn get_owner_settings(settings: Inject<Settings>, request: Request) -> Response {
-    let Some(context) = admin_context(&request) else {
-        return message(401, "Unauthorized");
-    };
-    if !context.user.owner {
-        return message(401, "Unauthorized");
-    }
+    require_owner!(&request);
 
     let mut snapshot = current_owner_settings(&settings).await;
     snapshot.password.clear();
@@ -249,22 +226,12 @@ pub async fn get_owner_settings(settings: Inject<Settings>, request: Request) ->
 }
 
 pub async fn reliability_status(request: Request) -> Response {
-    let Some(context) = admin_context(&request) else {
-        return message(401, "Unauthorized");
-    };
-    if !context.user.owner {
-        return message(401, "Unauthorized");
-    }
+    require_owner!(&request);
     data(reliability::snapshot())
 }
 
 pub async fn push_status(push: Inject<PushService>, request: Request) -> Response {
-    let Some(context) = admin_context(&request) else {
-        return message(401, "Unauthorized");
-    };
-    if !context.user.owner {
-        return message(401, "Unauthorized");
-    }
+    require_owner!(&request);
 
     match push.status().await {
         Ok(status) => data(status),
@@ -276,16 +243,9 @@ pub async fn push_status(push: Inject<PushService>, request: Request) -> Respons
 }
 
 pub async fn set_owner_settings(settings: Inject<Settings>, request: Request) -> Response {
-    let Some(context) = admin_context(&request) else {
-        return message(401, "Unauthorized");
-    };
-    if !context.user.owner {
-        return message(401, "Unauthorized");
-    }
+    require_owner!(&request);
 
-    let Ok(mut next) = parse_body::<OwnerSettings>(&request) else {
-        return message(400, "Bad request");
-    };
+    let mut next = parse_body_or_400!(OwnerSettings, &request);
     next.owner_id = next.owner_id.trim().to_owned();
     next.email = next.email.trim().to_owned();
     next.email_identity = next.email_identity.trim().to_owned();

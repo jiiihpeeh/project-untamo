@@ -4,8 +4,8 @@ use laravel::db;
 use laravel::prelude::*;
 use serde::Deserialize;
 
-use crate::http::middleware::session_context;
-use crate::http::response::{data, message, ok_message, parse_body};
+use super::macros::{parse_body_or_400, require_session};
+use crate::http::response::{data, message, ok_message};
 use crate::models::{Timer, TimerOut};
 use crate::services::push::PushService;
 use crate::services::reliability;
@@ -63,9 +63,7 @@ fn normalize_timer(mut timer: TimerOut, now: i64) -> TimerOut {
 }
 
 pub async fn index(request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     match Timer::query()
         .filter(Timer::user.eq(&context.session.user_id))
@@ -81,13 +79,9 @@ pub async fn index(request: Request) -> Response {
 }
 
 pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
-    let Ok(timer_in) = parse_body::<TimerOut>(&request) else {
-        return message(400, "Bad request");
-    };
+    let timer_in = parse_body_or_400!(TimerOut, &request);
 
     let now = now_ms();
     let timer_in = normalize_timer(timer_in, now);
@@ -128,13 +122,9 @@ pub async fn update(
     Params(param): Params<IdParam>,
     request: Request,
 ) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
-    let Ok(timer_in) = parse_body::<TimerOut>(&request) else {
-        return message(400, "Bad request");
-    };
+    let timer_in = parse_body_or_400!(TimerOut, &request);
     if param.id != timer_in.id || param.id.is_empty() {
         return message(400, "Bad request");
     }
@@ -181,9 +171,7 @@ pub async fn destroy(
     Params(param): Params<IdParam>,
     request: Request,
 ) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     let timer_id = param.id;
     let user_id = context.session.user_id.clone();
@@ -211,9 +199,7 @@ pub async fn destroy(
 }
 
 pub async fn export_stopwatch_xlsx(request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     let timers = match Timer::query()
         .filter(Timer::user.eq(&context.session.user_id))

@@ -3,8 +3,8 @@ use laravel::model::create;
 use laravel::prelude::*;
 use serde::Deserialize;
 
-use crate::http::middleware::session_context;
-use crate::http::response::{data, message, ok_message, parse_body};
+use super::macros::{parse_body_or_400, require_session};
+use crate::http::response::{data, message, ok_message};
 use crate::models::{Device, DevicePayload};
 use crate::services::push::PushService;
 use crate::services::reliability;
@@ -17,9 +17,7 @@ pub struct IdParam {
 }
 
 pub async fn index(request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     match Device::query()
         .filter(Device::user.eq(&context.session.user_id))
@@ -35,13 +33,9 @@ pub async fn index(request: Request) -> Response {
 }
 
 pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
-    let Ok(payload) = parse_body::<DevicePayload>(&request) else {
-        return message(400, "Bad request");
-    };
+    let payload = parse_body_or_400!(DevicePayload, &request);
     let device_name = payload.device_name.trim().to_owned();
     if device_name.is_empty() {
         return message(400, "Bad request");
@@ -96,13 +90,9 @@ pub async fn update(
     Params(param): Params<IdParam>,
     request: Request,
 ) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
-    let Ok(payload) = parse_body::<DevicePayload>(&request) else {
-        return message(400, "Bad request");
-    };
+    let payload = parse_body_or_400!(DevicePayload, &request);
     if param.id != payload.id {
         return message(400, "Bad request");
     }
@@ -172,9 +162,7 @@ pub async fn destroy(
     Params(param): Params<IdParam>,
     request: Request,
 ) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     let device_id = param.id;
     let user_id = context.session.user_id.clone();

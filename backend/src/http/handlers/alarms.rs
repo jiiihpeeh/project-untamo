@@ -2,8 +2,8 @@ use laravel::db;
 use laravel::prelude::*;
 use serde::Deserialize;
 
-use crate::http::middleware::session_context;
-use crate::http::response::{data, message, ok_message, parse_body};
+use super::macros::{parse_body_or_400, require_session};
+use crate::http::response::{data, message, ok_message};
 use crate::models::{Alarm, AlarmOut};
 use crate::services::push::PushService;
 use crate::services::reliability;
@@ -17,9 +17,7 @@ pub struct IdParam {
 }
 
 pub async fn index(request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
 
     match Alarm::query()
         .filter(Alarm::user.eq(&context.session.user_id))
@@ -35,15 +33,13 @@ pub async fn index(request: Request) -> Response {
 }
 
 pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
+    let context = require_session!(&request, {
         reliability::record_alarm_create_failure();
-        return message(401, "Unauthorized");
-    };
+    });
 
-    let Ok(mut alarm_in) = parse_body::<AlarmOut>(&request) else {
+    let mut alarm_in = parse_body_or_400!(AlarmOut, &request, {
         reliability::record_alarm_create_failure();
-        return message(400, "Bad request");
-    };
+    });
     alarm_in.label = alarm_in.label.trim().to_owned();
     let requested_id = alarm_in.id.trim().to_owned();
     let client_id = if requested_id.is_empty() {
@@ -121,15 +117,13 @@ pub async fn update(
     Params(param): Params<IdParam>,
     request: Request,
 ) -> Response {
-    let Some(context) = session_context(&request) else {
+    let context = require_session!(&request, {
         reliability::record_alarm_update_failure();
-        return message(401, "Unauthorized");
-    };
+    });
 
-    let Ok(mut alarm_in) = parse_body::<AlarmOut>(&request) else {
+    let mut alarm_in = parse_body_or_400!(AlarmOut, &request, {
         reliability::record_alarm_update_failure();
-        return message(400, "Bad request");
-    };
+    });
     alarm_in.label = alarm_in.label.trim().to_owned();
     if param.id != alarm_in.id {
         reliability::record_alarm_update_failure();
@@ -191,10 +185,9 @@ pub async fn destroy(
     Params(param): Params<IdParam>,
     request: Request,
 ) -> Response {
-    let Some(context) = session_context(&request) else {
+    let context = require_session!(&request, {
         reliability::record_alarm_delete_failure();
-        return message(401, "Unauthorized");
-    };
+    });
 
     let alarm_id = param.id;
     let user_id = context.session.user_id.clone();

@@ -2,8 +2,9 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::macros::{parse_body_or_400, require_session};
 use crate::http::middleware::session_context;
-use crate::http::response::{data, message, ok_message, parse_body};
+use crate::http::response::{data, message, ok_message};
 use crate::services::push::{PushService, upsert_subscription, validate_web_push_endpoint};
 
 #[derive(Debug, Serialize)]
@@ -65,15 +66,11 @@ pub async fn get_config(push: Inject<PushService>, request: Request) -> Response
 }
 
 pub async fn subscribe(push: Inject<PushService>, request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
     let Some(config) = push.config() else {
         return message(503, "Push is not configured");
     };
-    let Ok(body) = parse_body::<PushSubscriptionRequest>(&request) else {
-        return message(400, "Bad request");
-    };
+    let body = parse_body_or_400!(PushSubscriptionRequest, &request);
     let valid = match (body.provider.as_str(), body.transport.as_str()) {
         ("autopush", "fcm") => {
             config.validate_subscription_endpoint(&body.endpoint)
@@ -112,9 +109,7 @@ pub async fn subscribe(push: Inject<PushService>, request: Request) -> Response 
 }
 
 pub async fn unsubscribe(request: Request) -> Response {
-    let Some(context) = session_context(&request) else {
-        return message(401, "Unauthorized");
-    };
+    let context = require_session!(&request);
     match crate::services::push::delete_session_subscriptions(&context.session.id).await {
         Ok(()) => ok_message("Push subscription removed"),
         Err(error) => {

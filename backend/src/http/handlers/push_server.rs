@@ -8,7 +8,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::http::response::{data, message, parse_body};
+use super::macros::parse_body_or_400;
+use crate::http::response::{data, message};
 use crate::models::{PushBridgeChannel, PushBridgeUser};
 use crate::services::push::{PushService, delete_bridge_user};
 use crate::support::{constant_time_eq, now_ms};
@@ -126,9 +127,7 @@ pub async fn register(push: Inject<PushService>, Params(param): Params<AppIdPara
     if param.app_id != runtime.app_id {
         return message(404, "Not found");
     }
-    let Ok(body) = parse_body::<BridgeRegistrationRequest>(&request) else {
-        return message(400, "Bad request");
-    };
+    let body = parse_body_or_400!(BridgeRegistrationRequest, &request);
     if !valid_fcm_token(body.token.trim()) {
         return message(400, "Invalid FCM token");
     }
@@ -210,9 +209,7 @@ pub async fn update_token(push: Inject<PushService>, Params(param): Params<UaidP
         Ok(user) => user,
         Err(response) => return response,
     };
-    let Ok(body) = parse_body::<BridgeTokenUpdateRequest>(&request) else {
-        return message(400, "Bad request");
-    };
+    let body = parse_body_or_400!(BridgeTokenUpdateRequest, &request);
     if !valid_fcm_token(body.token.trim()) {
         return message(400, "Invalid FCM token");
     }
