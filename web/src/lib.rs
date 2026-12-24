@@ -1,5 +1,6 @@
 mod api;
 mod clock;
+mod components;
 mod emoji;
 mod icons;
 mod modals;
