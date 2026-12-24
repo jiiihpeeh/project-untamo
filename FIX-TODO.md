@@ -473,9 +473,20 @@ logs, or CI run).
   `/admin/`/API paths absent from shell cache, offline app-shell reload works).
   Passed against a seeded backend in both default CBOR and forced-JSON modes.
 - [x] Docs: QR debug-only manual entry, `UNTAMO_SERVER_URL` and trusted proxy
-  docs, test counts (`core` 85+8, backend 24 unit + 25 integration incl.
+  docs, test counts (`core` 85+8, backend 24 unit + 26 integration incl.
   edit-user rate-limit, native 142, web 6), sync contract cleanup, and release
   bundle sizes refreshed.
+- [x] Backend negative authorization tests: `/api/is-session-valid` requires a
+  valid session; non-admin sessions cannot use valid admin tokens; non-owner
+  admins are rejected on owner routes; owner account PUT/DELETE is rejected for
+  non-owner admins; admin token is rejected immediately after demotion; QR login
+  rejects expired, deleted-user, and inactive-user tokens; activation endpoints
+  reject expired sessions even with valid captcha/codes. Tests:
+  `protected_routes_require_a_valid_session`,
+  `sessions_rotate_expire_and_revoke_cleanly`,
+  `admin_and_owner_authorization_boundaries`,
+  `qr_login_rejects_expired_deleted_and_inactive_sessions`, and extended
+  `activation_requires_server_side_captcha_and_activates_the_user`.
 
 ### Still open after this pass
 

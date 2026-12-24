@@ -253,7 +253,11 @@ storage is a good start, not a security review.
     encryption is unavailable.
   In progress: session expiry/rotation/logout, cross-user ownership, QR-log
   redaction, admin-login throttling, WebSocket session revalidation, and
-  constant-time push bridge secret checks are covered. Rate-limit hardenings:
+  constant-time push bridge secret checks are covered. Negative authorization
+  tests now cover `/api/is-session-valid`, non-admin sessions with valid admin
+  tokens, non-owner admins on owner routes and owner account PUT/DELETE, admin
+  token rejection after demotion, QR expiry/deleted/inactive users, and expired
+  sessions on activation endpoints. Rate-limit hardenings:
   auth/activation/reset/QR/push-bridge routes now use distinct throttle buckets,
   and negative tests assert 429 enforcement for login, registration, password
   reset, activation, resend activation, QR login, and push bridge registration.
@@ -265,7 +269,7 @@ storage is a good start, not a security review.
   Residual risks are tracked in
   [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md).
 - [x] Re-test fixes and record the reviewed commit/version.
-  Backend suite (24 `untamo`, 9 push, 4 CBOR, 3 compression, 24 unit tests, plus
+  Backend suite (26 `untamo`, 9 push, 4 CBOR, 3 compression, 24 unit tests, plus
   edit-user rate-limit coverage) and clippy pass; re-test physical-device
   Keystore path during Android validation.
 

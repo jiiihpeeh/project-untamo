@@ -249,6 +249,11 @@ async fn protected_routes_require_a_valid_session(app: Application) {
         .header("token", "not-a-token")
         .await
         .assert_unauthorized();
+    app.get("/api/is-session-valid").await.assert_unauthorized();
+    app.get("/api/is-session-valid")
+        .header("token", "not-a-token")
+        .await
+        .assert_unauthorized();
 }
 
 #[laravel::test]
@@ -280,6 +285,10 @@ async fn sessions_rotate_expire_and_revoke_cleanly(app: Application) -> laravel:
         .update()
         .await?;
     app.get("/api/user")
+        .header("token", &token2)
+        .await
+        .assert_unauthorized();
+    app.get("/api/is-session-valid")
         .header("token", &token2)
         .await
         .assert_unauthorized();
@@ -754,6 +763,30 @@ async fn activation_requires_server_side_captcha_and_activates_the_user(app: App
     // challenge for this session using the app's CaptchaStore.
     let store = app.resolve::<app::services::captcha_store::CaptchaStore>().await;
     store.insert(token.clone(), "24680".to_owned());
+
+    // Expired sessions cannot request captchas or submit activation even with a
+    // valid captcha challenge and activation code.
+    let expired_token = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db::query!("UPDATE sessions SET Time = 0 WHERE Token = {expired_token}")
+        .update()
+        .await?;
+    store.insert(expired_token.clone(), "13579".to_owned());
+    app.get("/api/activation-captcha")
+        .header("token", &expired_token)
+        .await
+        .assert_unauthorized();
+    app.post("/api/activate-account")
+        .header("token", &expired_token)
+        .json(json!({ "verification": activate, "captcha": "13579", "accepted": true }))
+        .await
+        .assert_unauthorized();
 
     app.post("/api/activate-account")
         .header("token", &token)
@@ -1683,5 +1716,212 @@ async fn password_change_invalidates_outstanding_reset_token(app: Application) -
         .json(json!({ "email": email, "password": next_password }))
         .await
         .assert_ok();
+    Ok(())
+}
+
+#[laravel::test]
+async fn admin_and_owner_authorization_boundaries(app: Application) -> laravel::Result<()> {
+    let owner_email = "boundary-owner@example.com";
+    let member_email = "boundary-member@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": owner_email, "password": password, "firstName": "Owner", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    app.post("/register")
+        .json(json!({ "email": member_email, "password": password, "firstName": "Member", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    db::query!("UPDATE users SET Active = 1 WHERE Email = {member_email}")
+        .update()
+        .await?;
+
+    let owner_token = app
+        .post("/login")
+        .json(json!({ "email": owner_email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let member_token = app
+        .post("/login")
+        .json(json!({ "email": member_email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let owner_admin = app
+        .post("/api/admin")
+        .header("token", &owner_token)
+        .json(json!({ "password": password }))
+        .await
+        .json()["adminToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Non-admin session cannot use a valid admin elevation token.
+    app.get("/admin/users")
+        .header("token", &member_token)
+        .header("adminToken", &owner_admin)
+        .await
+        .assert_unauthorized();
+    app.get("/admin/owner-settings")
+        .header("token", &member_token)
+        .header("adminToken", &owner_admin)
+        .await
+        .assert_unauthorized();
+
+    let owner_row = db::query!("SELECT ID FROM users WHERE Email = {owner_email}")
+        .select_one()
+        .await?
+        .unwrap();
+    let owner_id: String = owner_row.try_get("ID")?;
+    let member_row = db::query!("SELECT ID FROM users WHERE Email = {member_email}")
+        .select_one()
+        .await?
+        .unwrap();
+    let member_id: String = member_row.try_get("ID")?;
+    app.put(format!("/admin/user/{member_id}"))
+        .header("token", &owner_token)
+        .header("adminToken", &owner_admin)
+        .json(json!({ "active": true, "admin": true }))
+        .await
+        .assert_ok();
+
+    let member_admin = app
+        .post("/api/admin")
+        .header("token", &member_token)
+        .json(json!({ "password": password }))
+        .await;
+    member_admin.assert_ok();
+    let member_admin_token = member_admin.json()["adminToken"].as_str().unwrap().to_owned();
+
+    app.get("/admin/users")
+        .header("token", &member_token)
+        .header("adminToken", &member_admin_token)
+        .await
+        .assert_ok();
+    for path in [
+        "/admin/owner-settings",
+        "/admin/push-status",
+        "/admin/reliability-status",
+    ] {
+        app.get(path)
+            .header("token", &member_token)
+            .header("adminToken", &member_admin_token)
+            .await
+            .assert_unauthorized();
+    }
+
+    // Non-owner admin cannot modify or delete the owner account.
+    app.put(format!("/admin/user/{owner_id}"))
+        .header("token", &member_token)
+        .header("adminToken", &member_admin_token)
+        .json(json!({ "active": false, "admin": false }))
+        .await
+        .assert_unauthorized();
+    app.delete(format!("/admin/user/{owner_id}"))
+        .header("token", &member_token)
+        .header("adminToken", &member_admin_token)
+        .await
+        .assert_unauthorized();
+
+    // Demotion revokes the elevated admin token immediately.
+    app.put(format!("/admin/user/{member_id}"))
+        .header("token", &owner_token)
+        .header("adminToken", &owner_admin)
+        .json(json!({ "active": true, "admin": false }))
+        .await
+        .assert_ok();
+    app.get("/admin/users")
+        .header("token", &member_token)
+        .header("adminToken", &member_admin_token)
+        .await
+        .assert_unauthorized();
+    app.get("/admin/reliability-status")
+        .header("token", &member_token)
+        .header("adminToken", &member_admin_token)
+        .await
+        .assert_unauthorized();
+    Ok(())
+}
+
+#[laravel::test]
+async fn qr_login_rejects_expired_deleted_and_inactive_sessions(app: Application) -> laravel::Result<()> {
+    let owner_email = "qr-owner@example.com";
+    let member_email = "qr-member@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": owner_email, "password": password, "firstName": "Owner", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    app.post("/register")
+        .json(json!({ "email": member_email, "password": password, "firstName": "Member", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    db::query!("UPDATE users SET Active = 1 WHERE Email = {member_email}")
+        .update()
+        .await?;
+    let member_token = app
+        .post("/login")
+        .json(json!({ "email": member_email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let expired_qr = app.get("/api/qr-token").header("token", &member_token).await.json()["qrToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db::query!("UPDATE qr SET Time = 0 WHERE Token = {expired_qr}")
+        .update()
+        .await?;
+    app.post("/qr-login")
+        .json(json!({ "qrToken": expired_qr }))
+        .await
+        .assert_not_found();
+
+    let inactive_qr = app.get("/api/qr-token").header("token", &member_token).await.json()["qrToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db::query!("UPDATE users SET Active = 0 WHERE Email = {member_email}")
+        .update()
+        .await?;
+    let inactive_login = app.post("/qr-login").json(json!({ "qrToken": inactive_qr })).await;
+    inactive_login.assert_ok().assert_json_path("active", json!(false));
+    let inactive_token = inactive_login.json()["token"].as_str().unwrap().to_owned();
+    app.get("/api/is-session-valid")
+        .header("token", &inactive_token)
+        .await
+        .assert_unauthorized();
+
+    db::query!("UPDATE users SET Active = 1 WHERE Email = {member_email}")
+        .update()
+        .await?;
+    let member_token = app
+        .post("/login")
+        .json(json!({ "email": member_email, "password": password }))
+        .await
+        .json()["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let deleted_qr = app.get("/api/qr-token").header("token", &member_token).await.json()["qrToken"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    db::query!("DELETE FROM users WHERE Email = {member_email}")
+        .delete()
+        .await?;
+    app.post("/qr-login")
+        .json(json!({ "qrToken": deleted_qr }))
+        .await
+        .assert_not_found();
     Ok(())
 }
