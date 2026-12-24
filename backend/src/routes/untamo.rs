@@ -30,45 +30,47 @@ pub fn routes(route: &mut Router) {
     route.get("/ping", assets::ping);
     route.get("/assets/emoji-data.cbor", assets::emoji_data_cbor);
 
-    route.post("/login", auth::login).middleware(Throttle::per_minute(20));
+    route
+        .post("/login", auth::login)
+        .middleware(Throttle::per_minute(20).bucket("login"));
     route.post("/logout", auth::logout);
     route
         .post("/register", auth::register)
-        .middleware(Throttle::per_minute(10));
+        .middleware(Throttle::per_minute(10).bucket("register"));
     route
         .post("/api/activate-account", auth::activate_account)
-        .middleware(Throttle::per_minute(20));
+        .middleware(Throttle::per_minute(20).bucket("activate-account"));
     route
         .put("/resend-activation/{email}", auth::resend_activation)
-        .middleware(Throttle::per_minute(5));
+        .middleware(Throttle::per_minute(5).bucket("resend-activation"));
     route
         .get("/api/activation-captcha", auth::activation_captcha)
-        .middleware(Throttle::per_minute(20));
+        .middleware(Throttle::per_minute(20).bucket("activation-captcha"));
     route
         .put("/forgot-password/{email}", auth::forgot_password)
-        .middleware(Throttle::per_minute(5));
+        .middleware(Throttle::per_minute(5).bucket("forgot-password"));
     route
         .post("/reset-password", auth::reset_password)
-        .middleware(Throttle::per_minute(10));
+        .middleware(Throttle::per_minute(10).bucket("reset-password"));
     route
         .post("/qr-login", auth::qr_login)
-        .middleware(Throttle::per_minute(30));
+        .middleware(Throttle::per_minute(30).bucket("qr-login"));
 
     route.get("/register-check", sockets::register_check);
     route.get("/action/{token}", sockets::action);
 
     route
         .post("/v1/fcm/{app_id}/registration", push_server::register)
-        .middleware(Throttle::per_minute(30));
+        .middleware(Throttle::per_minute(30).bucket("fcm-register"));
     route
         .put("/v1/fcm/{app_id}/registration/{uaid}", push_server::update_token)
-        .middleware(Throttle::per_minute(120));
+        .middleware(Throttle::per_minute(120).bucket("fcm-update-token"));
     route
         .get("/v1/fcm/{app_id}/registration/{uaid}", push_server::keepalive)
-        .middleware(Throttle::per_minute(120));
+        .middleware(Throttle::per_minute(120).bucket("fcm-keepalive"));
     route
         .delete("/v1/fcm/{app_id}/registration/{uaid}", push_server::unregister)
-        .middleware(Throttle::per_minute(120));
+        .middleware(Throttle::per_minute(120).bucket("fcm-unregister"));
 
     route.middleware(require_session).group(|route| {
         route.get("/api/qr-token", auth::get_qr_token);
@@ -100,7 +102,7 @@ pub fn routes(route: &mut Router) {
         route.get("/audio-resources/{filename}", assets::audio_resource);
         route
             .post("/api/admin", admin::login)
-            .middleware(Throttle::per_minute(10));
+            .middleware(Throttle::per_minute(10).bucket("admin-login"));
     });
 
     route.middleware(require_admin).group(|route| {

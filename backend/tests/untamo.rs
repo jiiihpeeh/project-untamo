@@ -1354,6 +1354,69 @@ async fn cors_only_echoes_allowed_origins(app: Application) -> laravel::Result<(
 }
 
 #[laravel::test]
+async fn sensitive_auth_and_bridge_routes_are_rate_limited(app: Application) {
+    // Login: 20/minute, then 429.
+    for _ in 0..20 {
+        let response = app.post("/login").json(json!({})).await;
+        assert_ne!(response.status().as_u16(), 429);
+    }
+    app.post("/login").json(json!({})).await.assert_status(429);
+
+    // Registration: 10/minute.
+    for _ in 0..10 {
+        let response = app.post("/register").json(json!({})).await;
+        assert_ne!(response.status().as_u16(), 429);
+    }
+    app.post("/register").json(json!({})).await.assert_status(429);
+
+    // Password reset submission: 10/minute (separate from registration).
+    for _ in 0..10 {
+        let response = app.post("/reset-password").json(json!({})).await;
+        assert_ne!(response.status().as_u16(), 429);
+    }
+    app.post("/reset-password").json(json!({})).await.assert_status(429);
+
+    // Account activation: 20/minute.
+    for _ in 0..20 {
+        let response = app.post("/api/activate-account").json(json!({})).await;
+        assert_ne!(response.status().as_u16(), 429);
+    }
+    app.post("/api/activate-account")
+        .json(json!({}))
+        .await
+        .assert_status(429);
+
+    // Resend activation: 5/minute (separate from forgot-password).
+    for _ in 0..5 {
+        let response = app.put("/resend-activation/rate-limit@example.com").await;
+        assert_ne!(response.status().as_u16(), 429);
+    }
+    app.put("/resend-activation/rate-limit@example.com")
+        .await
+        .assert_status(429);
+
+    // QR login: 30/minute.
+    for _ in 0..30 {
+        let response = app.post("/qr-login").json(json!({ "qrToken": "" })).await;
+        assert_ne!(response.status().as_u16(), 429);
+    }
+    app.post("/qr-login")
+        .json(json!({ "qrToken": "" }))
+        .await
+        .assert_status(429);
+
+    // Push bridge registration: 30/minute.
+    for _ in 0..30 {
+        let response = app.post("/v1/fcm/untamo/registration").json(json!({})).await;
+        assert_ne!(response.status().as_u16(), 429);
+    }
+    app.post("/v1/fcm/untamo/registration")
+        .json(json!({}))
+        .await
+        .assert_status(429);
+}
+
+#[laravel::test]
 async fn forgot_password_is_rate_limited(app: Application) -> laravel::Result<()> {
     for _ in 0..5 {
         app.put("/forgot-password/nobody@example.com").await.assert_ok();

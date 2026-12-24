@@ -45,7 +45,8 @@ an external penetration test or formal certification.
 - Passwords use Argon2id (`backend/src/support/password.rs`); unknown-account
   logins perform a dummy hash to reduce timing-based user enumeration.
 - Login, registration, activation, recovery, QR login, admin login, and push
-  routes have per-minute throttles; WebSocket handshakes have per-IP limits.
+  routes have per-minute throttles in distinct per-route buckets; WebSocket
+  handshakes have per-IP limits.
 - Session validation requires an active user and an unexpired session.
 - Password reset/change revokes sessions and disconnects WebSockets; logout
   deletes the current session and disconnects its sockets.

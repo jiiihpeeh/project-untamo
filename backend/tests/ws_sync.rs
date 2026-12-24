@@ -359,7 +359,181 @@ async fn offline_client_reconnects_after_delete_and_converges(app: Application) 
     assert!(snapshot_alarm(&http, &base, token_a, &alarm_id).await.is_none());
     assert!(snapshot_alarm(&http, &base, token_b, &alarm_id).await.is_none());
 
+    // A post-reconnect mutation is delivered exactly once (no replayed buffer
+    // or duplicate event after the reconnect).
+    let created = http
+        .post(format!("{base}/api/alarm"))
+        .header("token", token_a)
+        .json(&json!({
+            "occurrence": "daily",
+            "time": [8, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "After reconnect",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "device-a",
+            "closeTask": false
+        }))
+        .send()
+        .await
+        .expect("post-reconnect alarm create");
+    assert!(created.status().is_success());
+    // The pair was already sent on reconnect; consume the single alarmAdd event.
+    let event = recv_envelope(&mut ws_b).await;
+    assert_eq!(event["type"], "alarmAdd");
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), ws_b.next())
+            .await
+            .is_err(),
+        "post-reconnect mutation should not be duplicated"
+    );
+
     server.abort();
+}
+
+#[laravel::test]
+async fn live_server_restart_preserves_state_and_allows_reconnect(app: Application) {
+    let (first_address, first_server) = start_server(app.clone()).await;
+    let first_base = format!("http://{first_address}");
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap();
+    let password = "Correct-Horse-Battery-Staple-77!";
+    let login = register_and_login(&http, &first_base, "restart-sync@example.com", password).await;
+    let token = login["token"].as_str().unwrap().to_owned();
+    let ws_token = login["wsToken"].as_str().unwrap().to_owned();
+    let ws_pair = login["wsPair"].as_str().unwrap().to_owned();
+    let device_id = create_device(&http, &first_base, &token).await;
+    let created = create_alarm(&http, &first_base, &token, &device_id, "Before restart").await;
+    let alarm_id = created["id"].as_str().unwrap().to_owned();
+    let _ws_before = connect_action(first_address, &ws_token, &ws_pair).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    // Simulate a server restart/unavailability: stop the server and observe a
+    // failed edit attempt, then start a new server instance with the same app.
+    first_server.abort();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let failed_edit = http
+        .put(format!("{first_base}/api/alarm/{alarm_id}"))
+        .header("token", &token)
+        .json(&json!({
+            "id": alarm_id,
+            "occurrence": "daily",
+            "time": [9, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Retry after restart",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 42,
+            "fingerprint": "device-a",
+            "closeTask": false
+        }))
+        .send()
+        .await;
+    assert!(failed_edit.is_err(), "stopped server should reject edits");
+
+    let (second_address, second_server) = start_server(app).await;
+    let second_base = format!("http://{second_address}");
+
+    // Persisted session and alarm data survive the restart.
+    let snapshot = snapshot_alarm(&http, &second_base, &token, &alarm_id)
+        .await
+        .expect("alarm after restart");
+    assert_eq!(snapshot["label"], "Before restart");
+
+    // Retry the failed edit; it applies once and converges.
+    let retried = update_alarm(
+        &http,
+        &second_base,
+        &token,
+        &alarm_id,
+        &device_id,
+        "Retry after restart",
+        42,
+    )
+    .await;
+    assert!(retried.status().is_success());
+    let snapshot = snapshot_alarm(&http, &second_base, &token, &alarm_id)
+        .await
+        .expect("updated alarm after restart");
+    assert_eq!(snapshot["label"], "Retry after restart");
+
+    // Idempotent offline-create replay after restart returns the same row.
+    let create_payload = json!({
+        "id": "restartClientKey1",
+        "occurrence": "daily",
+        "time": [7, 0],
+        "weekdays": 0,
+        "date": [0, 0, 0],
+        "label": "Offline create after restart",
+        "devices": [device_id],
+        "snooze": [0],
+        "tune": "rooster",
+        "active": true,
+        "modified": 43,
+        "fingerprint": "device-a",
+        "closeTask": false
+    });
+    let first_create = http
+        .post(format!("{second_base}/api/alarm"))
+        .header("token", &token)
+        .json(&create_payload)
+        .send()
+        .await
+        .expect("create after restart");
+    assert!(first_create.status().is_success());
+    let first_id = first_create.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let replay_create = http
+        .post(format!("{second_base}/api/alarm"))
+        .header("token", &token)
+        .json(&create_payload)
+        .send()
+        .await
+        .expect("replayed create after restart");
+    assert!(replay_create.status().is_success());
+    let replay_id = replay_create.json::<Value>().await.unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(first_id, replay_id);
+
+    // Reconnect with the original WebSocket token and confirm events flow.
+    let mut ws_after = connect_action(second_address, &ws_token, &ws_pair).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let login_b = {
+        let response = http
+            .post(format!("{second_base}/login"))
+            .json(&json!({ "email": "restart-sync@example.com", "password": password }))
+            .send()
+            .await
+            .expect("second login after restart");
+        assert!(response.status().is_success());
+        response.json::<Value>().await.unwrap()
+    };
+    let token_b = login_b["token"].as_str().unwrap();
+    let device = http
+        .post(format!("{second_base}/api/device"))
+        .header("token", token_b)
+        .json(&json!({ "deviceName": "After restart", "type": "Phone" }))
+        .send()
+        .await
+        .expect("device after restart");
+    assert!(device.status().is_success());
+    let event = recv_envelope(&mut ws_after).await;
+    assert_eq!(event["type"], "deviceAdd");
+
+    second_server.abort();
 }
 
 #[laravel::test]

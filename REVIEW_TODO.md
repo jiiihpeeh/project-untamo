@@ -195,8 +195,9 @@ Define the sync contract before expanding tests further.
   duplicate/out-of-order events, reconnect after a long offline period, and
   confirmation that all clients converge on the server snapshot. In progress:
   `backend/tests/ws_sync.rs` now runs two real HTTP/WebSocket clients for
-  concurrent edits and delete/offline-edit reconnect convergence; live
-  duplicate/out-of-order event injection remains.
+  concurrent edits, delete/offline-edit reconnect convergence, single delivery
+  after reconnect, and live server-restart/retry/reconnect; live out-of-order
+  event injection remains.
 - [x] Define and test device removal while that device has pending offline
   changes. Pending offline alarms now strip removed device ids; inserts with no
   remaining device are dropped and edits with no remaining device are discarded
@@ -249,11 +250,14 @@ storage is a good start, not a security review.
     encryption is unavailable.
   In progress: session expiry/rotation/logout, cross-user ownership, QR-log
   redaction, admin-login throttling, WebSocket session revalidation, and
-  constant-time push bridge secret checks are covered. Rate-limit storage was
-  reviewed: the framework defaults to process-local memory; the reference
-  deployment is single-instance, and horizontal scaling requires configuring a
-  shared cache/database store. Physical-device Keystore fallback validation
-  remains.
+  constant-time push bridge secret checks are covered. Rate-limit hardenings:
+  auth/activation/reset/QR/push-bridge routes now use distinct throttle buckets,
+  and negative tests assert 429 enforcement for login, registration, password
+  reset, activation, resend activation, QR login, and push bridge registration.
+  Rate-limit storage was reviewed: the framework defaults to process-local
+  memory; the reference deployment is single-instance, and horizontal scaling
+  requires configuring a shared cache/database store. Physical-device Keystore
+  fallback validation remains.
 - [x] Track findings with severity and owner; fix or explicitly accept residual risk.
   Residual risks are tracked in
   [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md).
@@ -348,18 +352,21 @@ clients displaying different alarm states.
     `token_rotation_closes_active_socket_and_rejects_old_token`, and
     `action_socket_loop_stops_after_unauthorized_handshake`; native clients now
     invalidate the session on `ActionEvent::Unauthorized`.
-  - [ ] server restart during synchronization (clients reconnect, fetch
-    `/api/update`, preserve/retry pending offline edits without duplicates). In
-    progress: `baseline_sync_retries_after_connection_drop_during_update`
-    covers dropped connection mid-sync preserving pending work and flushing on
-    retry; live backend restart/reconnect evidence remains.
+  - [x] server restart during synchronization (clients reconnect, fetch
+    `/api/update`, preserve/retry pending offline edits without duplicates).
+    `baseline_sync_retries_after_connection_drop_during_update` covers dropped
+    connection mid-sync retry; `live_server_restart_preserves_state_and_allows_reconnect`
+    covers real HTTP/WebSocket restart, failed-edit retry, idempotent create
+    replay, and reconnect to the restarted server.
   - [x] slow-client queue overflow/disconnect and subsequent recovery (reconnect
     replaces the dropped connection and delivers later broadcasts):
     `slow_connections_are_dropped_and_can_recover_after_reconnect`; client-side
     full snapshot refresh after reconnect is covered by the core sync/live
     reconnect tests.
-  - [ ] duplicate event prevention after reconnect (idempotent apply + snapshot)
-    in a live two-client test.
+  - [x] duplicate event prevention after reconnect (idempotent apply + snapshot)
+    in a live test: `offline_client_reconnects_after_delete_and_converges`
+    asserts one delivery after reconnect; core property/idempotency tests cover
+    duplicate/out-of-order event application.
 - [ ] Verify network switching (Wi-Fi ↔ mobile) and intermittent connectivity
   recovery on desktop/Android/browser where applicable, recording evidence.
 - [ ] Confirm and extend negative tests around hub cleanup, reconnect replacing
