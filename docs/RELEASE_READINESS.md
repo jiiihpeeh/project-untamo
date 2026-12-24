@@ -21,7 +21,7 @@ working notes remain in the linked checklists; they are not release claims.
 | Security baseline | Auth/session rotation, ownership checks, throttles, WS expiry revalidation, push validation, threat model | Security tests in `backend/tests/untamo.rs`/`push.rs`; clippy | Physical Android Keystore/TLS proxy audit pending | See `docs/SECURITY_THREAT_MODEL.md` residual risks |
 | Android device verification | Matrix and scenario scripts defined | Build/install checks | **Not executed** | Blocks verified Android reliability claim |
 | Observability | Existing `/admin/push-status`, logs, scheduler/device status; schema/runbook drafted | n/a | Dashboards/alerts not deployed | Client firing/latency metrics not yet instrumented |
-| Deployment & DR | Docker/systemd/Caddy/backup docs and scripts | Config validation in CI; backup script shell check | Restore drill pending | No verified RPO/RTO yet |
+| Deployment & DR | Docker/systemd/Caddy/backup/restore docs and scripts | Config validation in CI; restore helper shell check; local backup/restore drill recorded in `DISASTER_RECOVERY_DRILL.md` | Production deployment/Turso/live-push restore drill pending | Local file restore verified; remote Turso and live push recovery pending |
 | Build/release automation | CI for backend/core/web/native/Android; release packaging | `.github/workflows/ci.yml`; local verification runs | Signed release/Play pipeline pending | Release signing requires external keys |
 
 ## Authoritative supporting documents
@@ -55,8 +55,9 @@ stale progress claims that are superseded by this checklist:
 - [ ] Execute desktop/browser alarm-delivery matrix rows.
 - [ ] Instrument and deploy observability for alarm/sync/push failures, with
       tested alert thresholds/runbook.
-- [ ] Complete a backup restore drill (database, settings, credentials) and
-      record recovery time/limitations.
+- [ ] Complete a production-environment backup restore drill (Docker/systemd
+      volume, remote Turso/PITR, and live push credentials); local file drill is
+      recorded in `DISASTER_RECOVERY_DRILL.md`.
 - [ ] Finish physical-device Keystore fallback validation and any chosen
       fail-closed hardening.
 - [ ] Re-run security review against the production TLS/proxy/logging topology.

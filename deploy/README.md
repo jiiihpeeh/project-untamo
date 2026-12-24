@@ -13,6 +13,7 @@ sync, audio resources, and (when configured) the FCM/Web Push wake-up sender.
 - `untamo.service` — hardened systemd unit for bare-metal/VM installs.
 - `Caddyfile` — TLS reverse-proxy example (Caddy handles WebSockets).
 - `backup.sh` — online SQLite backup using `sqlite3 .backup`.
+- `restore.sh` — local database/settings restore helper with integrity check and pre-restore snapshots.
 
 ## Secrets and configuration
 
@@ -107,6 +108,20 @@ best-effort: local alarms on Android/desktop/web still run without push.
 
 ## Backups and restore
 
+Backup scope:
+
+- local libSQL/SQLite database(s) (users, password hashes, sessions, alarms,
+  devices, timers, push subscriptions, web colors, admin sessions);
+- `storage/app/settings.json` (owner settings and configured SMTP/owner
+  secrets);
+- deployment secrets/configuration: `.env`/`untamo.env` (`APP_KEY`, session and
+  integration settings), Turso token, VAPID public/private keys, and Firebase
+  service-account JSON;
+- deployed backend/Android/web version and schema/migration state;
+- external push credentials/subscriptions where applicable (Android FCM tokens
+  and browser push endpoints are held by push services/clients; re-registration
+  may be required after key rotation or restore to a different origin).
+
 For local SQLite/libSQL, take online backups with:
 
 ```sh
@@ -115,16 +130,34 @@ For local SQLite/libSQL, take online backups with:
 
 For Docker Compose, run the script inside the container or copy the database
 from the volume after stopping briefly, or run `sqlite3` against a mounted
-volume path. Keep backups off-host and test restores periodically. The
-database contains users, password hashes, alarms, devices, timers, sessions,
-and push subscriptions; settings live in `storage/app/settings.json`. Back up
-both when using local storage. Remote Turso databases should use Turso's
-backup/point-in-time restore facilities.
+volume path. Keep backups off-host, restrict permissions (`0600`), encrypt
+backups, and test restores periodically. Back up both the database and
+`storage/app/settings.json` when using local storage. Remote Turso databases
+should use Turso's backup/point-in-time restore facilities.
 
-To restore: stop the service, replace `storage/app/untamo.db` (and
-`settings.json` if applicable) with the backup, ensure ownership matches the
-service user, then start the service. Startup migrations are forward-only, so
-restore a backup taken with the matching or newer schema before downgrading.
+To restore, stop the service first, then use the restore helper:
+
+```sh
+./deploy/restore.sh \
+  /var/backups/untamo/untamo-<stamp>.db \
+  /var/lib/untamo/storage/app/untamo.db \
+  /var/backups/untamo/settings-<stamp>.json \
+  /var/lib/untamo/storage/app/settings.json
+```
+
+The helper verifies `PRAGMA integrity_check` when `sqlite3` is available,
+preserves existing target files as `.pre-restore-<timestamp>`, writes restored
+files with `0600`, and must be followed by ownership correction for the service
+user (for example `chown -R untamo:untamo /var/lib/untamo/storage/app`). Start
+the service and verify `/up`, login/session behavior, alarms, devices, timers,
+owner settings, push status, and client resync. Restore the same `APP_KEY` and
+secrets needed by the backup; rotating VAPID/FCM/SMTP/Turso credentials requires
+client re-registration/configuration updates. Startup migrations are
+forward-only, so restore a backup matching or older than the running binary's
+schema, then roll forward.
+
+See [`../docs/DISASTER_RECOVERY_DRILL.md`](../docs/DISASTER_RECOVERY_DRILL.md)
+for the recorded local drill, observed timings/RPO-RTO, and limitations.
 
 ## Push and VAPID rotation
 

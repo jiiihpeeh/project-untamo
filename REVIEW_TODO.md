@@ -61,6 +61,8 @@ security are demonstrated with evidence.
   physical-device, Doze, FCM, and OEM verification matrix.
 - [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) — signal inventory,
   structured reliability event schema, and alert runbook.
+- [`docs/DISASTER_RECOVERY_DRILL.md`](docs/DISASTER_RECOVERY_DRILL.md) — recorded
+  backup/restore drill and recovery limitations.
 - [`android/README.md`](android/README.md), [`web/README.md`](web/README.md), and
   [`deploy/README.md`](deploy/README.md) — platform and deployment notes.
 
@@ -256,15 +258,22 @@ without contradictory claims.
 
 ### P2.2 Disaster-recovery rehearsal
 
-- [ ] Document the complete backup scope: libSQL database, settings storage/secrets,
+- [x] Document the complete backup scope: libSQL database, settings storage/secrets,
   push credentials (VAPID/FCM), server config, and version/schema information.
-- [ ] Write a restore procedure for local libSQL deployment and any supported hosted
+  Documented in `deploy/README.md` and
+  [`docs/DISASTER_RECOVERY_DRILL.md`](docs/DISASTER_RECOVERY_DRILL.md).
+- [x] Write a restore procedure for local libSQL deployment and any supported hosted
   Turso deployment, including permissions, migration compatibility, and secret
-  rotation/restoration.
-- [ ] Restore a real backup to a clean test environment and verify expected session
+  rotation/restoration. Added `deploy/restore.sh` and updated `deploy/README.md`.
+- [x] Restore a real backup to a clean test environment and verify expected session
   behavior, login, users, device ownership, alarms, timers, settings, and push
-  subscriptions, then confirm clients resynchronize.
-- [ ] Record actual recovery time/point objectives, failed steps, and rollback.
+  subscriptions, then confirm clients resynchronize. Local drill completed; see
+  [`docs/DISASTER_RECOVERY_DRILL.md`](docs/DISASTER_RECOVERY_DRILL.md). (Client
+  resync is covered by `/api/update` snapshot verification; real Turso and live
+  push delivery remain environment-specific follow-ups.)
+- [x] Record actual recovery time/point objectives, failed steps, and rollback.
+  Local drill recorded ~0.06 s restore + ~0.21 s startup; no failed steps; rollback
+  snapshots and RPO/RTO limitations documented.
 
 **Acceptance:** at least one restore drill is executed from backup to a working
 environment with recorded evidence and documented limitations.

@@ -16,6 +16,7 @@ remain implementation detail/history and are not release claims.
 - [`SECURITY_THREAT_MODEL.md`](SECURITY_THREAT_MODEL.md) — security assets, trust boundaries, controls, and residual risks.
 - [`ANDROID_DEVICE_TEST_MATRIX.md`](ANDROID_DEVICE_TEST_MATRIX.md) — repeatable physical-device, Doze, FCM, and OEM test matrix.
 - [`OBSERVABILITY.md`](OBSERVABILITY.md) — signal inventory, structured event schema, and reliability alert runbook.
+- [`DISASTER_RECOVERY_DRILL.md`](DISASTER_RECOVERY_DRILL.md) — recorded backup/restore drill, timings, and limitations.
 
 Platform-specific build notes live in [`../android/README.md`](../android/README.md)
 and [`../web/README.md`](../web/README.md).

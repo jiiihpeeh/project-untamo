@@ -238,6 +238,7 @@ documents are implementation detail/history.
 - [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — security threat model and audit follow-ups.
 - [`docs/ANDROID_DEVICE_TEST_MATRIX.md`](docs/ANDROID_DEVICE_TEST_MATRIX.md) — physical-device Android reliability test matrix.
 - [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md) — reliability signal inventory, metric schema, and alert runbook.
+- [`docs/DISASTER_RECOVERY_DRILL.md`](docs/DISASTER_RECOVERY_DRILL.md) — recorded backup/restore drill results and limitations.
 - [`REVIEW_TODO.md`](REVIEW_TODO.md) — follow-up checklist from the external code review.
 - [`android/README.md`](android/README.md) — Android build, signing, push setup, and architecture notes.
 - [`web/README.md`](web/README.md) — web build and transport details.
