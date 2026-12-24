@@ -11,6 +11,7 @@ use tokio::sync::watch;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use crate::http::auth::find_session_by_ws_token;
 use crate::http::wire::WireFormat;
 
 const CONNECTION_QUEUE_CAPACITY: usize = 64;
@@ -266,6 +267,9 @@ impl WsHub {
             }
         });
 
+        let mut session_check = tokio::time::interval(std::time::Duration::from_secs(60));
+        session_check.tick().await;
+
         loop {
             tokio::select! {
                 message = stream.next() => {
@@ -286,6 +290,12 @@ impl WsHub {
                         }
                         Ok(Message::Close(_)) | Err(_) => break,
                         _ => {}
+                    }
+                }
+                _ = session_check.tick() => {
+                    match find_session_by_ws_token(&token).await {
+                        Ok(Some((session, _))) if session.ws_token == token => {}
+                        _ => break,
                     }
                 }
                 _ = close_rx.changed() => break,

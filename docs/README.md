@@ -8,6 +8,7 @@
 - [`CROSS_PLATFORM_TODO.md`](CROSS_PLATFORM_TODO.md) — remaining reliability, parity, push, release, and verification TODO (platform coverage expansion excluded).
 - [`ALARM_DELIVERY_TEST_PLAN.md`](ALARM_DELIVERY_TEST_PLAN.md) — alarm-delivery guarantees, scenario matrix, and release gate.
 - [`SYNC_CONTRACT.md`](SYNC_CONTRACT.md) — synchronization authority, conflict resolution, retries, and idempotency rules.
+- [`SECURITY_THREAT_MODEL.md`](SECURITY_THREAT_MODEL.md) — security assets, trust boundaries, controls, and residual risks.
 
 Platform-specific build notes live in [`../android/README.md`](../android/README.md)
 and [`../web/README.md`](../web/README.md).

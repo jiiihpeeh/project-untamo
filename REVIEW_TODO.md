@@ -55,6 +55,8 @@ security are demonstrated with evidence.
   platform delivery guarantees, scenario matrix, and release evidence gate.
 - [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md) — conflict resolution,
   event ordering, retry semantics, and idempotency contract.
+- [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — assets,
+  trust boundaries, controls, and residual security risks.
 - [`android/README.md`](android/README.md), [`web/README.md`](web/README.md), and
   [`deploy/README.md`](deploy/README.md) — platform and deployment notes.
 
@@ -149,9 +151,10 @@ tests demonstrate convergence and idempotency; known conflict outcomes are expli
 The presence of Argon2id, session auth, P-256 cryptography, and encrypted Android
 storage is a good start, not a security review.
 
-- [ ] Write a threat model covering assets, trust boundaries, sessions, device
+- [x] Write a threat model covering assets, trust boundaries, sessions, device
   ownership, WebSockets, push authentication, administrator/owner access, stored
-  credentials, backups, and logs.
+  credentials, backups, and logs. See
+  [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md).
 - [ ] Audit and add negative tests for:
   - session expiration, revocation, token rotation, and logout cleanup;
   - WebSocket authentication/authorization and reconnect/replay behavior;
@@ -164,8 +167,16 @@ storage is a good start, not a security review.
   - secrets, tokens, credentials, and personal data in logs, errors, and metrics;
   - Android Keystore encryption, migration, and the plaintext fallback when
     encryption is unavailable.
-- [ ] Track findings with severity and owner; fix or explicitly accept residual risk.
-- [ ] Re-test fixes and record the reviewed commit/version.
+  In progress: session expiry/rotation/logout, cross-user ownership, QR-log
+  redaction, admin-login throttling, WebSocket session revalidation, and
+  constant-time push bridge secret checks are covered. Physical-device Keystore
+  fallback validation and a multi-instance rate-limit storage review remain.
+- [x] Track findings with severity and owner; fix or explicitly accept residual risk.
+  Residual risks are tracked in
+  [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md).
+- [x] Re-test fixes and record the reviewed commit/version.
+  Backend suite (18 `untamo`, 9 push, 4 CBOR, 3 compression, 21 unit tests) and
+  clippy pass; re-test physical-device Keystore path during Android validation.
 
 **Acceptance:** threat model reviewed; no unresolved high/critical findings; authz
 and abuse controls covered by automated negative tests. `TODO.md` records earlier

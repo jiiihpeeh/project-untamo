@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::http::response::{data, message, parse_body};
 use crate::models::{PushBridgeChannel, PushBridgeUser};
 use crate::services::push::{PushService, delete_bridge_user};
-use crate::support::now_ms;
+use crate::support::{constant_time_eq, now_ms};
 
 #[derive(Debug, Deserialize)]
 pub struct AppIdParam {
@@ -107,7 +107,8 @@ async fn authenticate_bridge(
             return Err(message(500, "Failed to look up push registration"));
         }
     };
-    if user.app_id != app_id || user.secret_hash != hash_secret(&secret) {
+    let expected_hash = hash_secret(&secret);
+    if user.app_id != app_id || !constant_time_eq(&user.secret_hash, &expected_hash) {
         return Err(message(401, "Unauthorized"));
     }
     if now_ms().saturating_sub(user.last_seen) > ttl_ms {

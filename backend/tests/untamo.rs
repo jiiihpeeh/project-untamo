@@ -252,6 +252,158 @@ async fn protected_routes_require_a_valid_session(app: Application) {
 }
 
 #[laravel::test]
+async fn sessions_rotate_expire_and_revoke_cleanly(app: Application) -> laravel::Result<()> {
+    let email = "sessions-security@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "S", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login.assert_ok();
+    let token1 = login.json()["token"].as_str().unwrap().to_owned();
+
+    let refresh = app.get("/api/refresh-token").header("token", &token1).await;
+    refresh.assert_ok();
+    let token2 = refresh.json()["token"].as_str().unwrap().to_owned();
+    assert_ne!(token1, token2);
+    app.get("/api/user")
+        .header("token", &token1)
+        .await
+        .assert_unauthorized();
+    app.get("/api/user").header("token", &token2).await.assert_ok();
+
+    db::query!("UPDATE sessions SET Time = 0 WHERE Token = {token2}")
+        .update()
+        .await?;
+    app.get("/api/user")
+        .header("token", &token2)
+        .await
+        .assert_unauthorized();
+
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login.assert_ok();
+    let token3 = login.json()["token"].as_str().unwrap().to_owned();
+    app.post("/logout").header("token", &token3).await.assert_ok();
+    app.get("/api/user")
+        .header("token", &token3)
+        .await
+        .assert_unauthorized();
+    Ok(())
+}
+
+#[laravel::test]
+async fn users_cannot_modify_or_delete_another_users_alarm_or_device(app: Application) -> laravel::Result<()> {
+    let owner_email = "owner-isolation@example.com";
+    let other_email = "other-isolation@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": owner_email, "password": password, "firstName": "O", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    app.post("/register")
+        .json(json!({ "email": other_email, "password": password, "firstName": "X", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    db::query!("UPDATE users SET Active = 1 WHERE Email = {other_email}")
+        .update()
+        .await?;
+
+    let owner_login = app
+        .post("/login")
+        .json(json!({ "email": owner_email, "password": password }))
+        .await;
+    owner_login.assert_ok();
+    let owner_token = owner_login.json()["token"].as_str().unwrap().to_owned();
+    let other_login = app
+        .post("/login")
+        .json(json!({ "email": other_email, "password": password }))
+        .await;
+    other_login.assert_ok();
+    let other_token = other_login.json()["token"].as_str().unwrap().to_owned();
+
+    let device = app
+        .post("/api/device")
+        .header("token", &owner_token)
+        .json(json!({ "deviceName": "Owner Phone", "type": "Phone" }))
+        .await;
+    device.assert_ok();
+    let device_id = device.json()["id"].as_str().unwrap().to_owned();
+    let alarm = app
+        .post("/api/alarm")
+        .header("token", &owner_token)
+        .json(json!({
+            "occurrence": "daily",
+            "time": [8, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Owner alarm",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "owner",
+            "closeTask": false
+        }))
+        .await;
+    alarm.assert_ok();
+    let alarm_id = alarm.json()["id"].as_str().unwrap().to_owned();
+
+    app.get("/api/alarms")
+        .header("token", &other_token)
+        .await
+        .assert_ok()
+        .assert_json(json!([]));
+    app.put(format!("/api/alarm/{alarm_id}"))
+        .header("token", &other_token)
+        .json(json!({
+            "id": alarm_id,
+            "occurrence": "daily",
+            "time": [9, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Hijacked",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 2,
+            "fingerprint": "other",
+            "closeTask": false
+        }))
+        .await
+        .assert_not_found();
+    app.delete(format!("/api/alarm/{alarm_id}"))
+        .header("token", &other_token)
+        .await
+        .assert_not_found();
+    app.put(format!("/api/device/{device_id}"))
+        .header("token", &other_token)
+        .json(json!({ "id": device_id, "deviceName": "Hijacked", "type": "Phone" }))
+        .await
+        .assert_not_found();
+    app.delete(format!("/api/device/{device_id}"))
+        .header("token", &other_token)
+        .await
+        .assert_not_found();
+
+    app.get("/api/alarms")
+        .header("token", &owner_token)
+        .await
+        .assert_ok()
+        .assert_json_path("0.id", json!(alarm_id))
+        .assert_json_path("0.label", json!("Owner alarm"));
+    Ok(())
+}
+
+#[laravel::test]
 async fn devices_alarms_timers_and_colors_work_for_session_user(app: Application) -> laravel::Result<()> {
     let email = "devices@example.com";
     let password = "Correct-Horse-Battery-Staple-77!";

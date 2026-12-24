@@ -230,6 +230,7 @@ interface (`SERVER_HOST=0.0.0.0`, or `--lan` with the test session); set
 - [`docs/CROSS_PLATFORM_TODO.md`](docs/CROSS_PLATFORM_TODO.md) — remaining reliability, parity, push, release, and verification TODO (platform coverage expansion excluded).
 - [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md) — alarm delivery guarantees, scenario matrix, and release gate.
 - [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md) — synchronization contract: authority, conflicts, retries, and idempotency.
+- [`docs/SECURITY_THREAT_MODEL.md`](docs/SECURITY_THREAT_MODEL.md) — security threat model and audit follow-ups.
 - [`REVIEW_TODO.md`](REVIEW_TODO.md) — follow-up checklist from the external code review.
 - [`android/README.md`](android/README.md) — Android build, signing, push setup, and architecture notes.
 - [`web/README.md`](web/README.md) — web build and transport details.

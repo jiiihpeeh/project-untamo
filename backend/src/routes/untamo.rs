@@ -98,7 +98,9 @@ pub fn routes(route: &mut Router) {
         route.put("/api/edit-user/{email}", users::edit_user);
         route.get("/audio-resources/resource_list.json", assets::audio_resource_list);
         route.get("/audio-resources/{filename}", assets::audio_resource);
-        route.post("/api/admin", admin::login);
+        route
+            .post("/api/admin", admin::login)
+            .middleware(Throttle::per_minute(10));
     });
 
     route.middleware(require_admin).group(|route| {
