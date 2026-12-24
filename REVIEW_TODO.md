@@ -224,7 +224,7 @@ Make reliability failures measurable instead of relying on manual smoke tests.
   fired, firing latency, late/missed alarms, wake source, sync attempt/failure/retry,
   sync age, conflict/duplicate handling, and recovery. In progress: backend
   aggregate counters plus desktop/Android `untamo_reliability` structured events
-  added; sync-age/conflict/duplicate event coverage remains.
+  and conflict/merge outcomes added; sync-age event coverage remains.
 - [ ] Keep local/client diagnostics distinguishable from backend-visible events and
   define how (or whether) offline clients report them. Policy documented and
   implemented as local-only events/counters; opt-in upload/export remains future.

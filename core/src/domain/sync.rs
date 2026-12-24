@@ -16,12 +16,39 @@ pub fn server_alarm_should_replace(current: &Alarm, incoming: &Alarm) -> bool {
     }
 }
 
+#[cfg(feature = "native")]
+fn log_ignored_server_alarm(outcome: &'static str) {
+    tracing::info!(
+        target: "untamo_reliability",
+        event = "sync_conflict",
+        outcome,
+        "server alarm event ignored"
+    );
+}
+
 /// Applies an alarm received from a server event (WebSocket or full update).
 /// Returns whether local state changed.
 pub fn apply_server_alarm(alarms: &mut Vec<Alarm>, incoming: Alarm) -> bool {
     if let Some(existing) = alarms.iter_mut().find(|alarm| alarm.id == incoming.id) {
         if !server_alarm_should_replace(existing, &incoming) {
+            #[cfg(feature = "native")]
+            log_ignored_server_alarm(
+                if existing.offline && existing.modified >= incoming.modified {
+                    "local_offline_retained"
+                } else {
+                    "stale_or_duplicate_ignored"
+                },
+            );
             return false;
+        }
+        if existing.offline && incoming.modified > existing.modified {
+            #[cfg(feature = "native")]
+            tracing::info!(
+                target: "untamo_reliability",
+                event = "sync_conflict",
+                outcome = "server_replaced_offline",
+                "server alarm replaced pending offline edit"
+            );
         }
         *existing = incoming;
         true
@@ -50,9 +77,13 @@ pub fn apply_alarm_response(
 ) -> bool {
     let Some(existing) = alarms.iter_mut().find(|alarm| alarm.id == incoming.id) else {
         // An edit response must not resurrect an alarm deleted by a newer event.
+        #[cfg(feature = "native")]
+        log_ignored_server_alarm("deleted_alarm_response_ignored");
         return false;
     };
     if !alarm_response_should_replace(existing, &incoming, attempted_modified) {
+        #[cfg(feature = "native")]
+        log_ignored_server_alarm("stale_response_ignored");
         return false;
     }
     *existing = incoming;
@@ -79,6 +110,10 @@ pub fn merge_server_alarms(local_alarms: Vec<Alarm>, server_alarms: Vec<Alarm>) 
     let mut merged: Vec<Alarm> = Vec::new();
     let mut offline_inserts: Vec<Alarm> = Vec::new();
     let mut offline_edits: Vec<Alarm> = Vec::new();
+    #[cfg(feature = "native")]
+    let mut local_offline_kept = 0usize;
+    #[cfg(feature = "native")]
+    let mut server_replaced_offline = 0usize;
     for server_alarm in server_alarms {
         if let Some(local) = local_alarms
             .iter()
@@ -86,9 +121,21 @@ pub fn merge_server_alarms(local_alarms: Vec<Alarm>, server_alarms: Vec<Alarm>) 
             && local.offline
             && local.modified >= server_alarm.modified
         {
+            #[cfg(feature = "native")]
+            {
+                local_offline_kept += 1;
+            }
             merged.push(local.clone());
             offline_edits.push(local.clone());
         } else {
+            #[cfg(feature = "native")]
+            if let Some(local) = local_alarms
+                .iter()
+                .find(|alarm| alarm.id == server_alarm.id)
+                && local.offline
+            {
+                server_replaced_offline += 1;
+            }
             merged.push(server_alarm);
         }
     }
@@ -97,6 +144,16 @@ pub fn merge_server_alarms(local_alarms: Vec<Alarm>, server_alarms: Vec<Alarm>) 
             merged.push(local.clone());
             offline_inserts.push(local.clone());
         }
+    }
+    #[cfg(feature = "native")]
+    if local_offline_kept > 0 || server_replaced_offline > 0 {
+        tracing::info!(
+            target: "untamo_reliability",
+            event = "sync_merge",
+            local_offline_kept,
+            server_replaced_offline,
+            "sync merge resolved offline edits"
+        );
     }
     AlarmMerge {
         alarms: unique_alarms(merged),

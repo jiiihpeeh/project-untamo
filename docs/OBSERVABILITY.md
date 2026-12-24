@@ -41,6 +41,9 @@ Structured tracing/log events use target `untamo_reliability` on desktop/core an
 - Sync: `sync_attempt` and `sync_result` (`trigger`, `outcome`, `duration_ms`,
   pending/flushed counts, retryable) from core; WorkManager status event from
   Android baseline sync.
+- Sync conflict/merge: `sync_conflict` (`outcome`: local offline retained,
+  server replaced offline, stale/duplicate ignored, stale/deleted response
+  ignored) and `sync_merge` counters for offline-edit resolution.
 - Desktop scheduler/watcher: `alarm_scheduled`, `alarm_rescheduled`,
   `alarm_fired` (`wake_source`, `lateness_ms`).
 - Android alarms: `alarm_scheduled`, `alarm_fired` (`wake_source=alarmmanager`,
