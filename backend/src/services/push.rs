@@ -5,8 +5,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use laravel::db;
 use laravel::http::client::Client;
-use laravel::model::{create, update};
+use laravel::model::update;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey, signature::Signer};
 use serde::Serialize;
 use serde_json::json;
@@ -715,17 +716,9 @@ impl PushService {
     }
 
     async fn record_failure(&self, subscription_id: i64) -> laravel::Result<()> {
-        if let Some(subscription) = PushSubscription::query()
-            .filter(PushSubscription::id.eq(subscription_id))
-            .first()
-            .await?
-        {
-            let failures = subscription.failures + 1;
-            update!(PushSubscription::query().filter(PushSubscription::id.eq(subscription_id)) {
-                failures: failures,
-            })
+        db::query!("UPDATE push_subscriptions SET FailureCount = FailureCount + 1 WHERE ID = {subscription_id}")
+            .update()
             .await?;
-        }
         Ok(())
     }
 }
@@ -739,39 +732,11 @@ pub async fn upsert_subscription(
     uaid: &str,
     channel_id: &str,
 ) -> laravel::Result<()> {
-    let existing = PushSubscription::query()
-        .filter(
-            PushSubscription::session_id.eq(session_id)
-                & PushSubscription::provider.eq(provider)
-                & PushSubscription::transport.eq(transport),
-        )
-        .first()
-        .await?;
-
-    if let Some(existing) = existing {
-        update!(PushSubscription::query().filter(PushSubscription::id.eq(existing.id)) {
-            endpoint: endpoint,
-            uaid: uaid,
-            channel_id: channel_id,
-            failures: 0,
-            last_success: 0,
-        })
-        .await?;
-        return Ok(());
-    }
-
-    create!(PushSubscription {
-        user_id: user_id.to_owned(),
-        session_id: session_id.to_owned(),
-        provider: provider.to_owned(),
-        transport: transport.to_owned(),
-        endpoint: endpoint.to_owned(),
-        uaid: uaid.to_owned(),
-        channel_id: channel_id.to_owned(),
-        created: now_ms(),
-        last_success: 0,
-        failures: 0,
-    })
+    let now = now_ms();
+    db::query!(
+        "INSERT INTO push_subscriptions (UserID, SessionID, Provider, Transport, Endpoint, UAID, ChannelID, CreatedAt, LastSuccessAt, FailureCount) VALUES ({user_id}, {session_id}, {provider}, {transport}, {endpoint}, {uaid}, {channel_id}, {now}, 0, 0) ON CONFLICT(SessionID, Provider, Transport) DO UPDATE SET UserID = excluded.UserID, Endpoint = excluded.Endpoint, UAID = excluded.UAID, ChannelID = excluded.ChannelID, FailureCount = 0, LastSuccessAt = 0"
+    )
+    .insert()
     .await?;
     Ok(())
 }

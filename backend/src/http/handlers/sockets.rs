@@ -126,8 +126,7 @@ async fn serve_register(socket: WebSocket) {
     while let Some(message) = stream.next().await {
         match message {
             Ok(Message::Text(text)) => {
-                let mut request: RegisterRequest =
-                    serde_json::from_str(text.as_str()).unwrap_or_default();
+                let mut request: RegisterRequest = serde_json::from_str(text.as_str()).unwrap_or_default();
                 request.email = request.email.trim().to_owned();
                 request.first_name = request.first_name.trim().to_owned();
                 request.last_name = request.last_name.trim().to_owned();
@@ -147,8 +146,7 @@ async fn serve_register(socket: WebSocket) {
                 }
             }
             Ok(Message::Binary(bytes)) => {
-                let mut request: RegisterRequest =
-                    decode_cbor(bytes.as_ref()).unwrap_or_default();
+                let mut request: RegisterRequest = decode_cbor(bytes.as_ref()).unwrap_or_default();
                 request.email = request.email.trim().to_owned();
                 request.first_name = request.first_name.trim().to_owned();
                 request.last_name = request.last_name.trim().to_owned();

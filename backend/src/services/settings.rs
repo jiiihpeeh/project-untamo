@@ -113,12 +113,36 @@ impl Settings {
             .clone()
     }
 
+    fn write_atomic(path: &Path, settings: &OwnerSettings) {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let Ok(json) = serde_json::to_string_pretty(settings) else {
+            return;
+        };
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(format!(".tmp.{}", std::process::id()));
+        let tmp = PathBuf::from(tmp);
+        if fs::write(&tmp, json).is_err() {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
+        if fs::rename(&tmp, path).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+
     pub fn update(&self, mut next: OwnerSettings) -> OwnerSettings {
-        let current = self.snapshot();
-        next.database_path = current.database_path.clone();
-        next.database_type = current.database_type.clone();
+        let mut state = self.state.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = state.clone();
+        next.database_path = current.database_path;
+        next.database_type = current.database_type;
         next.database_auth_configured = current.database_auth_configured;
-        next.owner_id = current.owner_id.clone();
+        next.owner_id = current.owner_id;
         if next.session_length <= 0 {
             next.session_length = current.session_length;
         }
@@ -126,28 +150,22 @@ impl Settings {
             next.email_port = current.email_port;
         }
 
-        *self.state.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = next.clone();
-
+        *state = next.clone();
         if let Some(path) = &self.path {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            if let Ok(json) = serde_json::to_string_pretty(&next) {
-                let _ = fs::write(path, json);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-                }
-            }
+            Self::write_atomic(path, &next);
         }
-
         next
     }
 
     pub fn set_owner_id(&self, owner_id: &str) {
         let mut state = self.state.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.owner_id == owner_id {
+            return;
+        }
         state.owner_id = owner_id.to_owned();
+        if let Some(path) = &self.path {
+            Self::write_atomic(path, &state);
+        }
     }
 }
 

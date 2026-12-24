@@ -549,6 +549,74 @@ async fn password_reset_revokes_sessions_and_qr_token_is_single_use(app: Applica
 }
 
 #[laravel::test]
+async fn concurrent_sensitive_operations_are_atomic(app: Application) -> laravel::Result<()> {
+    let email = "atomic@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "A", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login.assert_ok();
+    let token = login.json()["token"].as_str().unwrap().to_owned();
+
+    // Duplicate device names are rejected server-side too, not only by clients.
+    app.post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "Phone", "type": "Phone" }))
+        .await
+        .assert_ok();
+    let duplicate = app
+        .post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "  Phone  ", "type": "Phone" }))
+        .await;
+    duplicate.assert_status(400);
+
+    // A password reset token can only be consumed once.
+    app.put(format!("/forgot-password/{email}")).await.assert_ok();
+    let row = db::query!("SELECT PasswordResetToken FROM users WHERE Email = {email}")
+        .select_one()
+        .await?
+        .unwrap();
+    let reset_token: String = row.try_get("PasswordResetToken")?;
+    let new_password = "Brand-New-Strong-Password-88!";
+    let reset_body = json!({
+        "email": email,
+        "passwordResetToken": reset_token,
+        "password": new_password,
+        "confirmPassword": new_password,
+    });
+    app.post("/reset-password").json(reset_body.clone()).await.assert_ok();
+    app.post("/reset-password").json(reset_body).await.assert_status(400);
+
+    // Only the first registered user is owner.
+    let second_email = "atomic-second@example.com";
+    app.post("/register")
+        .json(json!({
+            "email": second_email,
+            "password": password,
+            "firstName": "B",
+            "lastName": "U",
+            "question": ""
+        }))
+        .await
+        .assert_ok();
+    let row = db::query!("SELECT Owner, Admin FROM users WHERE Email = {second_email}")
+        .select_one()
+        .await?
+        .unwrap();
+    let owner: bool = row.try_get("Owner")?;
+    let admin: bool = row.try_get("Admin")?;
+    assert!(!owner && !admin);
+    Ok(())
+}
+
+#[laravel::test]
 async fn owner_settings_secrets_are_masked_and_preserved(app: Application) -> laravel::Result<()> {
     let email = "owner-settings@example.com";
     let password = "Correct-Horse-Battery-Staple-77!";

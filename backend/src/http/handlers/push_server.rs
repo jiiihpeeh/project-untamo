@@ -1,5 +1,6 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::Deserialize;
@@ -146,48 +147,46 @@ pub async fn register(push: Inject<PushService>, Params(param): Params<AppIdPara
     let uaid = Uuid::new_v4().to_string();
     let endpoint_token = random_token(32);
     let secret = random_token(32);
+    let fcm_token = body.token.trim().to_owned();
+    let secret_hash = hash_secret(&secret);
     let now = now_ms();
 
     const MAX_BRIDGE_REGISTRATIONS_PER_APP: u64 = 100_000;
-    match PushBridgeUser::query()
-        .filter(PushBridgeUser::app_id.eq(&runtime.app_id))
-        .count()
-        .await
-    {
-        Ok(count) if count >= MAX_BRIDGE_REGISTRATIONS_PER_APP => {
-            return message(429, "Too many push registrations");
+    let result = db::transaction(async |_| {
+        let count = PushBridgeUser::query()
+            .filter(PushBridgeUser::app_id.eq(&runtime.app_id))
+            .count()
+            .await?;
+        if count >= MAX_BRIDGE_REGISTRATIONS_PER_APP {
+            return Ok(false);
         }
-        Ok(_) => {}
+        create!(PushBridgeUser {
+            uaid: uaid.clone(),
+            app_id: runtime.app_id.clone(),
+            fcm_token: fcm_token.clone(),
+            secret_hash: secret_hash.clone(),
+            created: now,
+            last_seen: now,
+        })
+        .await?;
+        create!(PushBridgeChannel {
+            channel_id: channel_id.clone(),
+            uaid: uaid.clone(),
+            endpoint_token: endpoint_token.clone(),
+            created: now,
+        })
+        .await?;
+        Ok(true)
+    })
+    .await;
+
+    match result {
+        Ok(true) => {}
+        Ok(false) => return message(429, "Too many push registrations"),
         Err(error) => {
-            tracing::error!(%error, "failed to count push bridge users");
+            tracing::error!(%error, "failed to save push registration");
             return message(500, "Failed to save push registration");
         }
-    }
-
-    if let Err(error) = create!(PushBridgeUser {
-        uaid: uaid.clone(),
-        app_id: runtime.app_id.clone(),
-        fcm_token: body.token.trim().to_owned(),
-        secret_hash: hash_secret(&secret),
-        created: now,
-        last_seen: now,
-    })
-    .await
-    {
-        tracing::error!(%error, "failed to save push bridge user");
-        return message(500, "Failed to save push registration");
-    }
-    if let Err(error) = create!(PushBridgeChannel {
-        channel_id: channel_id.clone(),
-        uaid: uaid.clone(),
-        endpoint_token: endpoint_token.clone(),
-        created: now,
-    })
-    .await
-    {
-        tracing::error!(%error, "failed to save push bridge channel");
-        let _ = delete_bridge_user(&uaid).await;
-        return message(500, "Failed to save push registration");
     }
 
     data(json!({

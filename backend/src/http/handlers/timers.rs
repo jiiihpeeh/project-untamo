@@ -137,16 +137,6 @@ pub async fn update(
         return message(400, "Bad request");
     }
 
-    let existing = Timer::query().filter(Timer::id.eq(&param.id)).first().await;
-    match existing {
-        Ok(Some(existing)) if existing.user == context.session.user_id => {}
-        Ok(_) => return message(500, "Failed to edit timer in db"),
-        Err(error) => {
-            tracing::error!(%error, "failed to look up timer");
-            return message(500, "Failed to edit timer in db");
-        }
-    }
-
     let now = now_ms();
     let mut out = normalize_timer(timer_in, now);
     out.id = param.id.clone();
@@ -168,9 +158,13 @@ pub async fn update(
     .update()
     .await;
 
-    if let Err(error) = result {
-        tracing::error!(%error, "failed to edit timer");
-        return message(500, "Failed to edit timer in db");
+    match result {
+        Ok(0) => return message(404, "Timer not found"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to edit timer");
+            return message(500, "Failed to edit timer in db");
+        }
     }
 
     ws_hub.broadcast(&context.session.user_id, &context.session.ws_token, "timerUpdate", &out);
@@ -188,21 +182,18 @@ pub async fn destroy(
         return message(401, "Unauthorized");
     };
 
-    let existing = Timer::query().filter(Timer::id.eq(&param.id)).first().await;
-    match existing {
-        Ok(Some(existing)) if existing.user == context.session.user_id => {}
-        Ok(_) => return message(500, "Failed to delete timer from db"),
+    let timer_id = param.id;
+    let user_id = context.session.user_id.clone();
+    let result = db::query!("DELETE FROM timers WHERE ID = {timer_id} AND User = {user_id}")
+        .delete()
+        .await;
+    match result {
+        Ok(0) => return message(404, "Timer not found"),
+        Ok(_) => {}
         Err(error) => {
-            tracing::error!(%error, "failed to look up timer");
+            tracing::error!(%error, "failed to delete timer");
             return message(500, "Failed to delete timer from db");
         }
-    }
-
-    let timer_id = param.id;
-    let result = Timer::query().filter(Timer::id.eq(&timer_id)).delete().await;
-    if let Err(error) = result {
-        tracing::error!(%error, "failed to delete timer");
-        return message(500, "Failed to delete timer from db");
     }
 
     ws_hub.broadcast(

@@ -60,47 +60,28 @@ pub async fn get_update(request: Request) -> Response {
         return message(401, "Unauthorized");
     };
 
-    let alarms = match Alarm::query()
-        .filter(Alarm::user.eq(&context.session.user_id))
-        .get()
-        .await
-    {
-        Ok(alarms) => alarms,
-        Err(error) => {
-            tracing::error!(%error, "failed to load alarms");
-            return message(404, "Alarms not found");
-        }
-    };
-    let devices = match Device::query()
-        .filter(Device::user.eq(&context.session.user_id))
-        .get()
-        .await
-    {
-        Ok(devices) => devices,
-        Err(error) => {
-            tracing::error!(%error, "failed to load devices");
-            return message(404, "Devices not found");
-        }
-    };
-
-    let timers = match Timer::query()
-        .filter(Timer::user.eq(&context.session.user_id))
-        .get()
-        .await
-    {
-        Ok(timers) => timers.iter().map(Timer::to_out).collect(),
-        Err(error) => {
-            tracing::error!(%error, "failed to load timers");
-            return message(404, "Timers not found");
-        }
-    };
-
-    data(UpdateResponse {
-        user: context.user.to_out(),
-        alarms: alarms.iter().map(Alarm::to_out).collect(),
-        devices: devices.iter().map(Device::to_out).collect(),
-        timers,
+    let user_id = context.session.user_id.clone();
+    let user = context.user.to_out();
+    let snapshot = db::transaction(async |_| {
+        let alarms = Alarm::query().filter(Alarm::user.eq(&user_id)).get().await?;
+        let devices = Device::query().filter(Device::user.eq(&user_id)).get().await?;
+        let timers = Timer::query().filter(Timer::user.eq(&user_id)).get().await?;
+        Ok(UpdateResponse {
+            user: user.clone(),
+            alarms: alarms.iter().map(Alarm::to_out).collect(),
+            devices: devices.iter().map(Device::to_out).collect(),
+            timers: timers.iter().map(Timer::to_out).collect(),
+        })
     })
+    .await;
+
+    match snapshot {
+        Ok(update) => data(update),
+        Err(error) => {
+            tracing::error!(%error, "failed to load update snapshot");
+            message(500, "Failed to load update")
+        }
+    }
 }
 
 pub async fn is_session_valid() -> Response {
@@ -113,16 +94,21 @@ pub async fn update_ws_token(ws_hub: Inject<WsHub>, request: Request) -> Respons
     };
 
     let ws_token = generate_token(WS_TOKEN_STRING_LENGTH);
-    let mut session = context.session.clone();
-    ws_hub.disconnect(&session.ws_token);
-    if let Err(error) = update!(session {
-        ws_token: ws_token.clone()
-    })
-    .await
-    {
-        tracing::error!(%error, "failed to update session");
-        return message(500, "Failed to update session");
+    let old_ws_token = context.session.ws_token.clone();
+    let session_id = context.session.id.clone();
+    let result =
+        db::query!("UPDATE sessions SET WsToken = {ws_token} WHERE ID = {session_id} AND WsToken = {old_ws_token}")
+            .update()
+            .await;
+    match result {
+        Ok(0) => return message(409, "Session changed"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to update session");
+            return message(500, "Failed to update session");
+        }
     }
+    ws_hub.disconnect(&old_ws_token);
 
     data(json!({ "wsToken": ws_token }))
 }
@@ -136,24 +122,27 @@ pub async fn refresh_token(ws_hub: Inject<WsHub>, settings: Inject<Settings>, re
     let session_length = settings.snapshot().session_length;
     let length = if session_length == 0 { 600_000 } else { session_length };
 
-    let mut session = context.session.clone();
     let token = format!("{user_id}{}", generate_token(TOKEN_STRING_LENGTH));
     let ws_token = format!("{user_id}{}", generate_token(WS_TOKEN_STRING_LENGTH));
     let ws_pair = format!("{user_id}{}", generate_token(WS_PAIR_LENGTH));
     let time = now_ms() + length;
-    ws_hub.disconnect(&session.ws_token);
-
-    if let Err(error) = update!(session {
-        token: token.clone(),
-        ws_token: ws_token.clone(),
-        ws_pair: ws_pair.clone(),
-        time
-    })
-    .await
-    {
-        tracing::error!(%error, "failed to update session");
-        return message(500, "Failed to update session");
+    let session_id = context.session.id.clone();
+    let old_token = context.session.token.clone();
+    let old_ws_token = context.session.ws_token.clone();
+    let result = db::query!(
+        "UPDATE sessions SET Token = {token}, WsToken = {ws_token}, WsPair = {ws_pair}, Time = {time} WHERE ID = {session_id} AND Token = {old_token} AND WsToken = {old_ws_token}"
+    )
+    .update()
+    .await;
+    match result {
+        Ok(0) => return message(409, "Session changed"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to update session");
+            return message(500, "Failed to update session");
+        }
     }
+    ws_hub.disconnect(&old_ws_token);
 
     data(RefreshTokenResponse {
         token,
@@ -242,6 +231,9 @@ pub async fn edit_user(
     })
     .await
     {
+        if db::is_unique_violation(&error) {
+            return message(400, "Email already in use");
+        }
         tracing::error!(%error, "failed to update user");
         return message(500, "Failed to update user");
     }

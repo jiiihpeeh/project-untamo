@@ -92,16 +92,6 @@ pub async fn update(
         return message(400, "Bad request");
     }
 
-    let existing = Alarm::query().filter(Alarm::id.eq(&param.id)).first().await;
-    match existing {
-        Ok(Some(existing)) if existing.user == context.session.user_id => {}
-        Ok(_) => return message(500, "Failed to edit alarm in db"),
-        Err(error) => {
-            tracing::error!(%error, "failed to look up alarm");
-            return message(500, "Failed to edit alarm in db");
-        }
-    }
-
     let alarm_id = param.id.clone();
     let occurrence = alarm_in.occurrence.clone();
     let time = Alarm::pack_time(&alarm_in);
@@ -124,9 +114,13 @@ pub async fn update(
     .update()
     .await;
 
-    if let Err(error) = result {
-        tracing::error!(%error, "failed to edit alarm");
-        return message(500, "Failed to edit alarm in db");
+    match result {
+        Ok(0) => return message(404, "Alarm not found"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to edit alarm");
+            return message(500, "Failed to edit alarm in db");
+        }
     }
 
     let out = AlarmOut { modified, ..alarm_in };
@@ -145,24 +139,18 @@ pub async fn destroy(
         return message(401, "Unauthorized");
     };
 
-    let existing = Alarm::query().filter(Alarm::id.eq(&param.id)).first().await;
-    match existing {
-        Ok(Some(existing)) if existing.user == context.session.user_id => {}
-        Ok(_) => return message(500, "Failed to delete alarm from db"),
-        Err(error) => {
-            tracing::error!(%error, "failed to look up alarm");
-            return message(500, "Failed to delete alarm from db");
-        }
-    }
-
     let alarm_id = param.id;
     let user_id = context.session.user_id.clone();
     let result = db::query!("DELETE FROM alarms WHERE ID = {alarm_id} AND User = {user_id}")
         .delete()
         .await;
-    if let Err(error) = result {
-        tracing::error!(%error, "failed to delete alarm");
-        return message(500, "Failed to delete alarm from db");
+    match result {
+        Ok(0) => return message(404, "Alarm not found"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to delete alarm");
+            return message(500, "Failed to delete alarm from db");
+        }
     }
 
     ws_hub.broadcast(

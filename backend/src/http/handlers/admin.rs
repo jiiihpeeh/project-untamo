@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -57,13 +58,15 @@ pub async fn login(request: Request) -> Response {
     let time = now_ms() + 600_000;
     let user_id = context.user.id.clone();
 
-    let _ = Admin::query().filter(Admin::user_id.eq(&user_id)).delete().await;
-
     let token_for_cleanup = admin_token.clone();
-    let created = create!(Admin {
-        token: admin_token.clone(),
-        user_id,
-        time,
+    let created = db::transaction(async |_| {
+        Admin::query().filter(Admin::user_id.eq(&user_id)).delete().await?;
+        create!(Admin {
+            token: admin_token.clone(),
+            user_id: user_id.clone(),
+            time,
+        })
+        .await
     })
     .await;
 

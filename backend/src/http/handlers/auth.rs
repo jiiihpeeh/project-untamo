@@ -155,7 +155,8 @@ pub async fn login(settings: Inject<Settings>, request: Request) -> Response {
         }
     };
 
-    if !verify_password(&login.password, user.password.as_str()).await {
+    let password_hash = user.password.clone();
+    if !verify_password(&login.password, password_hash.as_str()).await {
         return message(401, "Wrong password or failed to hash password");
     }
 
@@ -167,6 +168,22 @@ pub async fn login(settings: Inject<Settings>, request: Request) -> Response {
             return message(500, "Failed to add session to db");
         }
     };
+
+    // A password reset/change can race with an already-verified login. Re-check
+    // the stored hash after creating the session and discard the session if it
+    // changed underneath us.
+    match User::query().filter(User::id.eq(&user.id)).first().await {
+        Ok(Some(current)) if current.password == password_hash => {}
+        Ok(_) => {
+            let _ = Session::query().filter(Session::id.eq(&session.id)).delete().await;
+            return message(401, "Wrong password or failed to hash password");
+        }
+        Err(error) => {
+            tracing::error!(%error, "failed to re-check user after login");
+            let _ = Session::query().filter(Session::id.eq(&session.id)).delete().await;
+            return message(500, "Failed to validate session");
+        }
+    }
 
     data(LogInResponse {
         token: session.token,
@@ -251,23 +268,78 @@ pub async fn register(settings: Inject<Settings>, request: Request) -> Response 
         }
     };
 
-    let count = User::query().count().await.unwrap_or(0);
-    let owner_admin = count == 0;
+    enum RegistrationResult {
+        Created { active: bool, activate: String },
+        EmailInUse,
+    }
+
     let settings_snapshot = settings.snapshot();
-    let mut active = owner_admin;
-    let mut activate = if owner_admin {
-        String::new()
-    } else {
-        generate_token(16).chars().take(16).collect::<String>()
+    let email = form.email.clone();
+    let first_name = form.first_name.clone();
+    let last_name = form.last_name.clone();
+    let screen_name = User::screen_name_for(&email, &first_name, &last_name);
+    let outcome = db::transaction(async |_| {
+        if User::query()
+            .filter(User::email.eq(&form.email))
+            .first()
+            .await?
+            .is_some()
+        {
+            return Ok(RegistrationResult::EmailInUse);
+        }
+        let count = User::query().count().await?;
+        let owner_admin = count == 0;
+        let mut active = owner_admin;
+        let mut activate = if owner_admin {
+            String::new()
+        } else {
+            generate_token(16).chars().take(16).collect::<String>()
+        };
+        if settings_snapshot.activate_auto {
+            active = true;
+            activate.clear();
+        }
+        let created = create!(User {
+            id: new_ulid(),
+            email: form.email.clone(),
+            first_name: form.first_name.clone(),
+            last_name: form.last_name.clone(),
+            screen_name: screen_name.clone(),
+            admin: owner_admin,
+            owner: owner_admin,
+            active,
+            password: password_hash.clone(),
+            activate: activate.clone(),
+            registered: now_ms(),
+            password_reset_request_time: 0,
+            password_reset_token: String::new(),
+        })
+        .await;
+        if let Err(error) = created {
+            if db::is_unique_violation(&error) {
+                return Ok(RegistrationResult::EmailInUse);
+            }
+            return Err(error);
+        }
+        Ok(RegistrationResult::Created { active, activate })
+    })
+    .await;
+
+    let result = match outcome {
+        Ok(result) => result,
+        Err(error) => {
+            tracing::error!(%error, "failed to add user");
+            return message(500, "Failed to add user to db");
+        }
+    };
+    let RegistrationResult::Created { active, activate } = result else {
+        return message(400, "Email already in use");
     };
 
-    if settings_snapshot.activate_auto {
-        active = true;
-        activate.clear();
-    } else if settings_snapshot.activate_email {
-        let recipient = form.email.clone();
-        let activation_code = activate.clone();
-        let config = settings_snapshot.clone();
+    if !active && settings_snapshot.activate_email {
+        let recipient = email;
+        let activation_code = activate;
+        let config = settings_snapshot;
         laravel::task::background(async move {
             let body = format!("Your activation code for Untamo is: {activation_code}");
             let sent = emailer::send_with_config(config, "Activate your account", &body, &recipient).await;
@@ -284,28 +356,6 @@ pub async fn register(settings: Inject<Settings>, request: Request) -> Response 
             Ok(())
         })
         .ok();
-    }
-
-    let user = create!(User {
-        id: new_ulid(),
-        email: form.email.clone(),
-        first_name: form.first_name.clone(),
-        last_name: form.last_name.clone(),
-        screen_name: User::screen_name_for(&form.email, &form.first_name, &form.last_name),
-        admin: owner_admin,
-        owner: owner_admin,
-        active,
-        password: password_hash,
-        activate,
-        registered: now_ms(),
-        password_reset_request_time: 0,
-        password_reset_token: String::new(),
-    })
-    .await;
-
-    if let Err(error) = user {
-        tracing::error!(%error, "failed to add user");
-        return message(500, "Failed to add user to db");
     }
 
     ok_message("User registered")
@@ -538,22 +588,27 @@ pub async fn activate_account(store: Inject<CaptchaStore>, request: Request) -> 
         return message(401, "Unauthorized");
     };
 
+    let verification = activation.verification.trim();
     if user.active {
         return message(400, "User is already active");
     }
-    if user.activate.is_empty() || !constant_time_eq(&user.activate, &activation.verification) {
+    if user.activate.is_empty() || !constant_time_eq(&user.activate, verification) {
         return message(400, "Wrong verification");
     }
 
-    let mut user = user;
-    if let Err(error) = update!(user {
-        active: true,
-        activate: ""
-    })
-    .await
-    {
-        tracing::error!(%error, "failed to update user");
-        return message(500, "Failed to update user");
+    let user_id = user.id.clone();
+    let updated = db::query!(
+        "UPDATE users SET Active = 1, Activate = '' WHERE ID = {user_id} AND Active = 0 AND Activate = {verification}"
+    )
+    .update()
+    .await;
+    match updated {
+        Ok(0) => return message(400, "Wrong verification"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to activate user");
+            return message(500, "Failed to update user");
+        }
     }
 
     ok_message("User activated")
@@ -644,16 +699,21 @@ pub async fn reset_password(ws_hub: Inject<WsHub>, request: Request) -> Response
         }
     };
 
-    let mut user = user;
-    if let Err(error) = update!(user {
-        password: password_hash,
-        password_reset_token: "",
-        password_reset_request_time: 0
-    })
-    .await
-    {
-        tracing::error!(%error, "failed to update user");
-        return message(500, "Failed to update user");
+    let user_id = user.id.clone();
+    let reset_token = reset.password_reset_token.clone();
+    let cutoff = now_ms().saturating_sub(605_000);
+    let updated = db::query!(
+        "UPDATE users SET Password = {password_hash}, PasswordResetToken = '', PasswordResetRequestTime = 0 WHERE ID = {user_id} AND PasswordResetToken = {reset_token} AND PasswordResetRequestTime >= {cutoff}"
+    )
+    .update()
+    .await;
+    match updated {
+        Ok(0) => return message(400, "Wrong reset token"),
+        Ok(_) => {}
+        Err(error) => {
+            tracing::error!(%error, "failed to update user");
+            return message(500, "Failed to update user");
+        }
     }
 
     if let Err(error) = delete_user_sessions_with_ws(&ws_hub, &user.id).await {
