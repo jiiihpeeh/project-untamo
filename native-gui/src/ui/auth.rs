@@ -8,6 +8,14 @@ use crate::ui::state::Route;
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
 
+const LOGIN_STACK_HEIGHT: f32 = 364.0;
+const REGISTER_FORM_HEIGHT: f32 = 492.0;
+const REGISTER_FEEDBACK_LINE_HEIGHT: f32 = 18.0;
+
+fn centered_top_gap(usable_height: f32, content_height: f32) -> f32 {
+    ((usable_height - content_height) * 0.5).max(12.0)
+}
+
 fn auth_form<T>(ui: &mut Ui, p: &Palette, width: f32, add: impl FnOnce(&mut Ui) -> T) -> T {
     let frame = egui::Frame::new()
         .fill(p.form_bg())
@@ -61,10 +69,9 @@ impl UntamoApp {
                 // area between the navbar and the bottom of the window. This
                 // keeps the layout balanced on any window size while still
                 // scrolling cleanly when the viewport is short.
-                const LOGIN_STACK_HEIGHT: f32 = 364.0;
                 let nav_height = self.state.height.max(32) as f32;
                 let usable_height = (viewport.height() - nav_height - 32.0).max(120.0);
-                let top_gap = ((usable_height - LOGIN_STACK_HEIGHT) * 0.5).max(12.0);
+                let top_gap = centered_top_gap(usable_height, LOGIN_STACK_HEIGHT);
                 ui.add_space(top_gap);
 
                 let form_width = (ui.available_width() * 0.9).min(500.0);
@@ -366,12 +373,18 @@ impl UntamoApp {
             self.spawn_register_check();
         }
 
+        let ctx = ui.ctx().clone();
+        let viewport = ctx.viewport_rect();
+        let nav_height = self.state.height.max(32) as f32;
+        let usable_height = (viewport.height() - nav_height - 32.0).max(120.0);
+        let form_height = REGISTER_FORM_HEIGHT
+            + self.register.feedback.len() as f32 * REGISTER_FEEDBACK_LINE_HEIGHT;
         let content_width = ui.available_width();
         ui.allocate_ui_with_layout(
             egui::vec2(content_width, 0.0),
             Layout::top_down(egui::Align::Center),
             |ui| {
-                ui.add_space((ui.available_height() * 0.06).clamp(20.0, 100.0));
+                ui.add_space(centered_top_gap(usable_height, form_height));
                 let form_width = (ui.available_width() * 0.9).min(500.0);
                 auth_form(ui, p, form_width, |ui| {
                     form_label(ui, p, "First name (Optional)");
@@ -745,5 +758,17 @@ impl UntamoApp {
         if outcome.close || outcome.inner {
             self.show_resend = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn centered_top_gap_centers_register_form_and_clamps_short_viewports() {
+        assert_eq!(centered_top_gap(756.0, REGISTER_FORM_HEIGHT), 132.0);
+        assert_eq!(centered_top_gap(400.0, REGISTER_FORM_HEIGHT), 12.0);
+        assert_eq!(centered_top_gap(600.0, LOGIN_STACK_HEIGHT), 118.0);
     }
 }

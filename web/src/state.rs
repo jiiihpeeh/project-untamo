@@ -1151,6 +1151,9 @@ impl Store {
                 history.push_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(route.path()));
         }
         self.route.set(route);
+        if let Some(window) = window() {
+            let _ = window.scroll_to_with_x_and_y(0.0, 0.0);
+        }
     }
 
     pub fn open_modal(&self, modal: Modal) {

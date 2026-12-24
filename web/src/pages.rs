@@ -150,6 +150,14 @@ pub fn RegisterPage() -> impl IntoView {
     let form_pass = RwSignal::new(None::<bool>);
     let light = move || store.data.with(|data| data.state.is_light);
     let match_ok = move || password.get().len() > 5 && password.get() == confirm.get();
+    let register_style = move || {
+        store.data.with(|data| {
+            let reserved = data.state.mt + data.state.mb + data.state.height + 2;
+            format!(
+                "min-height: calc(100vh - {reserved}px); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 0; box-sizing: border-box;"
+            )
+        })
+    };
 
     Effect::new(move |_| {
         let email_value = email.get();
@@ -216,9 +224,10 @@ pub fn RegisterPage() -> impl IntoView {
     });
 
     view! {
+        <div style=register_style>
         <form
             class=move || if light() { "UserForm" } else { "UserFormDark" }
-            style="width: min(500px, 90vw); margin: 30% auto 0 auto;"
+            style="width: min(500px, 90vw); margin: 0 auto;"
             on:submit=move |ev| {
                 ev.prevent_default();
                 if match_ok() && form_pass.get_untracked() != Some(false) {
@@ -299,6 +308,7 @@ pub fn RegisterPage() -> impl IntoView {
                 </div>
             </div>
         </form>
+        </div>
     }
 }
 

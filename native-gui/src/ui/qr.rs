@@ -668,19 +668,21 @@ impl UntamoApp {
                         }
                     },
                 );
-                ui.add_space(10.0);
-                widgets::divider(ui, p);
-                ui.add_space(4.0);
-                widgets::field_label(ui, p, "Or enter QR token / JSON payload");
-                widgets::text_input(
-                    ui,
-                    p,
-                    &mut self.qr.login_input,
-                    "",
-                    false,
-                    380.0,
-                    "QR token or JSON payload",
-                );
+                if cfg!(debug_assertions) {
+                    ui.add_space(10.0);
+                    widgets::divider(ui, p);
+                    ui.add_space(4.0);
+                    widgets::field_label(ui, p, "Or enter QR token / JSON payload");
+                    widgets::text_input(
+                        ui,
+                        p,
+                        &mut self.qr.login_input,
+                        "",
+                        false,
+                        380.0,
+                        "QR token or JSON payload",
+                    );
+                }
                 if let Some(error) = &self.qr.login_error {
                     ui.label(
                         RichText::new(error)
@@ -689,16 +691,18 @@ impl UntamoApp {
                     );
                 }
                 ui.add_space(6.0);
-                let can_submit = !self.qr.login_input.trim().is_empty();
                 widgets::modal_actions(ui, |ui| {
-                    let submit = ui.add_enabled_ui(can_submit, |ui| {
-                        widgets::button(ui, p, "Log In", ButtonVariant::Primary, ButtonSize::Md)
-                    });
-                    if submit.inner.clicked() {
-                        let input = self.qr.login_input.trim().to_owned();
-                        match self.submit_qr_login(&input) {
-                            Ok(()) => close = true,
-                            Err(err) => self.qr.login_error = Some(err),
+                    if cfg!(debug_assertions) {
+                        let can_submit = !self.qr.login_input.trim().is_empty();
+                        let submit = ui.add_enabled_ui(can_submit, |ui| {
+                            widgets::button(ui, p, "Log In", ButtonVariant::Primary, ButtonSize::Md)
+                        });
+                        if submit.inner.clicked() {
+                            let input = self.qr.login_input.trim().to_owned();
+                            match self.submit_qr_login(&input) {
+                                Ok(()) => close = true,
+                                Err(err) => self.qr.login_error = Some(err),
+                            }
                         }
                     }
                     if widgets::button(ui, p, "Cancel", ButtonVariant::Outline, ButtonSize::Md)

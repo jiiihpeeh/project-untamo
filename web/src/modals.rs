@@ -2844,6 +2844,14 @@ fn render_qr_data_url(payload: &str) -> Option<String> {
     ))
 }
 
+fn qr_camera_unsupported_message() -> &'static str {
+    if cfg!(debug_assertions) {
+        "This browser cannot scan QR codes. Enter the payload below."
+    } else {
+        "This browser cannot scan QR codes. Use a supported browser or sign in with email and password."
+    }
+}
+
 #[component]
 fn QrLoginModal() -> impl IntoView {
     let store = expect_context::<Store>();
@@ -2948,16 +2956,14 @@ fn QrLoginModal() -> impl IntoView {
                     Reflect::construct(&constructor, &Array::of1(options.as_ref())).ok()
                 });
             let Some(detector) = detector else {
-                camera_error
-                    .set("This browser cannot scan QR codes. Enter the payload below.".to_owned());
+                camera_error.set(qr_camera_unsupported_message().to_owned());
                 return;
             };
             let detect_fn = Reflect::get(&detector, &JsValue::from_str("detect"))
                 .ok()
                 .and_then(|value| value.dyn_into::<Function>().ok());
             let Some(detect_fn) = detect_fn else {
-                camera_error
-                    .set("This browser cannot scan QR codes. Enter the payload below.".to_owned());
+                camera_error.set(qr_camera_unsupported_message().to_owned());
                 return;
             };
             while scanning.get_untracked() {
@@ -3016,14 +3022,32 @@ fn QrLoginModal() -> impl IntoView {
                         {move || if scanning.get() { "Camera Active" } else { "Activate Camera" }}
                     </button>
                 </div>
-                <div class="divider my-2"></div>
-                <p class="text-sm opacity-70 mb-1">"Or enter the QR token / payload manually:"</p>
-                <input class="input input-bordered w-full" type="text"
-                    prop:value=move || payload.get()
-                    on:input=move |ev| payload.set(input_value(&ev)) />
+                {move || {
+                    if cfg!(debug_assertions) {
+                        Some(view! {
+                            <>
+                            <div class="divider my-2"></div>
+                            <p class="text-sm opacity-70 mb-1">"Or enter the QR token / payload manually:"</p>
+                            <input class="input input-bordered w-full" type="text"
+                                prop:value=move || payload.get()
+                                on:input=move |ev| payload.set(input_value(&ev)) />
+                            </>
+                        })
+                    } else {
+                        None
+                    }
+                }}
                 <div class="modal-action">
                     <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
-                    <button class="btn btn-success btn-sm" on:click=move |_| submit_qr.run(payload.get())>"Log In"</button>
+                    {move || {
+                        if cfg!(debug_assertions) {
+                            Some(view! {
+                                <button class="btn btn-success btn-sm" on:click=move |_| submit_qr.run(payload.get())>"Log In"</button>
+                            })
+                        } else {
+                            None
+                        }
+                    }}
                 </div>
             </div>
             <div class="modal-backdrop" on:click=move |_| close()></div>

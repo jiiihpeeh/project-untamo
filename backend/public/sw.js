@@ -1,7 +1,15 @@
-const CACHE_NAME = "untamo-shell-v1";
+const CACHE_NAME = "untamo-shell-v2";
 const RUNTIME_CACHE = "untamo-runtime-v1";
 const AUTH_CACHE_KEY = "/__untamo_auth";
 const UPDATE_CACHE_KEY = "/__untamo_update";
+
+async function clearCachedAuth() {
+  const cache = await caches.open(RUNTIME_CACHE);
+  await Promise.all([
+    cache.delete(AUTH_CACHE_KEY),
+    cache.delete(UPDATE_CACHE_KEY),
+  ]);
+}
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -120,9 +128,7 @@ self.addEventListener("message", (event) => {
       )
     );
   } else if (message.type === "untamo-signout") {
-    event.waitUntil(
-      caches.open(RUNTIME_CACHE).then((cache) => cache.delete(AUTH_CACHE_KEY))
-    );
+    event.waitUntil(clearCachedAuth());
   }
 });
 
@@ -145,7 +151,7 @@ self.addEventListener("push", (event) => {
         },
       });
       if (response.status === 401) {
-        await authCache.delete(AUTH_CACHE_KEY);
+        await clearCachedAuth();
         return;
       }
       if (!response.ok) {
