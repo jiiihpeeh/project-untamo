@@ -5,7 +5,9 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
-use untamo_core::domain::alarm_time::time_to_next_alarm_at;
+use untamo_core::domain::alarm_time::{
+    ALARM_CATCH_UP_MS, next_alarm_due_ms, next_alarm_timestamp_at,
+};
 use untamo_core::domain::reminder::{due_timer_reminder_at, next_timer_reminder_at};
 use untamo_core::{BaselineSyncOutcome, PersistedState, load_state};
 
@@ -80,17 +82,16 @@ fn gui_running(state_path: &Path) -> bool {
 
 fn next_scheduled_alarm(state: &PersistedState, now: DateTime<Local>) -> Option<ScheduledAlarm> {
     let current_device = state.current_device.as_deref()?;
-    let now_ms = now.timestamp_millis();
     let mut earliest: Option<ScheduledAlarm> = None;
     for alarm in &state.alarms {
         if !alarm.active || !alarm.devices.iter().any(|device| device == current_device) {
             continue;
         }
-        let remaining = time_to_next_alarm_at(alarm, now);
-        if remaining <= 0 {
+        let Some(due_ms) = next_alarm_due_ms(alarm, now, ALARM_CATCH_UP_MS)
+            .or_else(|| next_alarm_timestamp_at(alarm, now))
+        else {
             continue;
-        }
-        let due_ms = now_ms.saturating_add(remaining);
+        };
         if earliest
             .as_ref()
             .is_none_or(|current| due_ms < current.due_ms)
@@ -329,7 +330,7 @@ pub fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{Datelike, Duration as ChronoDuration};
+    use chrono::{Datelike, Duration as ChronoDuration, TimeZone};
     use untamo_core::models::{Alarm, AlarmCases, Device, DeviceType};
 
     fn temp_state_path(label: &str) -> PathBuf {
@@ -414,6 +415,26 @@ mod tests {
             &state,
             state.current_device.as_deref()
         ));
+    }
+
+    #[test]
+    fn recent_missed_alarm_is_selected_for_catch_up() {
+        let now = Local
+            .with_ymd_and_hms(2026, 7, 15, 8, 0, 30)
+            .single()
+            .expect("local test time");
+        let target = Local
+            .with_ymd_and_hms(2026, 7, 15, 8, 0, 0)
+            .single()
+            .expect("local target");
+        let mut alarm = test_alarm("caught-up", 0, [8, 0], vec!["dev-1"]);
+        alarm.date = [2026, 7, 15];
+        alarm.modified = 0;
+        let state = test_state(vec![alarm]);
+        let scheduled = next_scheduled_alarm(&state, now).expect("caught-up alarm");
+        assert_eq!(scheduled.alarm.id, "caught-up");
+        assert_eq!(scheduled.due_ms, target.timestamp_millis());
+        assert!(scheduled.due_ms < now.timestamp_millis());
     }
 
     #[test]

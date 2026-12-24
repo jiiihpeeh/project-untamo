@@ -1,12 +1,13 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
-use chrono::{Local, NaiveDate, TimeZone};
+use chrono::{Local, TimeZone};
 use gloo_timers::callback::{Interval, Timeout};
 use js_sys::{ArrayBuffer, Uint8Array};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
-use untamo_core::domain::alarm_time::time_for_next_alarm;
+use untamo_core::domain::alarm_time::{ALARM_CATCH_UP_MS, next_alarm_due_ms, time_for_next_alarm};
 use untamo_core::models::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -676,6 +677,21 @@ thread_local! {
     static BACKGROUND_REFRESHING: Cell<bool> = const { Cell::new(false) };
     static LAST_BACKGROUND_REFRESH_MS: Cell<i64> = const { Cell::new(0) };
     static LAST_SESSION_RETRY_MS: Cell<i64> = const { Cell::new(0) };
+    static LAST_RUNG_DUE: RefCell<HashMap<String, i64>> = RefCell::new(HashMap::new());
+}
+
+fn was_rung(alarm_id: &str, due_ms: i64) -> bool {
+    LAST_RUNG_DUE.with(|last| last.borrow().get(alarm_id) == Some(&due_ms))
+}
+
+fn mark_rung(alarm_id: &str, due_ms: i64) {
+    LAST_RUNG_DUE.with(|last| {
+        last.borrow_mut().insert(alarm_id.to_owned(), due_ms);
+    });
+}
+
+fn clear_rung_history() {
+    LAST_RUNG_DUE.with(|last| last.borrow_mut().clear());
 }
 
 fn service_worker_container() -> Option<web_sys::ServiceWorkerContainer> {
@@ -890,6 +906,32 @@ mod wasm_tests {
     }
 
     #[wasm_bindgen_test]
+    fn due_window_recovers_late_recurring_alarm_once() {
+        let target = Local
+            .with_ymd_and_hms(2026, 7, 15, 12, 0, 0)
+            .single()
+            .expect("local test time");
+        let target_ms = target.timestamp_millis();
+        let mut alarm = Alarm {
+            id: "daily".to_owned(),
+            occurrence: AlarmCases::Daily,
+            time: [12, 0],
+            active: true,
+            ..Default::default()
+        };
+        let late = target_ms + 30_000;
+        assert_eq!(next_due_ms(&alarm, late), Some(target_ms));
+        assert!(!was_rung(&alarm.id, target_ms));
+        mark_rung(&alarm.id, target_ms);
+        assert!(was_rung(&alarm.id, target_ms));
+
+        alarm.modified = target_ms + 10_000;
+        assert_eq!(next_due_ms(&alarm, late), None);
+        clear_rung_history();
+        assert!(!was_rung(&alarm.id, target_ms));
+    }
+
+    #[wasm_bindgen_test]
     async fn audio_cache_roundtrips_in_indexeddb() {
         let _ = audio_db_clear().await;
         assert!(cached_audio_bytes("wasm-test-tune").await.is_none());
@@ -904,44 +946,8 @@ mod wasm_tests {
 }
 
 fn next_due_ms(alarm: &Alarm, now: i64) -> Option<i64> {
-    let snoozer = if alarm.snooze.is_empty() {
-        None
-    } else {
-        let min_snooze = *alarm.snooze.iter().min().unwrap_or(&0);
-        let max_snooze = *alarm.snooze.iter().max().unwrap_or(&0);
-        if max_snooze < min_snooze + 30 * 60 * 1000 && min_snooze > now - 30 * 60 * 1000 {
-            let snoozer = max_snooze + 5 * 60 * 1000;
-            (snoozer >= now - 60_000).then_some(snoozer)
-        } else {
-            None
-        }
-    };
-    let base = if alarm.occurrence == AlarmCases::Once {
-        let naive = NaiveDate::from_ymd_opt(
-            alarm.date[0] as i32,
-            alarm.date[1] as u32,
-            alarm.date[2] as u32,
-        )
-        .and_then(|date| date.and_hms_opt(alarm.time[0] as u32, alarm.time[1] as u32, 0))?;
-        let target = match Local.from_local_datetime(&naive) {
-            chrono::LocalResult::Single(dt) => dt.timestamp_millis(),
-            chrono::LocalResult::Ambiguous(first, _) => first.timestamp_millis(),
-            chrono::LocalResult::None => return snoozer,
-        };
-        if target > now || (target >= now - 60_000 && snoozer.is_none()) {
-            Some(target)
-        } else {
-            None
-        }
-    } else {
-        time_for_next_alarm(alarm).map(|time| time.timestamp_millis())
-    };
-    match (base, snoozer) {
-        (Some(base), Some(snoozer)) => Some(base.min(snoozer)),
-        (Some(base), None) => Some(base),
-        (None, Some(snoozer)) => Some(snoozer),
-        (None, None) => None,
-    }
+    let now = Local.timestamp_millis_opt(now).single()?;
+    next_alarm_due_ms(alarm, now, ALARM_CATCH_UP_MS)
 }
 
 impl Store {
@@ -1569,6 +1575,7 @@ impl Store {
     pub fn clear_session(&self) {
         self.disconnect_action_socket();
         ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
+        clear_rung_history();
         worker_message("untamo-signout", None, None);
         spawn_local(async {
             let _ = audio_db_clear().await;
@@ -3284,11 +3291,11 @@ impl Store {
                     }
                 })
                 .filter_map(|alarm| next_due_ms(alarm, now).map(|time| (time, alarm.clone())))
-                .filter(|(time, _)| *time <= now + 500 && *time >= now - 60_000)
+                .filter(|(time, alarm)| !was_rung(&alarm.id, *time))
                 .min_by_key(|(time, _)| *time)
-                .map(|(_, alarm)| alarm)
         });
-        if let Some(alarm) = candidate {
+        if let Some((due_ms, alarm)) = candidate {
+            mark_rung(&alarm.id, due_ms);
             let store = *self;
             let tune = alarm.tune.clone();
             let label = alarm.label.clone();

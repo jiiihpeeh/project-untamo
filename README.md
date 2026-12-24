@@ -215,6 +215,8 @@ interface (`SERVER_HOST=0.0.0.0`, or `--lan` with the test session); set
 - [`docs/EGUI_AND_ANDROID_TODO.md`](docs/EGUI_AND_ANDROID_TODO.md) — desktop/Android work checklist.
 - [`docs/LEPTOS_FRONTEND_TODO.md`](docs/LEPTOS_FRONTEND_TODO.md) — Leptos web parity/status notes.
 - [`docs/CROSS_PLATFORM_TODO.md`](docs/CROSS_PLATFORM_TODO.md) — remaining reliability, parity, push, release, and verification TODO (platform coverage expansion excluded).
+- [`docs/ALARM_DELIVERY_TEST_PLAN.md`](docs/ALARM_DELIVERY_TEST_PLAN.md) — alarm delivery guarantees, scenario matrix, and release gate.
+- [`REVIEW_TODO.md`](REVIEW_TODO.md) — follow-up checklist from the external code review.
 - [`android/README.md`](android/README.md) — Android build, signing, push setup, and architecture notes.
 - [`web/README.md`](web/README.md) — web build and transport details.
 - [`deploy/README.md`](deploy/README.md) — production deployment (Docker Compose, systemd, TLS proxy, backups, push/VAPID rotation).

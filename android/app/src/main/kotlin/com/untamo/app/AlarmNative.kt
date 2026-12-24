@@ -1,6 +1,7 @@
 package com.untamo.app
 
 private external fun nativeComputeNextAlarm(stateJson: String): String
+private external fun nativeComputeNextAlarmWithCatchUp(stateJson: String): String
 private external fun nativeComputeNextReminder(stateJson: String): String
 private external fun nativeReminderDue(stateJson: String, timerId: String): Boolean
 private external fun nativeOnAlarmAction(action: String, alarmId: String): Boolean
@@ -11,11 +12,15 @@ private external fun nativeApplyAlarmAction(
 ): String
 private external fun nativeCompleteTimerReminder(statePath: String, timerId: String): String
 
-internal fun computeNextAlarmJson(stateJson: String): String {
+internal fun computeNextAlarmJson(stateJson: String, catchUp: Boolean = false): String {
     // Ensure the cdylib is loaded even when this runs in a BroadcastReceiver
     // process that has not created MainActivity yet.
     NativeLibrary.ensureLoaded()
-    return nativeComputeNextAlarm(stateJson)
+    return if (catchUp) {
+        nativeComputeNextAlarmWithCatchUp(stateJson)
+    } else {
+        nativeComputeNextAlarm(stateJson)
+    }
 }
 
 internal fun computeNextReminderJson(stateJson: String): String {

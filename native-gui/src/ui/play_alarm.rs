@@ -1,13 +1,44 @@
-use chrono::Local;
+use std::collections::HashMap;
+
+use chrono::{DateTime, Local};
 use eframe::egui::{self, Color32, Context, RichText, Sense, Ui};
 
-use untamo_core::domain::{random_ring_start_angles, time_to_next_alarm};
+use untamo_core::domain::{
+    ALARM_CATCH_UP_MS, next_alarm_due_ms, next_alarm_timestamp_at, random_ring_start_angles,
+};
 use untamo_core::models::{Alarm, CloseTask};
 
 use crate::app::UntamoApp;
 use crate::ui::state::{Route, TaskCalc, TaskUi};
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
+
+fn next_scheduled_ui_alarm(
+    alarms: &[Alarm],
+    current_device: &str,
+    now: DateTime<Local>,
+    last_rung: &HashMap<String, i64>,
+) -> Option<(String, i64)> {
+    let mut earliest: Option<(String, i64)> = None;
+    for alarm in alarms {
+        if !alarm.active || !alarm.devices.iter().any(|device| device == current_device) {
+            continue;
+        }
+        let due = next_alarm_due_ms(alarm, now, ALARM_CATCH_UP_MS)
+            .filter(|due| last_rung.get(&alarm.id) != Some(due))
+            .or_else(|| next_alarm_timestamp_at(alarm, now));
+        let Some(due) = due else {
+            continue;
+        };
+        if earliest
+            .as_ref()
+            .is_none_or(|(_, current_due)| due < *current_due)
+        {
+            earliest = Some((alarm.id.clone(), due));
+        }
+    }
+    earliest
+}
 
 impl UntamoApp {
     pub(crate) fn stop_audio(&mut self) {
@@ -48,7 +79,10 @@ impl UntamoApp {
 
     pub(crate) fn start_ringing(&mut self, ctx: &Context, alarm: Alarm) {
         crate::platform::android_show_alarm_over_lock_screen();
-        let now = Local::now().timestamp_millis();
+        let local_now = Local::now();
+        let now = local_now.timestamp_millis();
+        let due = next_alarm_due_ms(&alarm, local_now, ALARM_CATCH_UP_MS).unwrap_or(now);
+        self.last_rung_alarms.insert(alarm.id.clone(), due);
         self.scheduled_alarm = None;
         self.ringing_alarm = Some(alarm.id.clone());
         self.ring_started_at = Some(now);
@@ -271,6 +305,7 @@ impl UntamoApp {
                 .find(|alarm| {
                     alarm.id == id
                         && alarm.active
+                        && alarm.modified < due
                         && current_device
                             .as_ref()
                             .is_some_and(|device| alarm.devices.contains(device))
@@ -292,24 +327,12 @@ impl UntamoApp {
             self.scheduled_alarm = None;
             return;
         };
-        let mut earliest: Option<(String, i64)> = None;
-        for alarm in &self.state.alarms {
-            if !alarm.active || !alarm.devices.contains(&current_device) {
-                continue;
-            }
-            let remaining = time_to_next_alarm(alarm);
-            if remaining <= 0 {
-                continue;
-            }
-            let due = now + remaining;
-            if earliest
-                .as_ref()
-                .is_none_or(|(_, current_due)| due < *current_due)
-            {
-                earliest = Some((alarm.id.clone(), due));
-            }
-        }
-        self.scheduled_alarm = earliest;
+        self.scheduled_alarm = next_scheduled_ui_alarm(
+            &self.state.alarms,
+            &current_device,
+            local_now,
+            &self.last_rung_alarms,
+        );
     }
 
     pub(crate) fn page_play_alarm(&mut self, ui: &mut Ui, p: &Palette) {
@@ -519,5 +542,67 @@ impl UntamoApp {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+    use untamo_core::models::AlarmCases;
+
+    use super::*;
+
+    #[test]
+    fn watcher_selects_recent_missed_alarm_until_rung_is_tracked() {
+        let now = Local
+            .with_ymd_and_hms(2026, 7, 15, 8, 0, 30)
+            .single()
+            .expect("local test time");
+        let target = Local
+            .with_ymd_and_hms(2026, 7, 15, 8, 0, 0)
+            .single()
+            .expect("local target")
+            .timestamp_millis();
+        let alarm = Alarm {
+            id: "daily".to_owned(),
+            occurrence: AlarmCases::Daily,
+            time: [8, 0],
+            devices: vec!["dev-1".to_owned()],
+            snooze: vec![0],
+            active: true,
+            ..Default::default()
+        };
+        let mut rung = HashMap::new();
+        let selected =
+            next_scheduled_ui_alarm(std::slice::from_ref(&alarm), "dev-1", now, &rung)
+                .expect("due catch-up alarm");
+        assert_eq!(selected, ("daily".to_owned(), target));
+
+        rung.insert("daily".to_owned(), target);
+        let next = next_scheduled_ui_alarm(std::slice::from_ref(&alarm), "dev-1", now, &rung)
+            .expect("next future alarm");
+        assert_eq!(next.0, "daily");
+        assert!(next.1 > target + 60_000);
+    }
+
+    #[test]
+    fn watcher_skips_occurrence_superseded_by_edit() {
+        let now = Local
+            .with_ymd_and_hms(2026, 7, 15, 8, 0, 30)
+            .single()
+            .expect("local test time");
+        let alarm = Alarm {
+            id: "daily".to_owned(),
+            occurrence: AlarmCases::Daily,
+            time: [8, 0],
+            devices: vec!["dev-1".to_owned()],
+            snooze: vec![0],
+            active: true,
+            modified: now.timestamp_millis() - 10_000,
+            ..Default::default()
+        };
+        let selected = next_scheduled_ui_alarm(&[alarm], "dev-1", now, &HashMap::new())
+            .expect("next future alarm");
+        assert!(selected.1 > now.timestamp_millis() + 60_000);
     }
 }

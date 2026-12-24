@@ -1,6 +1,8 @@
 use chrono::{DateTime, Local};
 use untamo_core::PersistedState;
-use untamo_core::domain::alarm_time::time_to_next_alarm_at;
+use untamo_core::domain::alarm_time::{
+    ALARM_CATCH_UP_MS, next_alarm_due_ms, next_alarm_timestamp_at,
+};
 use untamo_core::domain::reminder::{next_timer_reminder_at, timer_reminder_due};
 use untamo_core::models::Alarm;
 
@@ -10,6 +12,18 @@ use untamo_core::models::Alarm;
 /// should be scheduled.
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub(crate) fn next_alarm_json(state_json: &str, now: DateTime<Local>) -> String {
+    next_alarm_json_with_catch_up(state_json, now, false)
+}
+
+/// Catch-up variant used when scheduling from a persisted snapshot (app start,
+/// boot, WorkManager/FCM sync): an occurrence missed within the grace window
+/// is scheduled immediately, while an occurrence already rung is skipped.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub(crate) fn next_alarm_catch_up_json(state_json: &str, now: DateTime<Local>) -> String {
+    next_alarm_json_with_catch_up(state_json, now, true)
+}
+
+fn next_alarm_json_with_catch_up(state_json: &str, now: DateTime<Local>, catch_up: bool) -> String {
     let Ok(state) = serde_json::from_str::<PersistedState>(state_json) else {
         return String::new();
     };
@@ -19,22 +33,25 @@ pub(crate) fn next_alarm_json(state_json: &str, now: DateTime<Local>) -> String 
     let Some(current_device) = state.current_device.as_ref() else {
         return String::new();
     };
-    let now_ms = now.timestamp_millis();
     let mut earliest: Option<(&Alarm, i64)> = None;
     for alarm in &state.alarms {
         if !alarm.active || !alarm.devices.contains(current_device) {
             continue;
         }
-        let remaining = time_to_next_alarm_at(alarm, now);
-        if remaining <= 0 {
+        let due_at = if catch_up {
+            next_alarm_due_ms(alarm, now, ALARM_CATCH_UP_MS)
+                .or_else(|| next_alarm_timestamp_at(alarm, now))
+        } else {
+            next_alarm_timestamp_at(alarm, now)
+        };
+        let Some(due_at) = due_at else {
             continue;
-        }
-        let due = now_ms.saturating_add(remaining);
+        };
         if earliest
             .as_ref()
-            .is_none_or(|(_, current_due)| due < *current_due)
+            .is_none_or(|(_, current_due)| due_at < *current_due)
         {
-            earliest = Some((alarm, due));
+            earliest = Some((alarm, due_at));
         }
     }
     let Some((alarm, due_at)) = earliest else {
@@ -212,6 +229,33 @@ mod tests {
         let logged_out_json = serde_json::to_string(&logged_out).unwrap();
         assert!(next_reminder_json(&logged_out_json, now).is_empty());
         assert!(!reminder_due(&logged_out_json, "sooner", now + 2_000));
+    }
+
+    #[test]
+    fn catch_up_schedules_recent_missed_occurrence_but_future_mode_does_not() {
+        let mut state = state_with_alarm(true, vec!["dev-phone"]);
+        state.alarms[0].occurrence = AlarmCases::Daily;
+        state.alarms[0].time = [8, 0];
+        state.alarms[0].snooze = vec![0];
+        state.alarms[0].modified = 0;
+        let json = serde_json::to_string(&state).unwrap();
+        let now = Local.with_ymd_and_hms(2026, 7, 15, 8, 0, 30).unwrap();
+        let target = Local
+            .with_ymd_and_hms(2026, 7, 15, 8, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let next_day = Local
+            .with_ymd_and_hms(2026, 7, 16, 8, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+
+        let future: serde_json::Value =
+            serde_json::from_str(&next_alarm_json(&json, now)).unwrap();
+        assert_eq!(future["dueAt"], next_day);
+        let caught_up: serde_json::Value =
+            serde_json::from_str(&next_alarm_catch_up_json(&json, now)).unwrap();
+        assert_eq!(caught_up["id"], "alarm-1");
+        assert_eq!(caught_up["dueAt"], target);
     }
 
     #[test]

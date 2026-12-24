@@ -38,6 +38,7 @@ object AlarmScheduler {
     private const val KEY_FIRING_ALARM_ID = "firing_alarm_id"
     private const val KEY_DISMISSED_ALARM_ID = "dismissed_alarm_id"
     private const val KEY_DISMISSED_AT = "dismissed_at"
+    private const val KEY_FIRED_OCCURRENCES = "fired_occurrences"
     private const val DISMISS_GUARD_MS = 30_000L
 
     private val actionExecutor = Executors.newSingleThreadExecutor()
@@ -142,7 +143,7 @@ object AlarmScheduler {
         }
     }
 
-    private fun computeNext(context: Context): ScheduledAlarm? {
+    private fun computeNext(context: Context, catchUp: Boolean): ScheduledAlarm? {
         val file = AppStateStore.stateFile(context)
         if (!file.exists()) return null
         val stateJson = try {
@@ -151,19 +152,44 @@ object AlarmScheduler {
             return null
         }
         val nextJson = try {
-            computeNextAlarmJson(stateJson)
+            computeNextAlarmJson(stateJson, catchUp)
         } catch (_: Throwable) {
             ""
         }
         return parseSnapshot(nextJson)
     }
 
+    private fun firedOccurrences(context: Context): JSONObject {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_FIRED_OCCURRENCES, null) ?: return JSONObject()
+        return try {
+            JSONObject(raw)
+        } catch (_: Throwable) {
+            JSONObject()
+        }
+    }
+
+    private fun wasAlreadyFired(context: Context, alarmId: String, dueAt: Long): Boolean =
+        firedOccurrences(context).optLong(alarmId, Long.MIN_VALUE) == dueAt
+
+    private fun recordFired(context: Context, alarmId: String, dueAt: Long) {
+        val fired = firedOccurrences(context)
+        fired.put(alarmId, dueAt)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_FIRED_OCCURRENCES, fired.toString())
+            .apply()
+    }
+
     /**
      * Recomputes the earliest active alarm for the current device from the
      * persisted state snapshot and registers it with AlarmManager.
      */
-    fun sync(context: Context) {
-        val next = computeNext(context)
+    fun sync(context: Context, catchUp: Boolean = true) {
+        var next = computeNext(context, catchUp)
+        if (next != null && wasAlreadyFired(context, next.id, next.dueAt)) {
+            next = computeNext(context, catchUp = false)
+        }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_SNAPSHOT, if (next == null) "" else JSONObject().apply {
             put("id", next.id)
@@ -225,8 +251,11 @@ object AlarmScheduler {
         val label = intent.getStringExtra(EXTRA_LABEL).orEmpty().ifEmpty { "Alarm" }
         val tune = intent.getStringExtra(EXTRA_TUNE).orEmpty().ifEmpty { "rooster" }
         val volume = intent.getFloatExtra(EXTRA_VOLUME, 0.9f).coerceIn(0f, 1f)
-        // Schedule the next occurrence immediately (weekly/daily/etc.).
-        sync(context)
+        val dueAt = intent.getLongExtra(EXTRA_DUE_AT, 0L)
+        recordFired(context, alarmId, dueAt)
+        // Schedule the next future occurrence immediately (weekly/daily/etc.),
+        // without catching this just-fired occurrence up again.
+        sync(context, catchUp = false)
 
         val bytes = readCachedTune(context, tune)
         if (bytes != null) {

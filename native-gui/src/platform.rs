@@ -528,6 +528,24 @@ mod android {
         }
     }
 
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_untamo_app_AlarmNativeKt_nativeComputeNextAlarmWithCatchUp(
+        mut env: JNIEnv,
+        _class: JClass,
+        state_json: JString,
+    ) -> jstring {
+        let Ok(state_json) = env.get_string(&state_json) else {
+            return std::ptr::null_mut();
+        };
+        let state_json: String = state_json.into();
+        let result =
+            crate::alarm_bridge::next_alarm_catch_up_json(&state_json, chrono::Local::now());
+        match env.new_string(result) {
+            Ok(value) => value.into_raw(),
+            Err(_) => std::ptr::null_mut(),
+        }
+    }
+
     fn request_repaint() {
         if let Ok(ctx) = EGUI_CONTEXT.lock()
             && let Some(ctx) = ctx.as_ref()
@@ -1694,20 +1712,12 @@ pub fn sharing_supported() -> bool {
 }
 
 #[cfg(target_os = "android")]
-pub fn share_export_file(
-    filename: &str,
-    mime_type: &str,
-    bytes: &[u8],
-) -> Result<(), String> {
+pub fn share_export_file(filename: &str, mime_type: &str, bytes: &[u8]) -> Result<(), String> {
     android::share_export_file(filename, mime_type, bytes)
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn share_export_file(
-    filename: &str,
-    mime_type: &str,
-    bytes: &[u8],
-) -> Result<(), String> {
+pub fn share_export_file(filename: &str, mime_type: &str, bytes: &[u8]) -> Result<(), String> {
     let _ = (filename, mime_type, bytes);
     Err("Sharing is only available on Android".to_owned())
 }

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -220,6 +221,7 @@ pub struct UntamoApp {
     pub(crate) audio_track: String,
     pub(crate) audio_repeat: bool,
     pub(crate) scheduled_alarm: Option<(String, i64)>,
+    pub(crate) last_rung_alarms: HashMap<String, i64>,
     pub(crate) ringing_alarm: Option<String>,
     pub(crate) ring_started_at: Option<i64>,
     pub(crate) ring_start_angles: Option<(f32, f32)>,
@@ -336,6 +338,7 @@ impl UntamoApp {
             audio_track: String::new(),
             audio_repeat: false,
             scheduled_alarm: None,
+            last_rung_alarms: HashMap::new(),
             ringing_alarm: None,
             ring_started_at: None,
             ring_start_angles: None,
@@ -695,6 +698,7 @@ impl UntamoApp {
                 self.stop_audio();
                 let _ = fs::remove_dir_all(&self.audio_dir);
                 self.scheduled_alarm = None;
+                self.last_rung_alarms.clear();
                 self.ringing_alarm = None;
                 self.finished_timers.clear();
                 self.task = TaskUi::default();
@@ -728,6 +732,7 @@ impl UntamoApp {
         self.stop_audio();
         let _ = fs::remove_dir_all(&self.audio_dir);
         self.scheduled_alarm = None;
+        self.last_rung_alarms.clear();
         self.ringing_alarm = None;
         self.finished_timers.clear();
         self.task = TaskUi::default();
@@ -959,6 +964,7 @@ impl UntamoApp {
         self.state.guest = false;
         self.state.guest_device_id.clear();
         self.state.alarms.clear();
+        self.last_rung_alarms.clear();
         self.state.timers.clear();
         self.state.devices.clear();
         self.state.viewable_devices.clear();
@@ -1390,6 +1396,7 @@ impl UntamoApp {
                     self.session = SessionStatus::NotValid;
                     self.session_offline = false;
                     self.state.clear_session();
+                    self.last_rung_alarms.clear();
                     self.stop_ws();
                     self.finished_timers.clear();
                     self.reset_push_on_session_end();
@@ -1468,6 +1475,7 @@ impl UntamoApp {
                     self.session = SessionStatus::NotValid;
                     self.session_offline = false;
                     self.state.clear_session();
+                    self.last_rung_alarms.clear();
                     self.stop_ws();
                     self.finished_timers.clear();
                     self.reset_push_on_session_end();
@@ -2982,6 +2990,7 @@ impl UntamoApp {
             audio_track: String::new(),
             audio_repeat: false,
             scheduled_alarm: None,
+            last_rung_alarms: HashMap::new(),
             ringing_alarm: None,
             ring_started_at: None,
             ring_start_angles: None,
