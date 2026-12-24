@@ -41,6 +41,7 @@ flate2 = "1"
 [dev-dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 tokio-tungstenite = "0.29"
+untamo-core = { path = "../core" }
 
 [profile.dev]
 debug = "line-tables-only"

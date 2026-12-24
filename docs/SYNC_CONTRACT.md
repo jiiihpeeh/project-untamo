@@ -131,9 +131,11 @@ clients:
   retry is covered in `core/src/sync_engine.rs`. Live server-restart mid-sync and
   client reconnect-loop/network-switch coverage is tracked in `REVIEW_TODO.md`
   P1.4.
-- Multi-client WebSocket duplicate/out-of-order delivery remains covered by
-  pure/property tests; live injection of duplicate or out-of-order events is
-  still open.
+- Live multi-client WebSocket tests cover concurrent edits, delete/reconnect
+  convergence, out-of-order/duplicate event application, token rotation, and
+  expired/revoked session rejection (`backend/tests/ws_sync.rs`); dropped
+  connection mid-sync retry is covered in `core/src/sync_engine.rs`; real
+  network switching/manual evidence remains tracked in `REVIEW_TODO.md` P1.4.
 
 ## Verification
 

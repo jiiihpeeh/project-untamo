@@ -1805,6 +1805,9 @@ impl UntamoApp {
                     self.start_ws();
                     self.spawn_update();
                 }
+                Err(err) if err.is_unauthorized() => {
+                    self.invalidate_session();
+                }
                 Err(_) if self.session == SessionStatus::Valid => {
                     self.notify(ToastKind::Error, "Session", "Failed to update token.");
                 }
@@ -3828,6 +3831,50 @@ mod tests {
         );
         assert_eq!(app.session, SessionStatus::NotValid);
         assert!(!app.session_offline);
+        assert!(app.state.token.is_empty());
+        assert_eq!(app.route, Route::Login);
+    }
+
+    #[test]
+    fn offline_refresh_failure_preserves_cached_session_and_pending_changes() {
+        let ctx = Context::default();
+        let pending = test_alarm("pendingOFFLINE", 300, true);
+        let state = PersistedState {
+            token: "persisted-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            alarms: vec![pending.clone()],
+            ..Default::default()
+        };
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.session = SessionStatus::Valid;
+        app.route = Route::Alarms;
+        app.handle_event(
+            &ctx,
+            AppEvent::Refresh(Err(untamo_core::ApiError::network("offline"))),
+        );
+        assert_eq!(app.session, SessionStatus::Valid);
+        assert_eq!(app.state.token, "persisted-session");
+        assert_eq!(app.state.alarms.len(), 1);
+        assert!(app.state.alarms[0].offline);
+        assert_eq!(app.state.alarms[0].id, pending.id);
+    }
+
+    #[test]
+    fn unauthorized_refresh_clears_cached_session() {
+        let ctx = Context::default();
+        let state = PersistedState {
+            token: "expired-session".to_owned(),
+            current_device: Some("dev-1".to_owned()),
+            ..Default::default()
+        };
+        let mut app = UntamoApp::new_for_test(&ctx, state);
+        app.session = SessionStatus::Valid;
+        app.route = Route::Alarms;
+        app.handle_event(
+            &ctx,
+            AppEvent::Refresh(Err(untamo_core::ApiError::status(401, "Unauthorized"))),
+        );
+        assert_eq!(app.session, SessionStatus::NotValid);
         assert!(app.state.token.is_empty());
         assert_eq!(app.route, Route::Login);
     }

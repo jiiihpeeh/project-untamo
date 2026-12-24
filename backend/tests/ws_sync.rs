@@ -295,6 +295,85 @@ async fn live_websocket_clients_converge_after_concurrent_edits(app: Application
 }
 
 #[laravel::test]
+async fn live_out_of_order_and_duplicate_alarm_events_converge(app: Application) {
+    use untamo_core::Alarm;
+    use untamo_core::domain::sync::apply_server_alarm;
+
+    let (address, server) = start_server(app).await;
+    let base = format!("http://{address}");
+    let http = reqwest::Client::new();
+    let password = "Correct-Horse-Battery-Staple-77!";
+    let login = register_and_login(&http, &base, "out-of-order@example.com", password).await;
+    let token = login["token"].as_str().unwrap().to_owned();
+    let ws_token = login["wsToken"].as_str().unwrap().to_owned();
+    let ws_pair = login["wsPair"].as_str().unwrap().to_owned();
+    let login_b = {
+        let response = http
+            .post(format!("{base}/login"))
+            .json(&json!({ "email": "out-of-order@example.com", "password": password }))
+            .send()
+            .await
+            .expect("second login");
+        assert!(response.status().is_success());
+        response.json::<Value>().await.unwrap()
+    };
+    let token_b = login_b["token"].as_str().unwrap().to_owned();
+    let device_id = create_device(&http, &base, &token).await;
+    let created = create_alarm(&http, &base, &token, &device_id, "Initial").await;
+    let alarm_id = created["id"].as_str().unwrap().to_owned();
+    let mut local_state = vec![Alarm {
+        id: alarm_id.clone(),
+        occurrence: untamo_core::AlarmCases::Daily,
+        time: [8, 0],
+        weekdays: 0,
+        date: [0, 0, 0],
+        label: "Initial".to_owned(),
+        devices: vec![device_id.clone()],
+        snooze: vec![0],
+        tune: "rooster".to_owned(),
+        active: true,
+        modified: created["modified"].as_i64().unwrap(),
+        fingerprint: "device-a".to_owned(),
+        close_task: false,
+        offline: false,
+    }];
+
+    let mut ws = connect_action(address, &ws_token, &ws_pair).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    for (label, modified) in [("First edit", 10), ("Second edit", 11)] {
+        let response = update_alarm(&http, &base, &token_b, &alarm_id, &device_id, label, modified).await;
+        assert!(response.status().is_success());
+    }
+    let first_event = recv_envelope(&mut ws).await;
+    let second_event = recv_envelope(&mut ws).await;
+    assert_eq!(first_event["type"], "alarmEdit");
+    assert_eq!(second_event["type"], "alarmEdit");
+    let first_alarm: Alarm = serde_json::from_value(first_event["data"].clone()).unwrap();
+    let second_alarm: Alarm = serde_json::from_value(second_event["data"].clone()).unwrap();
+    assert!(second_alarm.modified > first_alarm.modified);
+
+    // Apply live events out of order and duplicate the newest event; the
+    // shared product sync guard must keep the highest modified state.
+    assert!(apply_server_alarm(&mut local_state, second_alarm.clone()));
+    assert!(!apply_server_alarm(&mut local_state, first_alarm));
+    let before_duplicate = local_state.clone();
+    apply_server_alarm(&mut local_state, second_alarm.clone());
+    assert_eq!(local_state, before_duplicate);
+    assert_eq!(local_state.len(), 1);
+    assert_eq!(local_state[0].label, "Second edit");
+    assert_eq!(local_state[0].modified, second_alarm.modified);
+
+    let snapshot = snapshot_alarm(&http, &base, &token, &alarm_id)
+        .await
+        .expect("alarm snapshot");
+    assert_eq!(snapshot["label"], local_state[0].label);
+    assert_eq!(snapshot["modified"], local_state[0].modified);
+
+    server.abort();
+}
+
+#[laravel::test]
 async fn offline_client_reconnects_after_delete_and_converges(app: Application) {
     let (address, server) = start_server(app).await;
     let base = format!("http://{address}");

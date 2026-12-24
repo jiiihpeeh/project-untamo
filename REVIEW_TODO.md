@@ -191,14 +191,15 @@ Define the sync contract before expanding tests further.
 - [x] Add a failing-then-passing regression test for every defect found.
   Current fixes are covered by stale-event/idempotency tests, stale-response
   guard tests, monotonic backend update/replay tests, and offline-edit merge tests.
-- [ ] Add a live multi-client WebSocket convergence test with at least two
+- [x] Add a live multi-client WebSocket convergence test with at least two
   authenticated clients: simultaneous edits, delete-vs-offline-edit conflict,
   duplicate/out-of-order events, reconnect after a long offline period, and
-  confirmation that all clients converge on the server snapshot. In progress:
-  `backend/tests/ws_sync.rs` now runs two real HTTP/WebSocket clients for
-  concurrent edits, delete/offline-edit reconnect convergence, single delivery
-  after reconnect, and live server-restart/retry/reconnect; live out-of-order
-  event injection remains.
+  confirmation that all clients converge on the server snapshot. Covered by
+  `backend/tests/ws_sync.rs` including
+  `live_out_of_order_and_duplicate_alarm_events_converge` (live events applied
+  out of order/duplicated through the shared core sync guard), concurrent-edit
+  convergence, delete/offline reconnect, single delivery after reconnect, and
+  live server-restart/retry/reconnect.
 - [x] Define and test device removal while that device has pending offline
   changes. Pending offline alarms now strip removed device ids; inserts with no
   remaining device are dropped and edits with no remaining device are discarded
@@ -213,13 +214,14 @@ Define the sync contract before expanding tests further.
   replaying them under a later account. Covered by
   `sync_from_push_clears_session_on_unauthorized` and documented in
   [`docs/SYNC_CONTRACT.md`](docs/SYNC_CONTRACT.md).
-- [ ] Add long-offline reconnect coverage at the client boundary (pending queue
+- [x] Add long-offline reconnect coverage at the client boundary (pending queue
   age/contents, session expiry or refresh while offline, and convergence against
-  the current server snapshot), coordinating with P1.4. In progress:
-  `baseline_sync_converges_after_long_offline_period` covers stale edits,
-  server deletes, pending inserts, device rename, and snapshot convergence;
-  `PersistedState.last_sync_ms` and sync `pending_offline`/age fields now expose
-  pending-queue age, while offline refresh/session-expiry coverage remains.
+  the current server snapshot), coordinating with P1.4. Covered by
+  `baseline_sync_converges_after_long_offline_period` (stale edits, server
+  deletes, pending inserts, device rename, convergence),
+  `PersistedState.last_sync_ms`/sync `pending_offline`/age fields, and native
+  session-refresh tests (`offline_refresh_failure_preserves_cached_session_and_pending_changes`,
+  `unauthorized_refresh_clears_cached_session`) plus expired-session sync tests.
 
 **Acceptance:** the written contract matches the implementation; sequence/property
 tests and live multi-client tests demonstrate convergence and idempotency;
