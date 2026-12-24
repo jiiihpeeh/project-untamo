@@ -55,6 +55,7 @@ pub struct PersistedState {
     pub token_time: i64,
     pub ws_pair: String,
     pub fingerprint: String,
+    pub last_sync_ms: i64,
     // Local guest workspace (usable without signing in)
     pub guest: bool,
     pub guest_device_id: String,
@@ -98,6 +99,7 @@ impl Default for PersistedState {
             token_time: -1,
             ws_pair: String::new(),
             fingerprint: generate_fingerprint(),
+            last_sync_ms: 0,
             guest: false,
             guest_device_id: String::new(),
             nav_bar_top: true,
@@ -172,6 +174,7 @@ impl PersistedState {
         self.token.clear();
         self.ws_token.clear();
         self.ws_pair.clear();
+        self.last_sync_ms = 0;
         self.alarms.clear();
         self.devices.clear();
         self.timers.clear();

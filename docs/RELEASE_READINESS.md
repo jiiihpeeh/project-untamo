@@ -11,7 +11,7 @@ working notes remain in the linked checklists; they are not release claims.
 
 | Capability | Implemented | Automated evidence | Manual/device evidence | Known limitations |
 | --- | --- | --- | --- | --- |
-| Shared Rust core (`core/`) | Models, alarm/DST/snooze logic, persistence, CBOR/JSON, offline sync | Core 75 unit + 8 transport tests; clippy | n/a | See sync contract limitations |
+| Shared Rust core (`core/`) | Models, alarm/DST/snooze logic, persistence, CBOR/JSON, offline sync | Core 76 unit + 8 transport tests; clippy | n/a | See sync contract limitations |
 | Backend API/REST/WebSocket (`backend/`) | Axum REST + WS hub, CBOR negotiation, auth/admin/owner, push bridge, migrations | Backend 21 unit + 4 CBOR + 3 compression + 9 push + 19 `untamo` + 4 `ws_sync` integration tests; clippy | Deployment smoke pending | Multi-instance rate limits need shared store |
 | Web client (`web/`) | Leptos/WASM SPA, PWA, alarms, timers, stopwatch, settings, push sync | 5 wasm tests (headless Firefox), wasm clippy; release build | Browser/PWA matrix pending | Closed tab cannot ring locally; Web Push sync only |
 | Desktop Linux (`native-gui/`) | egui app, tray/autostart, scheduler, suspend/resume, offline alarms | 131 tests incl. snapshots; clippy | Desktop release matrix pending | Session process, not OS service; Linux only |
@@ -20,7 +20,7 @@ working notes remain in the linked checklists; they are not release claims.
 | Sync correctness | Contract, monotonic server timestamps, offline merge, removed-device pending-change reconciliation, idempotent creates, stale-response guards | Property tests in `core/src/domain/sync.rs`; lost-response, device-removal, expired-session, and long-offline tests; two-session + live WS `ws_sync.rs` tests | Live duplicate/out-of-order injection and server-restart mid-sync pending | Whole-alarm LWW, no tombstones/offline delete, clock skew; 401 explicitly discards pending offline changes; server device delete does not rewrite existing alarm device lists |
 | Security baseline | Auth/session rotation, ownership checks, throttles, WS expiry revalidation, push validation, threat model | Security tests in `backend/tests/untamo.rs`/`push.rs`; clippy | Physical Android Keystore/TLS proxy audit pending | See `docs/SECURITY_THREAT_MODEL.md` residual risks |
 | Android device verification | Matrix and scenario scripts defined | Build/install checks | **Not executed** | Blocks verified Android reliability claim; emulator wgpu/SwiftShader crash needs resolution/documentation |
-| Observability | Push status, logs, scheduler/device status, owner `/admin/reliability-status` counters, structured client events, health-check script | Backend redaction test; Python health-check threshold unit tests in CI; clippy | Alert check not yet run against production deployment | Dashboards/durable metrics; sync-age/last-success, pending-op age, WS reconnect, scheduling-failure, push-latency signals; log retention and client redaction tests pending |
+| Observability | Push status incl. delivery latency, logs, scheduler/device status, owner `/admin/reliability-status` counters incl. alarm failures and WS reconnect/closure reasons, structured client events incl. sync/pending age and WS/reconnect and alarm scheduling failures, health-check script | Backend redaction and counter tests; Python health-check threshold unit tests in CI; clippy | Alert check not yet run against production deployment | Dashboards/durable metrics/aggregation of local signals; automated log-redaction tests and log retention policy pending |
 | UI, accessibility, performance | Cross-platform UI; automated accessibility/contrast and kittest groundwork | Core/native/web tests and clippy | Final visual review, real-device screen-reader, and battery/performance profiling pending | Tracked in historical `CROSS_PLATFORM_TODO.md` / `EGUI_AND_ANDROID_TODO.md` |
 | Deployment & DR | Docker/systemd/Caddy/backup/restore docs and scripts | Config validation in CI; restore helper shell check; local backup/restore drill recorded in `DISASTER_RECOVERY_DRILL.md` | Production deployment/Turso/live-push restore drill pending | Local file restore verified; automated restore/migration-recovery CI tests, scheduled backups/retention, remote Turso and live push recovery pending |
 | Build/release automation | CI for backend/core/web/native/Android; release packaging | `.github/workflows/ci.yml`; local verification runs | Signed release/Play pipeline pending | Release signing requires external keys |
@@ -59,10 +59,8 @@ stale progress claims that are superseded by this checklist:
 - [ ] Finish live WebSocket lifecycle coverage: server restart mid-sync,
       live duplicate/out-of-order event injection, client reconnect-loop tests,
       and network-switch/manual evidence.
-- [ ] Finish observability signals (sync age/last success, pending offline
-      operations, WebSocket reconnects, alarm scheduling failures, push delivery
-      latency), log retention/redaction tests, and deploy/validate alert checks in
-      production.
+- [ ] Add durable metrics/dashboards, automated log redaction and retention
+      policy/tests, and deploy/validate alert checks in production.
 - [ ] Add automated backup/restore and migration-recovery tests in CI and verify
       scheduled backup automation/retention.
 - [ ] Complete a production-environment backup restore drill (Docker/systemd

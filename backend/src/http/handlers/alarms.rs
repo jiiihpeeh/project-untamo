@@ -36,10 +36,12 @@ pub async fn index(request: Request) -> Response {
 
 pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
     let Some(context) = session_context(&request) else {
+        reliability::record_alarm_create_failure();
         return message(401, "Unauthorized");
     };
 
     let Ok(mut alarm_in) = parse_body::<AlarmOut>(&request) else {
+        reliability::record_alarm_create_failure();
         return message(400, "Bad request");
     };
     alarm_in.label = alarm_in.label.trim().to_owned();
@@ -47,6 +49,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
     let client_id = if requested_id.is_empty() {
         None
     } else if requested_id.len() > 64 || !requested_id.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        reliability::record_alarm_create_failure();
         return message(400, "Bad request");
     } else {
         Some(requested_id)
@@ -61,6 +64,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
             Ok(Some(existing)) => return data(existing.to_out()),
             Ok(None) => {}
             Err(error) => {
+                reliability::record_alarm_create_failure();
                 tracing::error!(%error, "failed to check idempotent alarm id");
                 return message(500, "Failed to add alarm to db");
             }
@@ -98,6 +102,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
             {
                 return data(existing.to_out());
             }
+            reliability::record_alarm_create_failure();
             tracing::error!(%error, "failed to add alarm");
             return message(500, "Failed to add alarm to db");
         }
@@ -117,14 +122,17 @@ pub async fn update(
     request: Request,
 ) -> Response {
     let Some(context) = session_context(&request) else {
+        reliability::record_alarm_update_failure();
         return message(401, "Unauthorized");
     };
 
     let Ok(mut alarm_in) = parse_body::<AlarmOut>(&request) else {
+        reliability::record_alarm_update_failure();
         return message(400, "Bad request");
     };
     alarm_in.label = alarm_in.label.trim().to_owned();
     if param.id != alarm_in.id {
+        reliability::record_alarm_update_failure();
         return message(400, "Bad request");
     }
 
@@ -154,12 +162,17 @@ pub async fn update(
         Ok(Some(row)) => match row.try_get::<i64>("Modified") {
             Ok(value) => value,
             Err(error) => {
+                reliability::record_alarm_update_failure();
                 tracing::error!(%error, "failed to read updated alarm timestamp");
                 return message(500, "Failed to edit alarm in db");
             }
         },
-        Ok(None) => return message(404, "Alarm not found"),
+        Ok(None) => {
+            reliability::record_alarm_update_failure();
+            return message(404, "Alarm not found");
+        }
         Err(error) => {
+            reliability::record_alarm_update_failure();
             tracing::error!(%error, "failed to edit alarm");
             return message(500, "Failed to edit alarm in db");
         }
@@ -179,6 +192,7 @@ pub async fn destroy(
     request: Request,
 ) -> Response {
     let Some(context) = session_context(&request) else {
+        reliability::record_alarm_delete_failure();
         return message(401, "Unauthorized");
     };
 
@@ -188,9 +202,13 @@ pub async fn destroy(
         .delete()
         .await;
     match result {
-        Ok(0) => return message(404, "Alarm not found"),
+        Ok(0) => {
+            reliability::record_alarm_delete_failure();
+            return message(404, "Alarm not found");
+        }
         Ok(_) => {}
         Err(error) => {
+            reliability::record_alarm_delete_failure();
             tracing::error!(%error, "failed to delete alarm");
             return message(500, "Failed to delete alarm from db");
         }

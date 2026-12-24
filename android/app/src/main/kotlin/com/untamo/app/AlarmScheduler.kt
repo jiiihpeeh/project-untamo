@@ -197,7 +197,11 @@ object AlarmScheduler {
         val stateJson = stateJson(context) ?: return null
         val nextJson = try {
             computeNextAlarmJson(stateJson, catchUp)
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Log.w(
+                RELIABILITY_TAG,
+                "event=alarm_scheduling_failure platform=android stage=compute_next error=${error.javaClass.simpleName}",
+            )
             ""
         }
         return parseSnapshot(nextJson)
@@ -296,8 +300,24 @@ object AlarmScheduler {
             } else {
                 manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.dueAt, pendingIntent)
             }
-        } catch (_: SecurityException) {
-            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.dueAt, pendingIntent)
+        } catch (error: SecurityException) {
+            Log.w(
+                RELIABILITY_TAG,
+                "event=alarm_rescheduled platform=android reason=exact_alarm_permission outcome=fallback_allow_while_idle",
+            )
+            try {
+                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next.dueAt, pendingIntent)
+            } catch (fallbackError: Throwable) {
+                Log.w(
+                    RELIABILITY_TAG,
+                    "event=alarm_scheduling_failure platform=android stage=set_alarm error=${fallbackError.javaClass.simpleName}",
+                )
+            }
+        } catch (error: Throwable) {
+            Log.w(
+                RELIABILITY_TAG,
+                "event=alarm_scheduling_failure platform=android stage=set_alarm error=${error.javaClass.simpleName}",
+            )
         }
     }
 
@@ -336,7 +356,11 @@ object AlarmScheduler {
         if (bytes != null) {
             try {
                 AudioPlaybackService.start(context, tune, bytes, volume, true)
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                Log.w(
+                    RELIABILITY_TAG,
+                    "event=alarm_playback_failure platform=android stage=audio_start error=${error.javaClass.simpleName}",
+                )
             }
         }
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -354,7 +378,11 @@ object AlarmScheduler {
         postAlarmNotification(context, launchIntent, alarmId, dueAt, label)
         try {
             context.startActivity(launchIntent)
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            Log.w(
+                RELIABILITY_TAG,
+                "event=alarm_failure platform=android stage=activity_launch error=${error.javaClass.simpleName}",
+            )
         }
     }
 

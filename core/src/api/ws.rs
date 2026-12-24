@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde::de::DeserializeOwned;
@@ -203,6 +203,7 @@ pub async fn action_socket_loop(
     mut stop: watch::Receiver<bool>,
 ) {
     let url = ws_from_http(&base, &format!("/action/{ws_token}"));
+    let mut attempts = 0u64;
     loop {
         if *stop.borrow() {
             break;
@@ -214,8 +215,29 @@ pub async fn action_socket_loop(
             }
             continue;
         }
+        attempts += 1;
+        let reconnect = attempts > 1;
+        let connect_started = Instant::now();
+        tracing::info!(
+            target: "untamo_reliability",
+            event = "ws_connect_attempt",
+            route = "/action",
+            attempt = attempts,
+            reconnect,
+            "websocket connect attempt"
+        );
         match connect_websocket(&url, "/action").await {
             Ok((mut socket, use_cbor)) => {
+                tracing::info!(
+                    target: "untamo_reliability",
+                    event = "ws_connect_result",
+                    route = "/action",
+                    outcome = "connected",
+                    attempt = attempts,
+                    reconnect,
+                    duration_ms = connect_started.elapsed().as_millis() as u64,
+                    "websocket connected"
+                );
                 let _ = tx.send(ActionEvent::Connected);
                 if sleep_or_stop(Duration::from_secs(1), &mut stop).await {
                     let _ = socket.close(None).await;
@@ -226,6 +248,13 @@ pub async fn action_socket_loop(
                     .await
                     .is_err()
                 {
+                    tracing::info!(
+                        target: "untamo_reliability",
+                        event = "ws_disconnected",
+                        route = "/action",
+                        reason = "pair_send_failed",
+                        "websocket disconnected"
+                    );
                     let _ = tx.send(ActionEvent::Disconnected);
                     continue;
                 }
@@ -294,6 +323,13 @@ pub async fn action_socket_loop(
                     }
                 }
                 let _ = socket.close(None).await;
+                tracing::info!(
+                    target: "untamo_reliability",
+                    event = "ws_disconnected",
+                    route = "/action",
+                    reason = "connection_lost",
+                    "websocket disconnected"
+                );
                 let _ = tx.send(ActionEvent::Disconnected);
             }
             Err(WsError::Http(response)) if response.status() == 401 => {
@@ -303,12 +339,32 @@ pub async fn action_socket_loop(
                         "wire WS connect route=/action rejected unauthorized",
                     );
                 }
+                tracing::info!(
+                    target: "untamo_reliability",
+                    event = "ws_connect_result",
+                    route = "/action",
+                    outcome = "unauthorized",
+                    attempt = attempts,
+                    reconnect,
+                    duration_ms = connect_started.elapsed().as_millis() as u64,
+                    "websocket rejected"
+                );
                 let _ = tx.send(ActionEvent::Unauthorized);
                 let _ = tx.send(ActionEvent::Disconnected);
                 return;
             }
             Err(err) => {
                 tracing::debug!("action socket connection failed: {err}");
+                tracing::info!(
+                    target: "untamo_reliability",
+                    event = "ws_connect_result",
+                    route = "/action",
+                    outcome = "error",
+                    attempt = attempts,
+                    reconnect,
+                    duration_ms = connect_started.elapsed().as_millis() as u64,
+                    "websocket connect failed"
+                );
                 let _ = tx.send(ActionEvent::Disconnected);
             }
         }

@@ -8,8 +8,8 @@ Last updated: 2026-12-24
 | Area | Signal / location | Fields | Visibility | Notes |
 | --- | --- | --- | --- | --- |
 | Backend health | `GET /up`, `GET /ping` | liveness/status | Public/reverse proxy | Does not prove alarm delivery |
-| Push health | `GET /admin/push-status` | enabled/provider config, bridge/subscription counts, pending deliveries, delivery attempts/successes/failures/retries/pruned, config errors, last success/failure/error | Owner-authenticated | Documented in `android/README.md` |
-| Reliability counters | `GET /admin/reliability-status` | process-local counters for auth failures, sync requests/failures, alarm/device/timer creates/updates/deletes, WS connections/auth failures/session closures | Owner-authenticated | Aggregate only; no user/alarm/token identifiers |
+| Push health | `GET /admin/push-status` | enabled/provider config, bridge/subscription counts, pending deliveries, delivery attempts/successes/failures/retries/pruned, config errors, delivery latency last/max/average, last success/failure/error | Owner-authenticated | Documented in `android/README.md` |
+| Reliability counters | `GET /admin/reliability-status` | process-local counters for auth failures, sync requests/failures, alarm/device/timer creates/updates/deletes, alarm create/update/delete failures, WS connections/reconnects/auth failures/client/slow/server/session closures | Owner-authenticated | Aggregate only; no user/alarm/token identifiers |
 | Backend logs | `tracing` JSON/line logs | request/error context, push config errors, QR/session events | Server/log collector | Secret redaction improved; no alarm firing metrics |
 | Wire diagnostics | `untamo_wire` target (debug builds) | route, CBOR/JSON mode, status, byte sizes | Server/native/desktop logs | Release builds omit request/response diagnostics |
 | Desktop scheduler | `scheduler.log`, `app.log` beside `state.json` | sync outcome, scheduled/due alarms and timers, launch decisions, errors | Local filesystem only | Useful for support, not aggregated |
@@ -23,11 +23,9 @@ Last updated: 2026-12-24
 
 ### Blind spots
 
-- Client events are emitted locally, but there are no aggregated counters yet for
-  last successful sync/sync age, pending offline operation age, WebSocket
-  reconnect outcomes, explicit alarm scheduling failures, or push delivery
-  latency beyond `lastSuccessAt`; current server counters cover mutations, sync
-  requests/failures, auth/WS failures, and push delivery.
+- Client events are emitted locally, but there is no cross-device aggregation
+  or durable metrics store for them (including sync age/pending age, scheduling
+  failures, and WebSocket reconnect outcomes).
 - No automatic correlation ID spanning client mutation → sync/push → other
   client application.
 - No durable metrics store or dashboards; process-local counters reset on restart
@@ -43,8 +41,14 @@ Structured tracing/log events use target `untamo_reliability` on desktop/core an
 `UntamoReliability` tag on Android logcat:
 
 - Sync: `sync_attempt` and `sync_result` (`trigger`, `outcome`, `duration_ms`,
-  pending/flushed counts, retryable) from core; WorkManager status event from
-  Android baseline sync.
+  pending/flushed counts, retryable, `pending_offline`, `oldest_pending_age_ms`,
+  `last_sync_age_ms`) from core; WorkManager status event from Android baseline
+  sync (including previous-success age). `PersistedState.last_sync_ms` records
+  the last successful snapshot sync.
+- WebSocket client lifecycle: `ws_connect_attempt`, `ws_connect_result`
+  (`outcome=connected/error/unauthorized`, attempt, reconnect, duration_ms), and
+  `ws_disconnected` (`reason=pair_send_failed/connection_lost`) from core; no
+  tokens or URL paths.
 - Sync conflict/merge: `sync_conflict` (`outcome`: local offline retained,
   server replaced offline, stale/duplicate ignored, stale/deleted response
   ignored, removed-device pending changes reconciled) and `sync_merge` counters
@@ -53,10 +57,14 @@ Structured tracing/log events use target `untamo_reliability` on desktop/core an
   (`outcome=pending_offline_changes_discarded`, `pending_discarded` count) when a
   `401` clears queued offline work.
 - Desktop scheduler/watcher: `alarm_scheduled`, `alarm_rescheduled`,
-  `alarm_fired` (`wake_source`, `lateness_ms`).
-- Android alarms: `alarm_scheduled`, `alarm_fired` (`wake_source=alarmmanager`,
-  `lateness_ms`), `alarm_missed` (`reason=stale_or_invalid`), and rejected/action
-  events.
+  `alarm_fired` (`wake_source`, `lateness_ms`), `alarm_scheduling_failure`
+  (stage/error), and `reminder_scheduling_failure`.
+- Android alarms: `alarm_scheduled`, `alarm_rescheduled`
+  (`reason=exact_alarm_permission`, fallback), `alarm_scheduling_failure`
+  (compute/set stages), `alarm_fired` (`wake_source=alarmmanager`,
+  `lateness_ms`), `alarm_missed` (`reason=stale_or_invalid`),
+  `alarm_playback_failure`/`alarm_failure` (audio/launch stages), and
+  rejected/action events; only error class names, never alarm data.
 
 These events contain enums, timestamps, counts, and durations only: no alarm
 labels, emails, device names, session tokens, or WebSocket/push secrets.
@@ -68,9 +76,15 @@ Owner-authenticated `GET /admin/reliability-status` (requires `token` and
 
 - `authFailures`, `syncRequests`, `syncFailures`
 - `alarmCreates`, `alarmUpdates`, `alarmDeletes`
+- `alarmCreateFailures`, `alarmUpdateFailures`, `alarmDeleteFailures`
 - `deviceCreates`, `deviceUpdates`, `deviceDeletes`
 - `timerCreates`, `timerUpdates`, `timerDeletes`
-- `wsConnections`, `wsAuthFailures`, `wsSessionClosed`
+- `wsConnections`, `wsReconnects`, `wsAuthFailures`, `wsClientClosed`,
+  `wsSlowDisconnects`, `wsServerClosed`, `wsSessionClosed`
+
+`/admin/push-status` also exposes `lastDeliveryLatencyMs`,
+`maxDeliveryLatencyMs`, and `averageDeliveryLatencyMs` for delivery attempts
+(measured around the provider request, excluding debounce/retry backoff).
 
 These are process-local atomics for the reference single-instance deployment and
 contain no user, alarm, device, or token data. Restarting the backend resets
@@ -89,12 +103,16 @@ only with user opt-in if uploaded.
 | `alarm_rescheduled` | platform, reason (`edit/delete/disable/time_change/timezone/reboot/sync`), outcome | No contents |
 | `alarm_fired` | platform, wake_source (`timer/alarmmanager/boot/service/focus`), lateness_ms_bucket | No alarm contents; local timestamp |
 | `alarm_missed` | platform, reason_bucket (`process_dead/permission/doze/browser_closed/catch_up_expired`) | No contents |
+| `alarm_scheduling_failure` | platform, stage (`compute_next/set_alarm/alarm_foreground_spawn/background_scheduler_spawn`), error class | No alarm id/label |
+| `alarm_playback_failure` | platform, stage (`audio_start`), error class | No contents |
 | `alarm_action` | action (`stop/snooze/dismiss`), source (`ui/notification/headless`) | No alarm id |
-| `sync_attempt` | trigger (`startup/online/push/timer/manual`), transport (`cbor/json`) | No user/email/token |
-| `sync_result` | outcome (`updated/unauthorized/error`), retryable, pending count bucket, duration_ms | No error text in metrics |
+| `sync_attempt` | trigger (`startup/online/push/timer/manual`), transport (`cbor/json`), pending_offline, oldest_pending_age_ms, last_sync_age_ms | No user/email/token |
+| `sync_result` | outcome (`updated/unauthorized/error`), retryable, pending count bucket, duration_ms, pending_offline, ages | No error text in metrics |
 | `sync_conflict` | resolution (`local_won/server_won/deleted/duplicate_ignored/removed_device_pending_changes_reconciled`) | No alarm content |
 | `sync_session_expired` | outcome, pending_discarded count | No user id/email/token |
-| `push_delivery` | existing `/admin/push-status` counters | Existing redaction rules |
+| `ws_connect_attempt` / `ws_connect_result` | route, outcome, attempt, reconnect, duration_ms | No token/path secret |
+| `ws_disconnected` | route, reason | No token/payload |
+| `push_delivery` | `/admin/push-status` counters including delivery latency | Existing redaction rules |
 
 For local debugging, structured tracing logs may include an opaque session-local
 request/event id but must still exclude secrets and payload contents.
@@ -120,12 +138,18 @@ client/server metrics are implemented:
 - **Push delivery failures rising or last success stale:** verify FCM/autopush
   credentials, endpoint allowlist, subscription counts, and recent bridge
   registrations; check device Doze/battery settings.
-- **Sync failures spike:** inspect `syncFailures`/`syncRequests` on
-  `/admin/reliability-status` and backend 5xx/auth logs; clients retain offline
-  edits and retry, while `401` clears sessions.
+- **Sync failures or age spike:** inspect `syncFailures`/`syncRequests` on
+  `/admin/reliability-status`, client `sync_result` events (`last_sync_age_ms`,
+  `pending_offline`, `oldest_pending_age_ms`), and backend 5xx/auth logs; clients
+  retain offline edits and retry, while `401` clears sessions and pending work.
+- **Alarm mutation failures:** inspect `alarmCreateFailures`,
+  `alarmUpdateFailures`, and `alarmDeleteFailures` on
+  `/admin/reliability-status`; compare with successful mutation counters and
+  handler/database logs.
 - **Auth/WebSocket failures:** inspect `authFailures`, `wsAuthFailures`,
-  `wsSessionClosed`, and recent logs; distinguish expired/revoked sessions from
-  deployment/proxy problems.
+  `wsSessionClosed`, `wsClientClosed`, `wsServerClosed`, `wsSlowDisconnects`,
+  `wsReconnects`, and recent logs; distinguish expired/revoked sessions from
+  deployment/proxy problems or slow consumers.
 - **Client alarm missed/late:** collect device-local `dumpsys alarm`,
   scheduler/logcat/app logs and battery/exact-alarm permission state; check
   whether the failure is OS restriction, stale schedule, or missed catch-up.
@@ -149,11 +173,8 @@ store.
 
 ## Next implementation steps
 
-1. Add remaining review-requested signals: last successful sync/sync age,
-   pending offline operations and age, WebSocket reconnect outcomes, explicit
-   alarm scheduling failures, alarm-mutation failure monitoring, and push
-   delivery latency.
-2. Add durable metrics storage and dashboards from the structured events.
-3. Add automated server/client log-redaction tests and define log
+1. Add durable metrics storage/dashboards and aggregate the local client signals
+   without exposing tokens, alarms, or personal data.
+2. Add automated server/client log-redaction tests and define log
    retention/rotation/deletion for backend and local client logs.
-4. Run alert checks against a production-style deployment and tune thresholds.
+3. Run alert checks against a production-style deployment and tune thresholds.

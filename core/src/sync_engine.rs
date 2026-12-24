@@ -460,6 +460,7 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
         colors,
     );
     next.alarms = merged.alarms;
+    next.last_sync_ms = chrono::Local::now().timestamp_millis();
     if let Err(error) = save_state(state_path, &next) {
         return Err(SyncFailure::Error {
             message: format!("Failed to save state: {error}"),
@@ -541,12 +542,50 @@ async fn sync_snapshot(state_path: &Path) -> Result<SyncReport, SyncFailure> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SyncStateMetrics {
+    pending_offline: usize,
+    oldest_pending_age_ms: i64,
+    last_sync_age_ms: Option<i64>,
+}
+
+fn sync_metrics_for_state(state: &PersistedState, now_ms: i64) -> SyncStateMetrics {
+    let mut pending_offline = 0usize;
+    let mut oldest_modified: Option<i64> = None;
+    for alarm in &state.alarms {
+        if alarm.offline {
+            pending_offline += 1;
+            oldest_modified =
+                Some(oldest_modified.map_or(alarm.modified, |oldest| oldest.min(alarm.modified)));
+        }
+    }
+    let oldest_pending_age_ms = oldest_modified
+        .map(|modified| now_ms.saturating_sub(modified).max(0))
+        .unwrap_or(0);
+    let last_sync_age_ms =
+        (state.last_sync_ms > 0).then(|| now_ms.saturating_sub(state.last_sync_ms).max(0));
+    SyncStateMetrics {
+        pending_offline,
+        oldest_pending_age_ms,
+        last_sync_age_ms,
+    }
+}
+
+fn sync_metrics(state_path: &Path) -> SyncStateMetrics {
+    let state = load_state(state_path);
+    sync_metrics_for_state(&state, chrono::Local::now().timestamp_millis())
+}
+
 pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
     let started = Instant::now();
+    let attempt_metrics = sync_metrics(state_path);
     tracing::info!(
         target: "untamo_reliability",
         event = "sync_attempt",
         trigger = "push",
+        pending_offline = attempt_metrics.pending_offline,
+        oldest_pending_age_ms = attempt_metrics.oldest_pending_age_ms,
+        last_sync_age_ms = attempt_metrics.last_sync_age_ms.unwrap_or(-1),
         "sync attempt"
     );
     let outcome = match sync_snapshot(state_path).await {
@@ -557,6 +596,7 @@ pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
         Err(SyncFailure::Error { message, retryable }) => SyncOutcome::Error { message, retryable },
     };
     let duration_ms = started.elapsed().as_millis() as u64;
+    let result_metrics = sync_metrics(state_path);
     match &outcome {
         SyncOutcome::Updated { web_colors_updated } => tracing::info!(
             target: "untamo_reliability",
@@ -565,6 +605,9 @@ pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
             outcome = "updated",
             duration_ms,
             web_colors_updated,
+            pending_offline = result_metrics.pending_offline,
+            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
+            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
             "sync result"
         ),
         SyncOutcome::Unauthorized => tracing::info!(
@@ -573,6 +616,9 @@ pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
             trigger = "push",
             outcome = "unauthorized",
             duration_ms,
+            pending_offline = result_metrics.pending_offline,
+            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
+            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
             "sync result"
         ),
         SyncOutcome::Error { retryable, .. } => tracing::info!(
@@ -582,6 +628,9 @@ pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
             outcome = "error",
             retryable,
             duration_ms,
+            pending_offline = result_metrics.pending_offline,
+            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
+            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
             "sync result"
         ),
     }
@@ -590,10 +639,14 @@ pub async fn sync_from_push(state_path: &Path) -> SyncOutcome {
 
 pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
     let started = Instant::now();
+    let attempt_metrics = sync_metrics(state_path);
     tracing::info!(
         target: "untamo_reliability",
         event = "sync_attempt",
         trigger = "baseline",
+        pending_offline = attempt_metrics.pending_offline,
+        oldest_pending_age_ms = attempt_metrics.oldest_pending_age_ms,
+        last_sync_age_ms = attempt_metrics.last_sync_age_ms.unwrap_or(-1),
         "sync attempt"
     );
     let outcome = match sync_snapshot(state_path).await {
@@ -609,6 +662,7 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
         }
     };
     let duration_ms = started.elapsed().as_millis() as u64;
+    let result_metrics = sync_metrics(state_path);
     match &outcome {
         BaselineSyncOutcome::Updated {
             web_colors_updated,
@@ -623,6 +677,9 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
             web_colors_updated,
             flushed,
             pending,
+            pending_offline = result_metrics.pending_offline,
+            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
+            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
             "sync result"
         ),
         BaselineSyncOutcome::NoSession => tracing::info!(
@@ -631,6 +688,9 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
             trigger = "baseline",
             outcome = "no_session",
             duration_ms,
+            pending_offline = result_metrics.pending_offline,
+            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
+            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
             "sync result"
         ),
         BaselineSyncOutcome::Unauthorized => tracing::info!(
@@ -639,6 +699,9 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
             trigger = "baseline",
             outcome = "unauthorized",
             duration_ms,
+            pending_offline = result_metrics.pending_offline,
+            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
+            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
             "sync result"
         ),
         BaselineSyncOutcome::Error { retryable, .. } => tracing::info!(
@@ -648,6 +711,9 @@ pub async fn sync_baseline(state_path: &Path) -> BaselineSyncOutcome {
             outcome = "error",
             retryable,
             duration_ms,
+            pending_offline = result_metrics.pending_offline,
+            oldest_pending_age_ms = result_metrics.oldest_pending_age_ms,
+            last_sync_age_ms = result_metrics.last_sync_age_ms.unwrap_or(-1),
             "sync result"
         ),
     }
@@ -749,6 +815,39 @@ mod tests {
         assert_eq!(state.viewable_devices, vec!["dev-1".to_owned()]);
     }
 
+    #[test]
+    fn sync_metrics_report_pending_offline_age_and_last_sync_age() {
+        let mut pending_old = alarm("old", "Old");
+        pending_old.offline = true;
+        pending_old.modified = 500;
+        let mut pending_new = alarm("new", "New");
+        pending_new.offline = true;
+        pending_new.modified = 800;
+        let synced = alarm("synced", "Synced");
+        let state = PersistedState {
+            alarms: vec![pending_old, pending_new, synced],
+            last_sync_ms: 1_000,
+            ..Default::default()
+        };
+        assert_eq!(
+            sync_metrics_for_state(&state, 2_000),
+            SyncStateMetrics {
+                pending_offline: 2,
+                oldest_pending_age_ms: 1_500,
+                last_sync_age_ms: Some(1_000),
+            }
+        );
+        let never_synced = PersistedState::default();
+        assert_eq!(
+            sync_metrics_for_state(&never_synced, 2_000),
+            SyncStateMetrics {
+                pending_offline: 0,
+                oldest_pending_age_ms: 0,
+                last_sync_age_ms: None,
+            }
+        );
+    }
+
     #[tokio::test]
     async fn sync_without_session_is_unauthorized() {
         let path =
@@ -834,6 +933,7 @@ mod tests {
         server.await.unwrap();
         let state = load_state(&path);
         assert_eq!(state.token, "session-token");
+        assert!(state.last_sync_ms > 0);
         assert_eq!(state.user.email, "sync@example.com");
         assert_eq!(state.alarms.len(), 1);
         assert_eq!(state.alarms[0].label, "Synced alarm");
@@ -852,6 +952,7 @@ mod tests {
         let mut initial = PersistedState {
             token: "expired-token".to_owned(),
             alarms: vec![pending],
+            last_sync_ms: 1234,
             ..Default::default()
         };
         initial.user.email = "expired@example.com".to_owned();
@@ -877,6 +978,7 @@ mod tests {
         let state = load_state(&path);
         assert!(state.token.is_empty());
         assert!(state.user.email.is_empty());
+        assert_eq!(state.last_sync_ms, 0);
         assert!(
             state.alarms.is_empty(),
             "expired-session sync must explicitly discard pending offline edits"

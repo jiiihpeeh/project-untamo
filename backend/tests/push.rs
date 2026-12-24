@@ -551,6 +551,9 @@ async fn web_push_subscription_validates_and_delivers_bodyless_wake(app: Applica
     assert_eq!(status["deliveryFailures"], 0);
     assert_eq!(status["deliveryRetries"], 0);
     assert!(status["lastSuccessAt"].as_u64().unwrap() > 0);
+    assert!(status["lastDeliveryLatencyMs"].as_u64().is_some());
+    assert!(status["maxDeliveryLatencyMs"].as_u64().is_some());
+    assert!(status["averageDeliveryLatencyMs"].as_u64().is_some());
     assert_eq!(status["lastFailureAt"], 0);
     assert!(status["lastError"].is_null());
 

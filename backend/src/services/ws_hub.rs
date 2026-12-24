@@ -65,6 +65,7 @@ impl WsHub {
                 close,
             },
         ) {
+            reliability::record_ws_reconnect();
             let _ = previous.close.send(true);
             let _ = previous.tx.try_send(Message::Close(None));
         }
@@ -174,6 +175,7 @@ impl WsHub {
 
         if !stale_tokens.is_empty() {
             for token in stale_tokens {
+                reliability::record_ws_slow_disconnect();
                 if let Some(connection) = state.connections.remove(&token) {
                     let _ = connection.close.send(true);
                 }
@@ -270,13 +272,13 @@ impl WsHub {
 
         let mut session_check = tokio::time::interval(std::time::Duration::from_secs(60));
         session_check.tick().await;
+        let mut client_closed = false;
 
         loop {
             tokio::select! {
                 message = stream.next() => {
-                    let Some(message) = message else { break; };
                     match message {
-                        Ok(Message::Text(text)) => {
+                        Some(Ok(Message::Text(text))) => {
                             if text.as_str() == ws_pair && cfg!(debug_assertions) {
                                 tracing::info!(
                                     target: "untamo_wire",
@@ -286,10 +288,13 @@ impl WsHub {
                             }
                             self.mark_paired(&token, &ws_pair, text.as_str());
                         }
-                        Ok(Message::Ping(data)) => {
+                        Some(Ok(Message::Ping(data))) => {
                             let _ = tx.try_send(Message::Pong(data));
                         }
-                        Ok(Message::Close(_)) | Err(_) => break,
+                        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                            client_closed = true;
+                            break;
+                        }
                         _ => {}
                     }
                 }
@@ -302,8 +307,14 @@ impl WsHub {
                         }
                     }
                 }
-                _ = close_rx.changed() => break,
+                _ = close_rx.changed() => {
+                    reliability::record_ws_server_closed();
+                    break;
+                }
             }
+        }
+        if client_closed {
+            reliability::record_ws_client_closed();
         }
 
         self.unregister(&token, connection_id);

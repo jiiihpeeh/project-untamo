@@ -216,7 +216,8 @@ Define the sync contract before expanding tests further.
   the current server snapshot), coordinating with P1.4. In progress:
   `baseline_sync_converges_after_long_offline_period` covers stale edits,
   server deletes, pending inserts, device rename, and snapshot convergence;
-  pending-queue age observability remains in P1.3.
+  `PersistedState.last_sync_ms` and sync `pending_offline`/age fields now expose
+  pending-queue age, while offline refresh/session-expiry coverage remains.
 
 **Acceptance:** the written contract matches the implementation; sequence/property
 tests and live multi-client tests demonstrate convergence and idempotency;
@@ -303,26 +304,27 @@ Make reliability failures measurable instead of relying on manual smoke tests.
 - [x] Inventory existing signals (backend metrics/logs, `/admin/push-status`,
   scheduler logs, client diagnostics) and identify blind spots. See
   [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md).
-- [ ] Define and add structured metrics/events for alarm scheduled, rescheduled,
+- [x] Define and add structured metrics/events for alarm scheduled, rescheduled,
   fired, firing latency, late/missed alarms, wake source, alarm scheduling
   failures, sync attempt/failure/retry, last successful sync/sync age, pending
   offline operations, conflict/duplicate handling, recovery, WebSocket reconnect
-  outcomes, and push delivery latency. In progress: backend aggregate counters,
-  owner `/admin/reliability-status`, desktop/Android `untamo_reliability`
-  structured events, and conflict/merge outcomes exist. Remaining: sync
-  age/last-success, pending-operation age, alarm scheduling-failure events,
-  WebSocket reconnect metrics, push delivery latency, and explicit alarm-mutation
-  failure monitoring.
-- [ ] Keep local/client diagnostics distinguishable from backend-visible events and
+  outcomes, and push delivery latency. Implemented across backend aggregate
+  counters, `/admin/reliability-status`, `/admin/push-status` delivery latency,
+  persisted `last_sync_ms`, core/desktop/Android structured events, and
+  alarm-mutation failure counters; see
+  [`docs/OBSERVABILITY.md`](docs/OBSERVABILITY.md).
+- [x] Keep local/client diagnostics distinguishable from backend-visible events and
   define how (or whether) offline clients report them. Policy documented and
-  implemented as local-only events/counters; opt-in upload/export remains future.
+  implemented as local-only events/counters; aggregate server metrics remain
+  separate and opt-in upload/export remains future.
 - [ ] Add dashboards, alert thresholds, and a response runbook for missed/late alarms,
   sync failure spikes, and push delivery failures. Draft runbook and executable
   threshold checker (`deploy/check-health.py` + unit tests/CI) added; dashboards,
   durable metrics, and a production-deployment alert check remain.
 - [ ] Exclude alarm contents, tokens, and personal data; verify redaction.
-  Aggregate endpoint redaction is tested; client event fields are privacy-safe by
-  construction, with automated server/client log-redaction tests still to add.
+  Aggregate endpoint redaction is tested and new events/counters emit only
+  enums/counts/durations/error class names; automated server/client
+  log-redaction tests still need adding under P1.3.
 - [ ] Define and implement log retention/rotation and deletion for backend,
   deployment, and local client logs, including sensitive-data audit and redaction
   requirements for retained support logs.
@@ -362,8 +364,11 @@ clients displaying different alarm states.
   `backend/src/services/ws_hub.rs` and route tests. In progress: old socket
   close on reconnect and slow-client recovery are now asserted; periodic
   session-revalidation closure and client reconnect-loop tests remain.
-- [ ] Emit/log reconnect attempt/outcome and closure-reason metrics without
-  tokens or payloads (cross-references P1.3).
+- [x] Emit/log reconnect attempt/outcome and closure-reason metrics without
+  tokens or payloads (cross-references P1.3). Core logs `ws_connect_attempt`,
+  `ws_connect_result`, and `ws_disconnected`; backend counts `wsReconnects`,
+  `wsClientClosed`, `wsSlowDisconnects`, `wsServerClosed`, and
+  `wsSessionClosed`.
 
 **Acceptance:** reconnect/lifecycle scenarios have automated coverage or
 recorded manual evidence, clients always reconcile to `/api/update` after a

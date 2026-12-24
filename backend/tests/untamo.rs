@@ -1134,6 +1134,49 @@ async fn owner_can_view_aggregate_reliability_metrics(app: Application) -> larav
         .await
         .assert_unauthorized();
 
+    app.post("/api/alarm")
+        .header("token", &token)
+        .json(json!({
+            "id": "bad-id!",
+            "occurrence": "daily",
+            "time": [8, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Private alarm label",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "metrics-fp",
+            "closeTask": false
+        }))
+        .await
+        .assert_bad_request();
+    app.put("/api/alarm/missing")
+        .header("token", &token)
+        .json(json!({
+            "id": "missing",
+            "occurrence": "daily",
+            "time": [8, 0],
+            "weekdays": 0,
+            "date": [0, 0, 0],
+            "label": "Private alarm label",
+            "devices": [device_id],
+            "snooze": [0],
+            "tune": "rooster",
+            "active": true,
+            "modified": 1,
+            "fingerprint": "metrics-fp",
+            "closeTask": false
+        }))
+        .await
+        .assert_not_found();
+    app.delete("/api/alarm/missing")
+        .header("token", &token)
+        .await
+        .assert_not_found();
+
     let admin = app
         .post("/api/admin")
         .header("token", &token)
@@ -1151,7 +1194,20 @@ async fn owner_can_view_aggregate_reliability_metrics(app: Application) -> larav
     assert!(body["authFailures"].as_u64().unwrap() >= 1);
     assert!(body["syncRequests"].as_u64().unwrap() >= 1);
     assert!(body["alarmCreates"].as_u64().unwrap() >= 1);
+    assert!(body["alarmCreateFailures"].as_u64().unwrap() >= 1);
+    assert!(body["alarmUpdateFailures"].as_u64().unwrap() >= 1);
+    assert!(body["alarmDeleteFailures"].as_u64().unwrap() >= 1);
     assert!(body["deviceCreates"].as_u64().unwrap() >= 1);
+    for counter in [
+        "wsConnections",
+        "wsReconnects",
+        "wsClientClosed",
+        "wsSlowDisconnects",
+        "wsServerClosed",
+        "wsSessionClosed",
+    ] {
+        assert!(body[counter].as_u64().is_some(), "missing counter {counter}");
+    }
     let raw = serde_json::to_string(&body).unwrap();
     assert!(!raw.contains(email));
     assert!(!raw.contains(password));

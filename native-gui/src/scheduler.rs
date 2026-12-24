@@ -184,7 +184,14 @@ pub(crate) fn spawn_after_quit(state_path: &Path) {
     command.arg("--scheduler");
     configure_detached(&mut command, state_path, "scheduler.log");
     if let Err(error) = command.spawn() {
-        tracing::warn!("failed to start background scheduler: {error}");
+        tracing::error!(
+            target: "untamo_reliability",
+            event = "alarm_scheduling_failure",
+            platform = "linux-desktop",
+            stage = "background_scheduler_spawn",
+            %error,
+            "failed to start background scheduler"
+        );
     }
 }
 
@@ -285,14 +292,34 @@ async fn scheduler_loop(state_path: PathBuf) -> Result<(), String> {
                 lateness_ms = due_lateness_ms,
                 "alarm due; launching foreground app"
             );
-            spawn_foreground(&state_path, Some(&alarm_id))?;
+            if let Err(error) = spawn_foreground(&state_path, Some(&alarm_id)) {
+                tracing::error!(
+                    target: "untamo_reliability",
+                    event = "alarm_scheduling_failure",
+                    platform = "linux-desktop",
+                    stage = "alarm_foreground_spawn",
+                    %error,
+                    "failed to launch alarm foreground app"
+                );
+                return Err(error);
+            }
             return Ok(());
         }
 
         if let Some(reminder) = due_timer_reminder_at(&state.timers, current_device.as_deref(), now)
         {
             tracing::info!(timer = %reminder.id, "timer due; launching foreground app");
-            spawn_foreground(&state_path, None)?;
+            if let Err(error) = spawn_foreground(&state_path, None) {
+                tracing::error!(
+                    target: "untamo_reliability",
+                    event = "reminder_scheduling_failure",
+                    platform = "linux-desktop",
+                    stage = "reminder_foreground_spawn",
+                    %error,
+                    "failed to launch timer reminder foreground app"
+                );
+                return Err(error);
+            }
             return Ok(());
         }
 

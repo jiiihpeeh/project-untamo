@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -299,6 +299,9 @@ struct Inner {
     delivery_retries: AtomicU64,
     delivery_pruned: AtomicU64,
     config_errors: AtomicU64,
+    delivery_latency_total_ms: AtomicU64,
+    last_delivery_latency_ms: AtomicU64,
+    max_delivery_latency_ms: AtomicU64,
     last_success_at: AtomicU64,
     last_failure_at: AtomicU64,
     last_error: Mutex<Option<String>>,
@@ -324,6 +327,9 @@ pub struct PushStatus {
     pub delivery_retries: u64,
     pub delivery_pruned: u64,
     pub config_errors: u64,
+    pub last_delivery_latency_ms: u64,
+    pub max_delivery_latency_ms: u64,
+    pub average_delivery_latency_ms: u64,
     pub last_success_at: u64,
     pub last_failure_at: u64,
     pub last_error: Option<String>,
@@ -356,6 +362,9 @@ impl PushService {
                 delivery_retries: AtomicU64::new(0),
                 delivery_pruned: AtomicU64::new(0),
                 config_errors: AtomicU64::new(0),
+                delivery_latency_total_ms: AtomicU64::new(0),
+                last_delivery_latency_ms: AtomicU64::new(0),
+                max_delivery_latency_ms: AtomicU64::new(0),
                 last_success_at: AtomicU64::new(0),
                 last_failure_at: AtomicU64::new(0),
                 last_error: Mutex::new(None),
@@ -389,6 +398,8 @@ impl PushService {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
+        let delivery_attempts = self.inner.delivery_attempts.load(Ordering::Relaxed);
+        let latency_total = self.inner.delivery_latency_total_ms.load(Ordering::Relaxed);
         Ok(PushStatus {
             enabled: config.is_some(),
             provider: config.map(|_| "autopush"),
@@ -401,12 +412,15 @@ impl PushService {
             bridge_users,
             bridge_channels,
             pending_deliveries,
-            delivery_attempts: self.inner.delivery_attempts.load(Ordering::Relaxed),
+            delivery_attempts,
             delivery_successes: self.inner.delivery_successes.load(Ordering::Relaxed),
             delivery_failures: self.inner.delivery_failures.load(Ordering::Relaxed),
             delivery_retries: self.inner.delivery_retries.load(Ordering::Relaxed),
             delivery_pruned: self.inner.delivery_pruned.load(Ordering::Relaxed),
             config_errors: self.inner.config_errors.load(Ordering::Relaxed),
+            last_delivery_latency_ms: self.inner.last_delivery_latency_ms.load(Ordering::Relaxed),
+            max_delivery_latency_ms: self.inner.max_delivery_latency_ms.load(Ordering::Relaxed),
+            average_delivery_latency_ms: latency_total.checked_div(delivery_attempts).unwrap_or(0),
             last_success_at: self.inner.last_success_at.load(Ordering::Relaxed),
             last_failure_at: self.inner.last_failure_at.load(Ordering::Relaxed),
             last_error,
@@ -498,6 +512,7 @@ impl PushService {
                 return Ok(());
             };
 
+            let delivery_started = Instant::now();
             let action = if subscription.provider == "webpush" {
                 self.deliver_webpush(config, &subscription.endpoint, subscription_id)
                     .await?
@@ -509,7 +524,15 @@ impl PushService {
                 self.deliver_external(config, &subscription.endpoint, subscription_id)
                     .await?
             };
+            let latency_ms = delivery_started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
             self.inner.delivery_attempts.fetch_add(1, Ordering::Relaxed);
+            self.inner
+                .delivery_latency_total_ms
+                .fetch_add(latency_ms, Ordering::Relaxed);
+            self.inner.last_delivery_latency_ms.store(latency_ms, Ordering::Relaxed);
+            self.inner
+                .max_delivery_latency_ms
+                .fetch_max(latency_ms, Ordering::Relaxed);
 
             match action {
                 DeliveryAction::Success => {

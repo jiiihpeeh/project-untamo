@@ -87,17 +87,21 @@ object BaselineSync {
         message: String,
         pending: Int,
     ) {
-        val editor = prefs(context).edit()
+        val prefs = prefs(context)
+        val now = System.currentTimeMillis()
+        val previousSync = prefs.getLong(KEY_LAST_SYNCED_AT, 0L)
+        val lastSyncAgeMs = if (previousSync > 0) (now - previousSync).coerceAtLeast(0L) else -1L
+        val editor = prefs.edit()
             .putString(KEY_LAST_STATUS, status)
             .putString(KEY_LAST_MESSAGE, message)
             .putInt(KEY_LAST_PENDING, pending)
         if (status == "ok") {
-            editor.putLong(KEY_LAST_SYNCED_AT, System.currentTimeMillis())
+            editor.putLong(KEY_LAST_SYNCED_AT, now)
         }
         editor.apply()
         Log.i(
             "UntamoReliability",
-            "event=sync_result platform=android trigger=workmanager status=$status pending=$pending",
+            "event=sync_result platform=android trigger=workmanager status=$status pending=$pending last_sync_age_ms=$lastSyncAgeMs",
         )
     }
 
