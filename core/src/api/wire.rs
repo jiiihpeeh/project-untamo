@@ -285,6 +285,18 @@ mod tests {
             owner_expected
         );
 
+        let quotas = QuotaSettings {
+            max_alarms_per_user: 42,
+            max_devices_per_user: 7,
+            max_timers_per_user: 9,
+        };
+        let quotas_expected = serde_json::to_value(&quotas).unwrap();
+        let decoded_quotas: QuotaSettings = decode_cbor(&encode_cbor(&quotas).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&decoded_quotas).unwrap(),
+            quotas_expected
+        );
+
         let check = RegisterCheckResponse {
             form_pass: true,
             password: "secret".to_owned(),

@@ -123,6 +123,11 @@ impl UntamoApp {
             self.admin.time = 0;
             self.admin.token.clear();
             self.admin.users.clear();
+            self.admin.quotas = None;
+            self.admin.quotas_loaded = false;
+            self.admin.max_alarms_text.clear();
+            self.admin.max_devices_text.clear();
+            self.admin.max_timers_text.clear();
             self.api.set_admin_token("");
             if self.route == Route::Admin || self.route == Route::Owner {
                 self.redirect(Route::Alarms);

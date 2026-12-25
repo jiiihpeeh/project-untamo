@@ -63,6 +63,8 @@ impl UntamoApp {
             AppEvent::AdminLogin { .. }
             | AppEvent::AdminUsers { .. }
             | AppEvent::AdminAction { .. }
+            | AppEvent::AdminQuotas { .. }
+            | AppEvent::AdminQuotasSaved { .. }
             | AppEvent::OwnerLoaded { .. }
             | AppEvent::OwnerSaved { .. } => self.handle_admin_event(event),
             AppEvent::PushConfig { .. } => self.handle_settings_event(event),

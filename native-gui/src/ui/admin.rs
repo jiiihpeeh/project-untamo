@@ -1,6 +1,6 @@
 use chrono::Local;
 use eframe::egui::{self, Align2, Color32, Context, Layout, Margin, Order, RichText, Stroke, Ui};
-use untamo_core::models::{AdminUser, OwnerConfig, SessionStatus};
+use untamo_core::models::{AdminUser, OwnerConfig, QuotaSettings, SessionStatus};
 
 use crate::app::UntamoApp;
 use crate::ui::icons::Icon;
@@ -80,6 +80,11 @@ impl UntamoApp {
             self.admin.token.clear();
             self.admin.time = 0;
             self.admin.users.clear();
+            self.admin.quotas = None;
+            self.admin.quotas_loaded = false;
+            self.admin.max_alarms_text.clear();
+            self.admin.max_devices_text.clear();
+            self.admin.max_timers_text.clear();
             self.admin.show_pop = false;
             self.api.set_admin_token("");
             if self.route == Route::Admin || self.route == Route::Owner {
@@ -97,6 +102,10 @@ impl UntamoApp {
         if !self.admin.users_loaded {
             self.admin.users_loaded = true;
             self.spawn_admin_users();
+        }
+        if !self.admin.quotas_loaded {
+            self.admin.quotas_loaded = true;
+            self.spawn_admin_quotas();
         }
         let is_owner = self.state.user.owner;
         let current_email = self.state.user.email.clone();
@@ -168,6 +177,63 @@ impl UntamoApp {
                         }
                     }
                     ui.add_space(10.0);
+
+                    let mut quota_save: Option<QuotaSettings> = None;
+                    if self.admin.quotas.is_some() {
+                        widgets::card(ui, p, width, |ui| {
+                            widgets::label_bold(ui, p, "Per-User Quotas");
+                            ui.add_space(6.0);
+                            let row_width = ui.available_width();
+                            let field_width = if row_width < 360.0 {
+                                row_width
+                            } else {
+                                ((row_width - 16.0) / 3.0).max(90.0)
+                            };
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                for (label, value) in [
+                                    ("Max alarms", &mut self.admin.max_alarms_text),
+                                    ("Max devices", &mut self.admin.max_devices_text),
+                                    ("Max timers", &mut self.admin.max_timers_text),
+                                ] {
+                                    ui.vertical(|ui| {
+                                        ui.set_width(field_width);
+                                        widgets::field_label(ui, p, label);
+                                        widgets::text_input(
+                                            ui,
+                                            p,
+                                            value,
+                                            "",
+                                            false,
+                                            field_width,
+                                            label,
+                                        );
+                                    });
+                                }
+                            });
+                            ui.add_space(6.0);
+                            if widgets::button(
+                                ui,
+                                p,
+                                "Save Quotas",
+                                ButtonVariant::Primary,
+                                ButtonSize::Sm,
+                            )
+                            .clicked()
+                            {
+                                let parse = |value: &str| value.trim().parse::<u32>().unwrap_or(0);
+                                quota_save = Some(QuotaSettings {
+                                    max_alarms_per_user: parse(&self.admin.max_alarms_text),
+                                    max_devices_per_user: parse(&self.admin.max_devices_text),
+                                    max_timers_per_user: parse(&self.admin.max_timers_text),
+                                });
+                            }
+                        });
+                        ui.add_space(8.0);
+                    }
+                    if let Some(quotas) = quota_save {
+                        self.spawn_admin_quota_save(quotas);
+                    }
 
                     let mut pending: Option<AdminConfirm> = None;
                     for user in self.admin.users.clone() {

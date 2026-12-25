@@ -369,6 +369,7 @@ pub struct AppData {
     pub admin_token: String,
     pub admin_expire: i64,
     pub admin_users: Vec<AdminUser>,
+    pub admin_quotas: QuotaSettings,
     pub owner_config: Option<OwnerConfig>,
     pub audio_tracks: Vec<String>,
     pub ringing_alarm: Option<Alarm>,

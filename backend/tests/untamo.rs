@@ -2101,3 +2101,146 @@ async fn payload_bounds_and_record_quotas_are_enforced(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test]
+async fn admin_session_can_edit_quotas_and_limits_are_enforced(app: Application) -> laravel::Result<()> {
+    let email = "quotas-admin@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "Q", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login.assert_ok();
+    let token = login.json()["token"].as_str().unwrap().to_owned();
+
+    app.get("/admin/quotas")
+        .header("token", &token)
+        .await
+        .assert_unauthorized();
+    app.post("/admin/quotas")
+        .header("token", &token)
+        .json(json!({ "maxAlarmsPerUser": 10, "maxDevicesPerUser": 10, "maxTimersPerUser": 10 }))
+        .await
+        .assert_unauthorized();
+
+    let admin = app
+        .post("/api/admin")
+        .header("token", &token)
+        .json(json!({ "password": password }))
+        .await;
+    admin.assert_ok();
+    let admin_token = admin.json()["adminToken"].as_str().unwrap().to_owned();
+
+    app.get("/admin/quotas")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await
+        .assert_ok()
+        .assert_json(json!({
+            "maxAlarmsPerUser": 100,
+            "maxDevicesPerUser": 32,
+            "maxTimersPerUser": 100
+        }));
+
+    app.post("/admin/quotas")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .json(json!({ "maxAlarmsPerUser": 0, "maxDevicesPerUser": 10, "maxTimersPerUser": 10 }))
+        .await
+        .assert_status(400);
+
+    app.post("/admin/quotas")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .json(json!({ "maxAlarmsPerUser": 1, "maxDevicesPerUser": 1, "maxTimersPerUser": 1 }))
+        .await
+        .assert_ok()
+        .assert_json(json!({
+            "maxAlarmsPerUser": 1,
+            "maxDevicesPerUser": 1,
+            "maxTimersPerUser": 1
+        }));
+
+    let device = app
+        .post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "Phone", "type": "Phone" }))
+        .await;
+    device.assert_ok();
+    let device_id = device.json()["id"].as_str().unwrap().to_owned();
+    app.post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "Tablet", "type": "Tablet" }))
+        .await
+        .assert_status(400);
+
+    let alarm_body = json!({
+        "occurrence": "daily",
+        "time": [8, 0],
+        "weekdays": 0,
+        "date": [0, 0, 0],
+        "label": "Wake",
+        "devices": [device_id],
+        "snooze": [0],
+        "tune": "rooster",
+        "active": true,
+        "modified": 1,
+        "fingerprint": "quotas",
+        "closeTask": false
+    });
+    app.post("/api/alarm")
+        .header("token", &token)
+        .json(alarm_body.clone())
+        .await
+        .assert_ok();
+    app.post("/api/alarm")
+        .header("token", &token)
+        .json(alarm_body)
+        .await
+        .assert_status(400);
+
+    let timer_body = json!({
+        "title": "Tea",
+        "laps": [],
+        "kind": "countdown",
+        "durationMs": 60_000,
+        "remainingMs": 60_000,
+        "running": false,
+        "endsAt": 0,
+        "updated": 0,
+        "devices": []
+    });
+    app.post("/api/timer")
+        .header("token", &token)
+        .json(timer_body.clone())
+        .await
+        .assert_ok();
+    app.post("/api/timer")
+        .header("token", &token)
+        .json(timer_body)
+        .await
+        .assert_status(400);
+
+    app.post("/admin/owner-settings")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .json(json!({ "sessionLength": 60_000 }))
+        .await
+        .assert_ok();
+    app.get("/admin/quotas")
+        .header("token", &token)
+        .header("adminToken", &admin_token)
+        .await
+        .assert_ok()
+        .assert_json(json!({
+            "maxAlarmsPerUser": 1,
+            "maxDevicesPerUser": 1,
+            "maxTimersPerUser": 1
+        }));
+
+    Ok(())
+}

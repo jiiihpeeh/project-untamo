@@ -3,12 +3,13 @@ use laravel::model::create;
 use laravel::prelude::*;
 use serde::Deserialize;
 
-use super::limits::{MAX_DEVICES_PER_USER, valid_device_payload};
+use super::limits::valid_device_payload;
 use super::macros::{parse_body_or_400, require_session};
 use crate::http::response::{data, message, ok_message};
 use crate::models::{Device, DevicePayload};
 use crate::services::push::PushService;
 use crate::services::reliability;
+use crate::services::settings::Settings;
 use crate::services::ws_hub::WsHub;
 use crate::support::token::new_ulid;
 
@@ -33,7 +34,12 @@ pub async fn index(request: Request) -> Response {
     }
 }
 
-pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
+pub async fn store(
+    settings: Inject<Settings>,
+    ws_hub: Inject<WsHub>,
+    push: Inject<PushService>,
+    request: Request,
+) -> Response {
     let context = require_session!(&request);
 
     let payload = parse_body_or_400!(DevicePayload, &request);
@@ -43,6 +49,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
     }
     let user_id = context.session.user_id.clone();
     let device_type = payload.device_type;
+    let max_devices = u64::from(settings.snapshot().quotas.max_devices_per_user);
 
     enum StoreOutcome {
         Created(Device),
@@ -60,7 +67,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
             return Ok(StoreOutcome::Duplicate);
         }
         let count = Device::query().filter(Device::user.eq(&user_id)).count().await?;
-        if count >= MAX_DEVICES_PER_USER as u64 {
+        if count >= max_devices {
             return Ok(StoreOutcome::Quota);
         }
         let device = create!(Device {

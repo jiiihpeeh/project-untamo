@@ -711,6 +711,24 @@ pub struct OwnerConfig {
     pub database_auth_configured: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct QuotaSettings {
+    pub max_alarms_per_user: u32,
+    pub max_devices_per_user: u32,
+    pub max_timers_per_user: u32,
+}
+
+impl Default for QuotaSettings {
+    fn default() -> Self {
+        Self {
+            max_alarms_per_user: 100,
+            max_devices_per_user: 32,
+            max_timers_per_user: 100,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct AdminLoginResponse {
     #[serde(rename = "adminToken", default)]

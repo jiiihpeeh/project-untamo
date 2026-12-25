@@ -9,7 +9,7 @@ use crate::http::response::{data, message};
 use crate::models::{Admin, Device, User};
 use crate::services::push::PushService;
 use crate::services::reliability;
-use crate::services::settings::{OwnerSettings, Settings};
+use crate::services::settings::{OwnerSettings, QuotaSettings, Settings};
 use crate::services::ws_hub::WsHub;
 use crate::support::now_ms;
 use crate::support::password::verify_password;
@@ -223,6 +223,26 @@ pub async fn get_owner_settings(settings: Inject<Settings>, request: Request) ->
     let mut snapshot = current_owner_settings(&settings).await;
     snapshot.password.clear();
     data(snapshot)
+}
+
+pub async fn get_quotas(settings: Inject<Settings>, request: Request) -> Response {
+    require_admin!(&request);
+    data(settings.snapshot().quotas)
+}
+
+pub async fn set_quotas(settings: Inject<Settings>, request: Request) -> Response {
+    require_admin!(&request);
+    let quotas = parse_body_or_400!(QuotaSettings, &request);
+    if !quotas.is_valid() {
+        return message(400, "Invalid quotas");
+    }
+    match settings.update_quotas(quotas) {
+        Ok(saved) => data(saved),
+        Err(error) => {
+            tracing::error!(%error, "failed to save quota settings");
+            message(500, "Failed to save quotas")
+        }
+    }
 }
 
 pub async fn reliability_status(request: Request) -> Response {

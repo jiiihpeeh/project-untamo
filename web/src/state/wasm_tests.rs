@@ -29,6 +29,7 @@ fn test_app_data() -> AppData {
         admin_token: String::new(),
         admin_expire: 0,
         admin_users: Vec::new(),
+        admin_quotas: untamo_core::models::QuotaSettings::default(),
         owner_config: None,
         audio_tracks: Vec::new(),
         ringing_alarm: None,
@@ -148,6 +149,7 @@ fn clearing_session_state_resets_editor_and_web_colors() {
     data.editor.label = "Secret alarm".to_owned();
     data.admin_token = "admin".to_owned();
     data.admin_expire = 123;
+    data.admin_quotas.max_alarms_per_user = 7;
     data.audio_tracks = vec!["rooster".to_owned()];
     data.web_push_state = WebPushState::On;
     data.state.web_colors.insert(
@@ -160,6 +162,10 @@ fn clearing_session_state_resets_editor_and_web_colors() {
     clear_session_fields(&mut data);
     assert_ne!(data.editor.label, "Secret alarm");
     assert_eq!(data.state.web_colors, default_web_colors());
+    assert_eq!(
+        data.admin_quotas,
+        untamo_core::models::QuotaSettings::default()
+    );
     assert!(data.admin_token.is_empty());
     assert!(data.audio_tracks.is_empty());
     assert_eq!(data.web_push_state, WebPushState::Unknown);

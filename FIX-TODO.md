@@ -674,9 +674,13 @@ Relevant code: `backend/src/http/handlers/alarms.rs:35-88`,
 `backend/src/http/handlers/timers.rs:26-62`,
 `backend/src/http/handlers/users.rs:292+`.
 
-Evidence: new `backend/src/http/handlers/limits.rs` enforces field/list limits
-(MAX_ALARMS_PER_USER=100, MAX_DEVICES_PER_USER=32, MAX_TIMERS_PER_USER=100).
-Test: `payload_bounds_and_record_quotas_are_enforced`.
+Evidence: new `backend/src/http/handlers/limits.rs` enforces field/list limits.
+Per-user quotas default to 100 alarms / 32 devices / 100 timers, persist in
+`settings.json`, and are editable through `GET/POST /admin/quotas` with an
+admin session; the web and native admin pages expose quota fields. Tests:
+`payload_bounds_and_record_quotas_are_enforced`,
+`admin_session_can_edit_quotas_and_limits_are_enforced`, and
+`settings::tests::update_quotas_persists_and_owner_update_preserves_them`.
 
 ### 8. Add a root `.dockerignore`
 

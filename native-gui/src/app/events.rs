@@ -167,6 +167,14 @@ pub enum AppEvent {
         generation: u64,
         result: Result<Vec<AdminUser>, untamo_core::ApiError>,
     },
+    AdminQuotas {
+        generation: u64,
+        result: Result<QuotaSettings, untamo_core::ApiError>,
+    },
+    AdminQuotasSaved {
+        generation: u64,
+        result: Result<QuotaSettings, untamo_core::ApiError>,
+    },
     OwnerLoaded {
         generation: u64,
         result: Result<OwnerConfig, untamo_core::ApiError>,
@@ -212,6 +220,8 @@ impl AppEvent {
             | Self::AdminLogin { generation, .. }
             | Self::AdminUsers { generation, .. }
             | Self::AdminAction { generation, .. }
+            | Self::AdminQuotas { generation, .. }
+            | Self::AdminQuotasSaved { generation, .. }
             | Self::OwnerLoaded { generation, .. }
             | Self::OwnerSaved { generation, .. }
             | Self::PushConfig { generation, .. } => Some(*generation),

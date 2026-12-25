@@ -2,12 +2,13 @@ use laravel::db;
 use laravel::prelude::*;
 use serde::Deserialize;
 
-use super::limits::{MAX_ALARMS_PER_USER, valid_alarm_payload};
+use super::limits::valid_alarm_payload;
 use super::macros::{parse_body_or_400, require_session};
 use crate::http::response::{data, message, ok_message};
 use crate::models::{Alarm, AlarmOut};
 use crate::services::push::PushService;
 use crate::services::reliability;
+use crate::services::settings::Settings;
 use crate::services::ws_hub::WsHub;
 use crate::support::now_ms;
 use crate::support::token::new_ulid;
@@ -33,7 +34,12 @@ pub async fn index(request: Request) -> Response {
     }
 }
 
-pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
+pub async fn store(
+    settings: Inject<Settings>,
+    ws_hub: Inject<WsHub>,
+    push: Inject<PushService>,
+    request: Request,
+) -> Response {
     let context = require_session!(&request, {
         reliability::record_alarm_create_failure();
     });
@@ -84,7 +90,8 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
             return message(500, "Failed to add alarm to db");
         }
     };
-    if count >= MAX_ALARMS_PER_USER as u64 {
+    let max_alarms = u64::from(settings.snapshot().quotas.max_alarms_per_user);
+    if count >= max_alarms {
         reliability::record_alarm_create_failure();
         return message(400, "Too many alarms");
     }

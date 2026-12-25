@@ -502,6 +502,11 @@ pub struct AdminUi {
     pub token: String,
     pub users: Vec<AdminUser>,
     pub users_loaded: bool,
+    pub quotas: Option<QuotaSettings>,
+    pub quotas_loaded: bool,
+    pub max_alarms_text: String,
+    pub max_devices_text: String,
+    pub max_timers_text: String,
     pub confirm: Option<AdminConfirm>,
     pub show_pop: bool,
 }

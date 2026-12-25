@@ -16,12 +16,16 @@ impl UntamoApp {
                             self.admin.time = response.time;
                             self.admin.show_pop = false;
                             self.admin.users_loaded = false;
+                            self.admin.quotas_loaded = false;
+                            self.admin.quotas = None;
                             self.admin_request_succeeded();
                             self.api.set_admin_token(self.admin.token.clone());
                             self.notify(ToastKind::Success, "Admin", "Admin rights granted");
                             self.navigate(Route::Admin);
                             self.spawn_admin_users();
                             self.admin.users_loaded = true;
+                            self.spawn_admin_quotas();
+                            self.admin.quotas_loaded = true;
                         }
                         Err(err) => {
                             let message = if err.is_unauthorized() {
@@ -49,6 +53,43 @@ impl UntamoApp {
                         self.notify(ToastKind::Error, "Admin", "Admin session expired");
                         self.redirect(Route::Alarms);
                     }
+                }
+            },
+            AppEvent::AdminQuotas { result, .. } => match result {
+                Ok(quotas) => {
+                    self.admin.quotas_loaded = true;
+                    self.admin.max_alarms_text = quotas.max_alarms_per_user.to_string();
+                    self.admin.max_devices_text = quotas.max_devices_per_user.to_string();
+                    self.admin.max_timers_text = quotas.max_timers_per_user.to_string();
+                    self.admin.quotas = Some(quotas);
+                }
+                Err(err) => {
+                    self.admin.quotas_loaded = true;
+                    if err.is_unauthorized() {
+                        self.admin.token.clear();
+                        self.admin.time = 0;
+                        self.notify(ToastKind::Error, "Admin", "Admin session expired");
+                        self.redirect(Route::Alarms);
+                    } else {
+                        self.notify(ToastKind::Error, "Admin", "Failed to load quotas");
+                    }
+                }
+            },
+            AppEvent::AdminQuotasSaved { result, .. } => match result {
+                Ok(quotas) => {
+                    self.admin.max_alarms_text = quotas.max_alarms_per_user.to_string();
+                    self.admin.max_devices_text = quotas.max_devices_per_user.to_string();
+                    self.admin.max_timers_text = quotas.max_timers_per_user.to_string();
+                    self.admin.quotas = Some(quotas);
+                    self.notify(ToastKind::Success, "Admin", "Quotas updated");
+                }
+                Err(err) => {
+                    self.notify(
+                        ToastKind::Error,
+                        "Admin",
+                        format!("Quotas update failed: {}", err.message),
+                    );
+                    self.spawn_admin_quotas();
                 }
             },
             AppEvent::AdminAction { result, .. } => match result {

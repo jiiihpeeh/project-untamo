@@ -7,6 +7,52 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Untamo;
 
+pub const MAX_QUOTA_LIMIT: u32 = 1_000_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct QuotaSettings {
+    pub max_alarms_per_user: u32,
+    pub max_devices_per_user: u32,
+    pub max_timers_per_user: u32,
+}
+
+impl Default for QuotaSettings {
+    fn default() -> Self {
+        Self {
+            max_alarms_per_user: 100,
+            max_devices_per_user: 32,
+            max_timers_per_user: 100,
+        }
+    }
+}
+
+impl QuotaSettings {
+    pub fn is_valid(&self) -> bool {
+        [
+            self.max_alarms_per_user,
+            self.max_devices_per_user,
+            self.max_timers_per_user,
+        ]
+        .into_iter()
+        .all(|limit| (1..=MAX_QUOTA_LIMIT).contains(&limit))
+    }
+
+    fn sanitized(mut self) -> Self {
+        let default = Self::default();
+        if self.max_alarms_per_user == 0 || self.max_alarms_per_user > MAX_QUOTA_LIMIT {
+            self.max_alarms_per_user = default.max_alarms_per_user;
+        }
+        if self.max_devices_per_user == 0 || self.max_devices_per_user > MAX_QUOTA_LIMIT {
+            self.max_devices_per_user = default.max_devices_per_user;
+        }
+        if self.max_timers_per_user == 0 || self.max_timers_per_user > MAX_QUOTA_LIMIT {
+            self.max_timers_per_user = default.max_timers_per_user;
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OwnerSettings {
@@ -34,6 +80,8 @@ pub struct OwnerSettings {
     pub database_type: String,
     #[serde(rename = "databaseAuthConfigured")]
     pub database_auth_configured: bool,
+    #[serde(default)]
+    pub quotas: QuotaSettings,
 }
 
 impl Default for OwnerSettings {
@@ -52,6 +100,7 @@ impl Default for OwnerSettings {
             database_path: String::new(),
             database_type: "turso-local".to_owned(),
             database_auth_configured: false,
+            quotas: QuotaSettings::default(),
         }
     }
 }
@@ -80,6 +129,7 @@ impl Settings {
             database_auth_configured,
             ..OwnerSettings::default()
         };
+        settings.quotas = settings.quotas.sanitized();
 
         if let Some(path) = path.as_deref()
             && path.exists()
@@ -93,6 +143,7 @@ impl Settings {
             settings.database_path = database_path;
             settings.database_type = database_type;
             settings.database_auth_configured = database_auth_configured;
+            settings.quotas = settings.quotas.sanitized();
             if settings.email_port == 0 {
                 settings.email_port = untamo.email_port;
             }
@@ -168,6 +219,7 @@ impl Settings {
         next.database_type = current.database_type;
         next.database_auth_configured = current.database_auth_configured;
         next.owner_id = current.owner_id;
+        next.quotas = current.quotas.clone();
         if next.session_length <= 0 {
             next.session_length = current.session_length;
         }
@@ -180,6 +232,18 @@ impl Settings {
         }
         *state = next.clone();
         Ok(next)
+    }
+
+    pub fn update_quotas(&self, quotas: QuotaSettings) -> Result<QuotaSettings, String> {
+        let mut state = self.state.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut next = state.clone();
+        next.quotas = quotas.sanitized();
+        if let Some(path) = &self.path {
+            Self::write_atomic(path, &next).map_err(|error| error.to_string())?;
+        }
+        let saved = next.quotas.clone();
+        *state = next;
+        Ok(saved)
     }
 
     pub fn set_owner_id(&self, owner_id: &str) {
@@ -280,6 +344,48 @@ mod tests {
         assert_eq!(location, "libsql://demo.turso.io");
         assert!(auth);
         assert!(!location.contains("secret"));
+    }
+
+    #[test]
+    fn update_quotas_persists_and_owner_update_preserves_them() {
+        let temp = std::env::temp_dir().join(format!("untamo-settings-quotas-{}", std::process::id()));
+        let _ = fs::remove_file(&temp);
+        let path = temp.join("settings.json");
+        let settings = Settings {
+            state: RwLock::new(OwnerSettings::default()),
+            path: Some(path.clone()),
+        };
+        let quotas = QuotaSettings {
+            max_alarms_per_user: 7,
+            max_devices_per_user: 3,
+            max_timers_per_user: 5,
+        };
+        assert_eq!(settings.update_quotas(quotas.clone()).unwrap(), quotas);
+        let mut next = settings.snapshot();
+        next.session_length = 60_000;
+        next.quotas = QuotaSettings::default();
+        let updated = settings.update(next).unwrap();
+        assert_eq!(updated.quotas, quotas);
+        assert_eq!(settings.snapshot().quotas, quotas);
+        let loaded = Settings::load(
+            &Untamo {
+                trusted_proxies: String::new(),
+                activate_auto: false,
+                activate_email: false,
+                session_length: 31_536_000_000,
+                email: String::new(),
+                email_identity: String::new(),
+                email_password: String::new(),
+                email_server: String::new(),
+                email_port: 587,
+                email_plain_auth: false,
+            },
+            "",
+            "local",
+            Some(path.clone()),
+        );
+        assert_eq!(loaded.snapshot().quotas, quotas);
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

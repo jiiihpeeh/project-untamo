@@ -84,6 +84,7 @@ pub(super) fn clear_session_fields(data: &mut AppData) {
     data.admin_token.clear();
     data.admin_expire = 0;
     data.admin_users.clear();
+    data.admin_quotas = QuotaSettings::default();
     data.owner_config = None;
     data.audio_tracks.clear();
     data.ringing_alarm = None;

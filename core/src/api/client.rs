@@ -636,6 +636,19 @@ impl ApiClient {
         .await
     }
 
+    pub async fn admin_quotas(&self) -> Result<QuotaSettings, ApiError> {
+        self.request(Method::GET, "/admin/quotas", Option::<&()>::None)
+            .await
+    }
+
+    pub async fn set_admin_quotas(
+        &self,
+        quotas: &QuotaSettings,
+    ) -> Result<QuotaSettings, ApiError> {
+        self.request(Method::POST, "/admin/quotas", Some(quotas))
+            .await
+    }
+
     pub async fn owner_settings(&self) -> Result<OwnerConfig, ApiError> {
         self.request(Method::GET, "/admin/owner-settings", Option::<&()>::None)
             .await

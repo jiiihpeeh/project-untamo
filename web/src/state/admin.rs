@@ -14,6 +14,7 @@ impl Store {
             data.admin_token.clear();
             data.admin_expire = 0;
             data.admin_users.clear();
+            data.admin_quotas = QuotaSettings::default();
         });
         self.close_modal();
         if self.route.get_untracked() == Route::Admin {
@@ -77,6 +78,43 @@ impl Store {
                     store.toast(ToastKind::Error, "Admin", error.message);
                 }
                 _ => {}
+            }
+        });
+    }
+
+    pub fn admin_refresh_quotas(&self) {
+        let store = *self;
+        let generation = session_generation();
+        spawn_local(async move {
+            match store.client().admin_quotas().await {
+                Ok(quotas) if session_is_current(generation) => {
+                    store.data.update(|data| data.admin_quotas = quotas);
+                }
+                Err(error) if session_is_current(generation) => {
+                    store.toast(ToastKind::Error, "Admin", error.message);
+                }
+                _ => {}
+            }
+        });
+    }
+
+    pub fn admin_save_quotas(&self, quotas: QuotaSettings) {
+        let store = *self;
+        let generation = session_generation();
+        spawn_local(async move {
+            match store.client().set_admin_quotas(&quotas).await {
+                Ok(saved) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
+                    store.data.update(|data| data.admin_quotas = saved);
+                    store.toast(ToastKind::Success, "Admin", "Quotas updated");
+                }
+                Err(error) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Admin", error.message);
+                    }
+                }
             }
         });
     }

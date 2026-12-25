@@ -350,6 +350,28 @@ impl UntamoApp {
         });
     }
 
+    pub(crate) fn spawn_admin_quotas(&mut self) {
+        let api = self.api.clone();
+        let generation = self.auth_generation;
+        self.spawn_event(async move {
+            AppEvent::AdminQuotas {
+                generation,
+                result: api.admin_quotas().await,
+            }
+        });
+    }
+
+    pub(crate) fn spawn_admin_quota_save(&mut self, quotas: QuotaSettings) {
+        let api = self.api.clone();
+        let generation = self.auth_generation;
+        self.spawn_event(async move {
+            AppEvent::AdminQuotasSaved {
+                generation,
+                result: api.set_admin_quotas(&quotas).await,
+            }
+        });
+    }
+
     pub(crate) fn spawn_admin_action(&mut self, confirm: AdminConfirm) {
         let api = self.api.clone();
         let action = match &confirm {

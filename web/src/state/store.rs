@@ -53,6 +53,7 @@ impl Store {
             admin_token: String::new(),
             admin_expire: 0,
             admin_users: Vec::new(),
+            admin_quotas: QuotaSettings::default(),
             owner_config: None,
             audio_tracks: Vec::new(),
             ringing_alarm: None,

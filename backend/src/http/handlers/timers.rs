@@ -4,12 +4,13 @@ use laravel::db;
 use laravel::prelude::*;
 use serde::Deserialize;
 
-use super::limits::{MAX_TIMERS_PER_USER, valid_timer_payload};
+use super::limits::valid_timer_payload;
 use super::macros::{parse_body_or_400, require_session};
 use crate::http::response::{data, message, ok_message};
 use crate::models::{Timer, TimerOut};
 use crate::services::push::PushService;
 use crate::services::reliability;
+use crate::services::settings::Settings;
 use crate::services::ws_hub::WsHub;
 use crate::support::now_ms;
 use crate::support::token::new_ulid;
@@ -79,7 +80,12 @@ pub async fn index(request: Request) -> Response {
     }
 }
 
-pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Request) -> Response {
+pub async fn store(
+    settings: Inject<Settings>,
+    ws_hub: Inject<WsHub>,
+    push: Inject<PushService>,
+    request: Request,
+) -> Response {
     let context = require_session!(&request);
 
     let timer_in = parse_body_or_400!(TimerOut, &request);
@@ -100,7 +106,8 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
             return message(500, "Failed to add timer");
         }
     };
-    if count >= MAX_TIMERS_PER_USER as u64 {
+    let max_timers = u64::from(settings.snapshot().quotas.max_timers_per_user);
+    if count >= max_timers {
         return message(400, "Too many timers");
     }
     let laps = serde_json::to_string(&timer_in.laps).unwrap_or_else(|_| "[]".to_owned());

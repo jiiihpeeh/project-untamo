@@ -4,10 +4,6 @@ use crate::models::{AlarmOut, DevicePayload, TimerOut};
 
 use super::users::CardColors;
 
-pub(super) const MAX_ALARMS_PER_USER: usize = 100;
-pub(super) const MAX_DEVICES_PER_USER: usize = 32;
-pub(super) const MAX_TIMERS_PER_USER: usize = 100;
-
 const MAX_ALARM_LABEL_CHARS: usize = 256;
 const MAX_TUNE_CHARS: usize = 128;
 const MAX_ALARM_DEVICES: usize = 64;

@@ -31,9 +31,31 @@ pub fn AdminPage() -> impl IntoView {
             store.navigate(Route::Alarms);
         } else {
             store.admin_refresh_users();
+            store.admin_refresh_quotas();
         }
     });
     let is_owner = move || store.data.with(|data| data.state.user.owner);
+    let max_alarms = RwSignal::new(
+        store
+            .data
+            .with_untracked(|data| data.admin_quotas.max_alarms_per_user.to_string()),
+    );
+    let max_devices = RwSignal::new(
+        store
+            .data
+            .with_untracked(|data| data.admin_quotas.max_devices_per_user.to_string()),
+    );
+    let max_timers = RwSignal::new(
+        store
+            .data
+            .with_untracked(|data| data.admin_quotas.max_timers_per_user.to_string()),
+    );
+    Effect::new(move |_| {
+        let quotas = store.data.with(|data| data.admin_quotas.clone());
+        max_alarms.set(quotas.max_alarms_per_user.to_string());
+        max_devices.set(quotas.max_devices_per_user.to_string());
+        max_timers.set(quotas.max_timers_per_user.to_string());
+    });
     view! {
         <div class="admin-page">
             <div class="admin-shell">
@@ -59,6 +81,42 @@ pub fn AdminPage() -> impl IntoView {
                         </button>
                     </div>
                 </header>
+                <section class="admin-users-panel" aria-label="Quotas">
+                    <div class="admin-list-toolbar">
+                        <div class="admin-list-heading">
+                            <LucideIcon icon=Icon::Server size=16 />
+                            <span>"Per-User Quotas"</span>
+                        </div>
+                    </div>
+                    <div class="p-4 flex flex-wrap items-end gap-4">
+                        <label class="form-control">
+                            <span class="label-text text-sm">"Max alarms"</span>
+                            <input class="input input-bordered input-sm w-32" type="number" min="1" max="1000000"
+                                prop:value=move || max_alarms.get()
+                                on:input=move |ev| max_alarms.set(input_value(&ev)) />
+                        </label>
+                        <label class="form-control">
+                            <span class="label-text text-sm">"Max devices"</span>
+                            <input class="input input-bordered input-sm w-32" type="number" min="1" max="1000000"
+                                prop:value=move || max_devices.get()
+                                on:input=move |ev| max_devices.set(input_value(&ev)) />
+                        </label>
+                        <label class="form-control">
+                            <span class="label-text text-sm">"Max timers"</span>
+                            <input class="input input-bordered input-sm w-32" type="number" min="1" max="1000000"
+                                prop:value=move || max_timers.get()
+                                on:input=move |ev| max_timers.set(input_value(&ev)) />
+                        </label>
+                        <button class="btn btn-primary btn-sm" on:click=move |_| {
+                            let parse = |value: String| value.trim().parse::<u32>().unwrap_or(0);
+                            store.admin_save_quotas(QuotaSettings {
+                                max_alarms_per_user: parse(max_alarms.get()),
+                                max_devices_per_user: parse(max_devices.get()),
+                                max_timers_per_user: parse(max_timers.get()),
+                            });
+                        }>"Save Quotas"</button>
+                    </div>
+                </section>
                 <section class="admin-users-panel" aria-label="Users">
                     {move || {
                         let users = store.data.with(|data| data.admin_users.clone());

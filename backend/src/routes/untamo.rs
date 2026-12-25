@@ -111,6 +111,8 @@ pub fn routes(route: &mut Router) {
         route.get("/admin/users", admin::get_users);
         route.put("/admin/user/{id}", admin::edit_user_state);
         route.delete("/admin/user/{id}", admin::remove_user);
+        route.get("/admin/quotas", admin::get_quotas);
+        route.post("/admin/quotas", admin::set_quotas);
     });
 
     route.middleware(require_owner).group(|route| {

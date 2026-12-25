@@ -784,6 +784,19 @@ impl WebClient {
         .await
     }
 
+    pub async fn admin_quotas(&self) -> Result<QuotaSettings, ApiError> {
+        self.request::<QuotaSettings, ()>("GET", "/admin/quotas", None)
+            .await
+    }
+
+    pub async fn set_admin_quotas(
+        &self,
+        quotas: &QuotaSettings,
+    ) -> Result<QuotaSettings, ApiError> {
+        self.request::<QuotaSettings, _>("POST", "/admin/quotas", Some(quotas))
+            .await
+    }
+
     pub async fn owner_settings(&self) -> Result<OwnerConfig, ApiError> {
         self.request::<OwnerConfig, ()>("GET", "/admin/owner-settings", None)
             .await
