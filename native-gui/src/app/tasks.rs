@@ -41,17 +41,30 @@ impl UntamoApp {
 
     pub(crate) fn spawn_web_colors(&mut self) {
         let api = self.api.clone();
-        self.spawn_event(async move { AppEvent::WebColors(api.get_web_colors().await) });
+        let generation = self.auth_generation;
+        self.spawn_event(async move {
+            AppEvent::WebColors {
+                generation,
+                result: api.get_web_colors().await,
+            }
+        });
     }
 
     pub(crate) fn spawn_push_config(&mut self) {
         let api = self.api.clone();
-        self.spawn_event(async move { AppEvent::PushConfig(api.push_config().await) });
+        let generation = self.auth_generation;
+        self.spawn_event(async move {
+            AppEvent::PushConfig {
+                generation,
+                result: api.push_config().await,
+            }
+        });
     }
 
     pub(crate) fn spawn_audio_list(&mut self) {
         let api = self.api.clone();
         let events = self.events.clone();
+        let generation = self.auth_generation;
         self.runtime.spawn(async move {
             let result = api.audio_list().await;
             if let Ok(list) = &result {
@@ -61,25 +74,32 @@ impl UntamoApp {
                     }
                     match fetch_audio_bytes(&api, name).await {
                         Ok(bytes) => events.send(AppEvent::AudioLoaded {
+                            generation,
                             name: name.clone(),
                             result: Ok(bytes),
                         }),
                         Err(err) => events.send(AppEvent::AudioLoaded {
+                            generation,
                             name: name.clone(),
                             result: Err(err),
                         }),
                     }
                 }
             }
-            events.send(AppEvent::AudioList(result));
+            events.send(AppEvent::AudioList { generation, result });
         });
     }
 
     pub(crate) fn spawn_audio_fetch(&mut self, name: String) {
         let api = self.api.clone();
+        let generation = self.auth_generation;
         self.spawn_event(async move {
             let result = fetch_audio_bytes(&api, &name).await;
-            AppEvent::AudioLoaded { name, result }
+            AppEvent::AudioLoaded {
+                generation,
+                name,
+                result,
+            }
         });
     }
 
@@ -88,10 +108,12 @@ impl UntamoApp {
             return;
         }
         let api = self.api.clone();
+        let generation = self.auth_generation;
         let attempted = alarm.clone();
         self.spawn_event(async move {
             let result = api.update_alarm(&alarm).await;
             AppEvent::AlarmSynced {
+                generation,
                 alarm: attempted,
                 result,
             }
@@ -100,18 +122,28 @@ impl UntamoApp {
 
     pub(super) fn spawn_offline_alarm_insert(&mut self, local_id: String, mut alarm: Alarm) {
         let api = self.api.clone();
+        let generation = self.auth_generation;
         alarm.offline = false;
         self.spawn_event(async move {
             let result = api.create_alarm(&alarm).await;
-            AppEvent::OfflineAlarmInserted { local_id, result }
+            AppEvent::OfflineAlarmInserted {
+                generation,
+                local_id,
+                result,
+            }
         });
     }
 
     pub(super) fn spawn_offline_alarm_edit(&mut self, alarm: Alarm) {
         let api = self.api.clone();
+        let generation = self.auth_generation;
         self.spawn_event(async move {
             let result = api.update_alarm(&alarm).await;
-            AppEvent::OfflineAlarmEdited { alarm, result }
+            AppEvent::OfflineAlarmEdited {
+                generation,
+                alarm,
+                result,
+            }
         });
     }
 
@@ -219,8 +251,12 @@ impl UntamoApp {
             self.notify(ToastKind::Error, "Activate", "Enter the captcha code");
             return;
         }
+        let generation = self.auth_generation;
         self.spawn_event(async move {
-            AppEvent::Activated(api.activate_account(&verification, &captcha, true).await)
+            AppEvent::Activated {
+                generation,
+                result: api.activate_account(&verification, &captcha, true).await,
+            }
         });
     }
 
@@ -251,7 +287,13 @@ impl UntamoApp {
 
     fn spawn_logout(&mut self) {
         let api = self.api.clone();
-        self.spawn_event(async move { AppEvent::LoggedOut(api.logout().await) });
+        let generation = self.auth_generation;
+        self.spawn_event(async move {
+            AppEvent::LoggedOut {
+                generation,
+                result: api.logout().await,
+            }
+        });
     }
 
     pub(crate) fn spawn_refresh(&mut self) {
@@ -286,15 +328,26 @@ impl UntamoApp {
             },
         };
         let path_email = self.state.user.email.clone();
+        let generation = self.auth_generation;
         self.spawn_event(async move {
             let result = api.edit_user(&path_email, &request).await;
-            AppEvent::EditProfile { request, result }
+            AppEvent::EditProfile {
+                generation,
+                request,
+                result,
+            }
         });
     }
 
     pub(crate) fn spawn_admin_users(&mut self) {
         let api = self.api.clone();
-        self.spawn_event(async move { AppEvent::AdminUsers(api.admin_users().await) });
+        let generation = self.auth_generation;
+        self.spawn_event(async move {
+            AppEvent::AdminUsers {
+                generation,
+                result: api.admin_users().await,
+            }
+        });
     }
 
     pub(crate) fn spawn_admin_action(&mut self, confirm: AdminConfirm) {
@@ -344,6 +397,7 @@ impl UntamoApp {
                 }
             }
         };
+        let generation = self.auth_generation;
         self.spawn_event(async move {
             let result = match action {
                 AdminRequest::Delete(id) => api.admin_delete_user(&id).await,
@@ -351,13 +405,19 @@ impl UntamoApp {
                     api.admin_update_user(&id, active, admin).await
                 }
             };
-            AppEvent::AdminAction(result)
+            AppEvent::AdminAction { generation, result }
         });
     }
 
     pub(crate) fn spawn_owner_config(&mut self) {
         let api = self.api.clone();
-        self.spawn_event(async move { AppEvent::OwnerLoaded(api.owner_settings().await) });
+        let generation = self.auth_generation;
+        self.spawn_event(async move {
+            AppEvent::OwnerLoaded {
+                generation,
+                result: api.owner_settings().await,
+            }
+        });
     }
 
     pub(crate) fn spawn_owner_save(&mut self, mut config: OwnerConfig) {
@@ -369,9 +429,10 @@ impl UntamoApp {
         config.database_path = config.database_path.trim().to_owned();
         config.database_type = config.database_type.trim().to_owned();
         let config_for_save = config.clone();
+        let generation = self.auth_generation;
         self.spawn_event(async move {
             let result = api.set_owner_settings(&config_for_save).await;
-            AppEvent::OwnerSaved(result)
+            AppEvent::OwnerSaved { generation, result }
         });
     }
 }

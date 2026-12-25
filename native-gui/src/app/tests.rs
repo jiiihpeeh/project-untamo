@@ -1,4 +1,5 @@
 use super::*;
+use untamo_core::api::ActionEvent;
 use untamo_core::merge_server_alarms;
 
 fn test_alarm(id: &str, modified: i64, offline: bool) -> Alarm {
@@ -542,4 +543,84 @@ fn launch_ring_alarm_ignores_inactive_alarm() {
     assert_eq!(app.ringing_alarm, None);
     assert_ne!(app.route, Route::PlayAlarm);
     assert!(app.launch_ring_alarm.is_none());
+}
+
+#[test]
+fn stale_account_events_after_transition_are_ignored() {
+    let ctx = Context::default();
+    let state = PersistedState {
+        token: "session-b".to_owned(),
+        ..Default::default()
+    };
+    let mut app = UntamoApp::new_for_test(&ctx, state);
+    app.session = SessionStatus::Valid;
+    let stale_generation = app.auth_generation;
+    app.bump_auth_generation();
+
+    let mut colors = UserColors::new();
+    colors.insert(
+        "OldAccount".to_owned(),
+        CardColors {
+            background: "#000000".to_owned(),
+            ..Default::default()
+        },
+    );
+    app.handle_event(
+        &ctx,
+        AppEvent::WebColors {
+            generation: stale_generation,
+            result: Ok(colors),
+        },
+    );
+    app.handle_event(
+        &ctx,
+        AppEvent::Action {
+            generation: stale_generation,
+            action: ActionEvent::Envelope(ActionEnvelope {
+                kind: "alarmAdd".to_owned(),
+                data: serde_json::to_value(test_alarm("old-alarm", 1, false)).unwrap(),
+            }),
+        },
+    );
+    app.handle_event(
+        &ctx,
+        AppEvent::DeviceCreated {
+            generation: stale_generation,
+            result: Ok(Device {
+                id: "old-device".to_owned(),
+                device_name: "Old Phone".to_owned(),
+                device_type: DeviceType::Phone,
+            }),
+        },
+    );
+    app.handle_event(
+        &ctx,
+        AppEvent::Action {
+            generation: stale_generation,
+            action: ActionEvent::Unauthorized,
+        },
+    );
+
+    assert!(app.state.alarms.is_empty());
+    assert!(app.state.devices.is_empty());
+    assert_eq!(app.state.web_colors, default_web_colors());
+    assert_eq!(app.session, SessionStatus::Valid);
+}
+
+#[test]
+fn dismissing_finished_timer_does_not_silence_ringing_alarm() {
+    let ctx = Context::default();
+    let state = PersistedState {
+        token: "session".to_owned(),
+        ..Default::default()
+    };
+    let mut app = UntamoApp::new_for_test(&ctx, state);
+    app.ringing_alarm = Some("alarm-1".to_owned());
+    app.audio_playing = true;
+    app.finished_timers
+        .push(Timer::new_countdown("Tea", 60_000, true, 0));
+    app.dismiss_finished_timer();
+    assert!(app.ringing_alarm.is_some());
+    assert!(app.audio_playing);
+    assert!(app.finished_timers.is_empty());
 }

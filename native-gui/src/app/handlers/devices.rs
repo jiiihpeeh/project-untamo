@@ -6,7 +6,7 @@ use untamo_core::PersistedState;
 impl UntamoApp {
     pub(super) fn handle_devices_event(&mut self, event: AppEvent) {
         match event {
-            AppEvent::DeviceCreated(result) => match result {
+            AppEvent::DeviceCreated { result, .. } => match result {
                 Ok(device) => {
                     let id = device.id.clone();
                     if self.state.devices.is_empty() && self.state.current_device.is_none() {
@@ -29,7 +29,7 @@ impl UntamoApp {
                 }
                 Err(_) => self.notify(ToastKind::Error, "Device", "Failed to add a device"),
             },
-            AppEvent::DeviceUpdated(result) => match result {
+            AppEvent::DeviceUpdated { result, .. } => match result {
                 Ok(device) => {
                     self.state.devices = PersistedState::unique_devices(
                         self.state
@@ -45,7 +45,7 @@ impl UntamoApp {
                 }
                 Err(_) => self.notify(ToastKind::Error, "Device", "Failed to update a device"),
             },
-            AppEvent::DeviceDeleted { id, result } => match result {
+            AppEvent::DeviceDeleted { id, result, .. } => match result {
                 Ok(_) => {
                     self.state.devices.retain(|device| device.id != id);
                     self.state

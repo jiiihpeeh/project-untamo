@@ -112,11 +112,16 @@ impl UntamoApp {
             let password = self.user_menu.admin_password.clone();
             let api = self.api.clone();
             let events = self.events.clone();
+            let generation = self.auth_generation;
             self.user_menu.admin_pending = true;
             self.user_menu.admin_error = None;
             self.runtime.spawn(async move {
                 let result = api.admin_login(&password).await;
-                events.send(AppEvent::AdminLogin { request_id, result });
+                events.send(AppEvent::AdminLogin {
+                    generation,
+                    request_id,
+                    result,
+                });
             });
         }
     }

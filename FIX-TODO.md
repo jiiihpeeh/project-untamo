@@ -520,3 +520,177 @@ logs, or CI run).
   release sign-off.
 - [ ] Confirm CI green after pushing the latest changes (CI for pushed commit
   `a2be3e6` passed).
+
+---
+
+## Review pass — 2026-12-25 (HEAD `d9fbbff`)
+
+Source review of the post-modularization tree. Verification run on this pass:
+
+- `backend`: `cargo test --offline` — 75 tests passed.
+- `core`: `cargo test --offline` — 85 unit + 8 transport tests passed;
+  1 live-backend test ignored by design.
+- `native-gui`: `cargo test --offline --lib` — 142 tests passed.
+- Web WASM/browser, Android Gradle, and deploy suites were not re-run in this
+  pass.
+
+Post-fix verification (2026-12-25):
+
+- `backend`: `cargo test --offline` — 76 tests passed; `cargo clippy --offline
+  --all-targets -- -D warnings` — clean.
+- `core`: `cargo test --offline` — 86 unit + 8 transport tests passed (1 ignored);
+  `cargo clippy --offline --all-targets -- -D warnings` — clean.
+- `native-gui`: `cargo test --offline --lib` — 144 tests passed; `cargo clippy
+  --offline --all-targets -- -D warnings` — clean.
+- `web`: headless Firefox WASM tests — 9 passed; `cargo clippy --target
+  wasm32-unknown-unknown -- -D warnings` — clean.
+- `deploy`: `python3 -m unittest discover -s deploy -p 'test_*.py'` — 13 passed.
+- Docker Compose build was not run locally (no `deploy/.env` in the working
+  tree); `.dockerignore` was added at the repository root.
+
+### 1. Fix web offline alarm conflict ordering (data loss)
+
+- [x] Fetch `/api/update` before flushing pending offline alarms in
+  `web/src/state/sync.rs` (`refresh_data_inner` currently calls
+  `flush_offline_alarms` before `client.update()`).
+- [x] Flush only pending edits/inserts that survive `merge_server_alarms`
+  (or otherwise honor the server `modified` timestamp) instead of sending every
+  offline edit unconditionally.
+- [x] Regression test: offline edit at T=100 on one client must not overwrite a
+  newer server edit at T=200 on reconnect; a newer local offline edit must still
+  flush.
+
+Relevant code: `web/src/state/sync.rs:72-95`, `web/src/state/sync.rs:166-200`,
+`backend/src/http/handlers/alarms.rs:117-170`, `core/src/domain/sync.rs:167-200`.
+
+Evidence: `refresh_data_inner` now fetches the snapshot before merging and only
+flushes `AlarmMerge::{offline_edits, offline_inserts}`. Test:
+`state::wasm_tests::offline_edit_merge_only_flushes_pending_changes_that_beat_server`.
+
+### 2. Guard web async work with a session generation
+
+- [x] Add a session/auth generation (or token check) captured by every async
+  operation that can mutate account state or clear the session.
+- [x] Ensure stale `refresh_data_inner` / `background_refresh_now` /
+  `refresh_session` / `login` / `login_with_qr` results cannot apply after
+  logout or a newer login; stale 401s must not clear a new session and stale
+  successes must not restore an old token or account snapshot.
+- [x] Regression test: logout or re-login while `/api/update`,
+  `/api/is-session-valid`, token refresh, or login are in flight; old response
+  must be ignored.
+
+Relevant code: `web/src/state/auth.rs:22-164`, `web/src/state/auth.rs:349-395`,
+`web/src/state/sync.rs:72-164`.
+
+Evidence: `web/src/state/runtime.rs` adds `session_generation`,
+`bump_session_generation`, and `session_is_current`; account transitions bump
+it and async auth/sync/admin/alarm/timer/device/web-push operations now guard
+state mutations. Tests:
+`state::wasm_tests::session_generation_invalidates_previous_async_results` and
+`state::wasm_tests::clearing_session_state_resets_editor_and_web_colors`.
+
+### 3. Stamp all native account-scoped events with auth generation
+
+- [x] Add `generation` (or token) to remaining account-scoped `AppEvent`
+  variants: `Action`, `WebColors`, `WebColorsSaved`, device/alarm/timer events,
+  `AdminUsers`/`AdminAction`, `OwnerLoaded`/`OwnerSaved`, `EditProfile`,
+  `AudioList`/`AudioLoaded`, `PushConfig`, `AlarmSynced`, etc.
+- [x] Drop stale events centrally in `handle_event`, including stale
+  WebSocket `Action` events and `ActionEvent::Unauthorized` from a previous
+  socket/session.
+- [x] Regression test: start an alarm/device/color request and a WebSocket
+  event, logout, log in as another account, deliver old events; new account
+  state must remain untouched and the new session must not be invalidated.
+
+Relevant code: `native-gui/src/app/events.rs:9-130`,
+`native-gui/src/app/handlers/sync.rs:95-107`,
+`native-gui/src/app/session.rs:36-57`, `native-gui/src/app/tasks.rs`.
+
+Evidence: all account-scoped `AppEvent` variants carry `generation`;
+`AppEvent::generation()` is checked centrally in `handlers/mod.rs`; WebSocket
+events are stamped when forwarded. Test:
+`app::tests::stale_account_events_after_transition_are_ignored`.
+
+### 4. Fix timer/ringing-alarm audio ownership
+
+- [x] Web: never call `preview_tune` / `play_audio` for a finished timer while
+  an alarm is ringing; do not let timer dismissal/restart call `stop_audio`
+  unconditionally while an alarm is ringing.
+- [x] Native: `dismiss_finished_timer` / `restart_finished_timer` must not stop
+  audio belonging to a ringing alarm.
+- [x] Regression test: complete a countdown timer while an alarm is ringing;
+  the alarm tune must continue until the alarm is stopped/snoozed, and
+  dismissing the timer popup must not silence the alarm.
+
+Relevant code: `web/src/state/timers.rs:235-252`,
+`web/src/state/audio.rs:95-100`, `web/src/state/tick.rs:16-30`,
+`native-gui/src/ui/timers.rs:210-253`.
+
+Evidence: web and native only stop timer audio when no alarm is ringing; web
+skips timer sound while an alarm is ringing. Test:
+`app::tests::dismissing_finished_timer_does_not_silence_ringing_alarm`.
+
+### 5. Clear web modals/editor state on session end
+
+- [x] Close modals and reset alarm-editor state in
+  `reset_account_state` / `clear_session_fields` so logout or a 401 cannot
+  leave the user menu or an alarm editor with previous-account data open over
+  the login page.
+- [x] Regression test: logout from the user menu and a 401 during alarm editing
+  both leave the login page with no open modal and no retained editor data.
+
+Relevant code: `web/src/state/store.rs:303-314`,
+`web/src/state/util.rs:67-92`, `web/src/modals/settings.rs:597-599`,
+`web/src/lib.rs:82-98`.
+
+Evidence: `reset_account_state` closes modals and `clear_session_fields` resets
+the alarm editor. Test:
+`state::wasm_tests::clearing_session_state_resets_editor_and_web_colors`.
+
+### 6. Reset native web colors when clearing a session
+
+- [x] Reset `web_colors` to `default_web_colors()` in
+  `PersistedState::clear_session` (matching web behavior) so colors from a
+  previous account are not retained across logout/login.
+- [x] Regression test: custom colors do not survive logout or account switch.
+
+Relevant code: `core/src/state/mod.rs:172-186`.
+
+Evidence: `PersistedState::clear_session` resets `web_colors` to
+`default_web_colors()`. Test:
+`state::tests::clear_session_resets_account_scoped_web_colors`.
+
+### 7. Add backend bounds and quotas for user payloads
+
+- [x] Enforce length/list-size caps for alarm label/tune/devices/snooze, device
+  name/type, timer title/laps/devices, and web color keys/values; add per-user
+  record quotas for alarms/devices/timers.
+- [x] Return 400/413 on oversized payloads with regression tests; keep
+  `/api/update` snapshot size bounded.
+
+Relevant code: `backend/src/http/handlers/alarms.rs:35-88`,
+`backend/src/http/handlers/alarms.rs:117-170`,
+`backend/src/http/handlers/devices.rs:35-64`,
+`backend/src/http/handlers/timers.rs:26-62`,
+`backend/src/http/handlers/users.rs:292+`.
+
+Evidence: new `backend/src/http/handlers/limits.rs` enforces field/list limits
+(MAX_ALARMS_PER_USER=100, MAX_DEVICES_PER_USER=32, MAX_TIMERS_PER_USER=100).
+Test: `payload_bounds_and_record_quotas_are_enforced`.
+
+### 8. Add a root `.dockerignore`
+
+- [x] Exclude `**/target`, `.git`, `**/.env*`, `**/storage/app/*.sqlite`,
+  `**/storage/app/settings.json`, `__pycache__`, and `build-project/` from the
+  Docker build context.
+- [x] Verify `docker compose -f deploy/docker-compose.yml build` still works and
+  that local `.env`/SQLite test files are not copied into the builder stage.
+
+Relevant code: `deploy/Dockerfile:4-6`.
+
+Evidence: root `.dockerignore` added excluding build artifacts, local env
+files, storage databases, and caches. Verified with a temporary
+`deploy/.env`: `docker compose -f deploy/docker-compose.yml config --quiet`
+and `docker compose -f deploy/docker-compose.yml build` both passed; build
+context transfer dropped to 7.57 MB and local `.env`/SQLite/target files were
+excluded.

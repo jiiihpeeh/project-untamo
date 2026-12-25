@@ -5,7 +5,7 @@ use crate::ui::state::*;
 impl UntamoApp {
     pub(super) fn handle_timers_event(&mut self, event: AppEvent) {
         match event {
-            AppEvent::TimerCreated { timer, result } => match result {
+            AppEvent::TimerCreated { timer, result, .. } => match result {
                 Ok(saved) => {
                     if let Some(existing) = self
                         .state
@@ -28,7 +28,7 @@ impl UntamoApp {
                     );
                 }
             },
-            AppEvent::TimerUpdated { timer, result } => match result {
+            AppEvent::TimerUpdated { timer, result, .. } => match result {
                 Ok(saved) => {
                     if let Some(existing) = self
                         .state
@@ -50,11 +50,11 @@ impl UntamoApp {
                     );
                 }
             },
-            AppEvent::TimerDeleted { id, result } => match result {
+            AppEvent::TimerDeleted { id, result, .. } => match result {
                 Ok(_) => {
                     self.state.timers.retain(|timer| timer.id != id);
                     self.finished_timers.retain(|timer| timer.id != id);
-                    if self.finished_timers.is_empty() {
+                    if self.finished_timers.is_empty() && self.ringing_alarm.is_none() {
                         self.stop_audio();
                     }
                     self.save();

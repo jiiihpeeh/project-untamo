@@ -1,0 +1,15 @@
+.git
+.gitignore
+**/target
+**/.env
+**/.env.*
+**/storage/app/*.sqlite
+**/storage/app/*.db
+**/storage/app/*.db-*
+**/storage/app/settings.json
+**/__pycache__
+**/*.pyc
+.untamo-dev
+build-project
+android/app/build
+android/.gradle

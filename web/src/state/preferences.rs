@@ -3,6 +3,7 @@ use wasm_bindgen_futures::spawn_local;
 
 use untamo_core::models::*;
 
+use super::runtime::{session_generation, session_is_current};
 use super::storage::{persist, resolve_light};
 use super::types::{Modal, Route, Store, ToastKind};
 
@@ -98,10 +99,16 @@ impl Store {
             .data
             .with_untracked(|data| data.state.web_colors.clone());
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().set_web_colors(&all).await {
-                Ok(_) => store.toast(ToastKind::Success, "Web Colors", "Color scheme deleted"),
-                Err(_) => store.toast(ToastKind::Error, "Web Colors", "Failed to save web colors"),
+                Ok(_) if session_is_current(generation) => {
+                    store.toast(ToastKind::Success, "Web Colors", "Color scheme deleted")
+                }
+                Err(_) if session_is_current(generation) => {
+                    store.toast(ToastKind::Error, "Web Colors", "Failed to save web colors")
+                }
+                _ => {}
             }
         });
     }
@@ -117,10 +124,16 @@ impl Store {
             .data
             .with_untracked(|data| data.state.web_colors.clone());
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().set_web_colors(&all).await {
-                Ok(_) => store.toast(ToastKind::Success, "Web Colors", "Web colors saved"),
-                Err(_) => store.toast(ToastKind::Error, "Web Colors", "Failed to save web colors"),
+                Ok(_) if session_is_current(generation) => {
+                    store.toast(ToastKind::Success, "Web Colors", "Web colors saved")
+                }
+                Err(_) if session_is_current(generation) => {
+                    store.toast(ToastKind::Error, "Web Colors", "Failed to save web colors")
+                }
+                _ => {}
             }
         });
     }
@@ -177,7 +190,11 @@ impl Store {
     pub fn add_device(&self, name: String, device_type: DeviceType) {
         let name = name.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             let duplicate = store.data.with_untracked(|data| {
                 data.state
                     .devices
@@ -190,6 +207,9 @@ impl Store {
             }
             match store.client().create_device(&name, device_type).await {
                 Ok(device) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| {
                         if data.state.devices.is_empty() {
                             data.state.current_device = Some(device.id.clone());
@@ -211,7 +231,11 @@ impl Store {
                         store.navigate(Route::Alarms);
                     }
                 }
-                Err(_) => store.toast(ToastKind::Error, "Device", "Failed to add a device"),
+                Err(_) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Device", "Failed to add a device");
+                    }
+                }
             }
         });
     }
@@ -219,13 +243,20 @@ impl Store {
     pub fn edit_device(&self, mut device: Device) {
         device.device_name = device.device_name.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             if device.device_name.is_empty() {
                 store.toast(ToastKind::Error, "Device", "Name too short");
                 return;
             }
             match store.client().update_device(&device).await {
                 Ok(updated) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| {
                         if let Some(existing) = data
                             .state
@@ -240,16 +271,27 @@ impl Store {
                     store.toast(ToastKind::Success, "Device", "A device was updated");
                     store.close_modal();
                 }
-                Err(_) => store.toast(ToastKind::Error, "Device", "Failed to update a device"),
+                Err(_) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Device", "Failed to update a device");
+                    }
+                }
             }
         });
     }
 
     pub fn delete_device(&self, id: String) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             match store.client().delete_device(&id).await {
                 Ok(_) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| {
                         data.state.devices.retain(|device| device.id != id);
                         data.state.viewable_devices.retain(|item| item != &id);
@@ -266,7 +308,11 @@ impl Store {
                         store.navigate(Route::Welcome);
                     }
                 }
-                Err(_) => store.toast(ToastKind::Error, "Device", "Can not delete device"),
+                Err(_) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Device", "Can not delete device");
+                    }
+                }
             }
         });
     }

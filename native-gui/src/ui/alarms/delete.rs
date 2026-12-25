@@ -63,9 +63,14 @@ impl UntamoApp {
                     } else {
                         let api = self.api.clone();
                         let events = self.events.clone();
+                        let generation = self.auth_generation;
                         self.runtime.spawn(async move {
                             let result = api.delete_alarm(&id).await;
-                            events.send(AppEvent::AlarmDeleted { id, result });
+                            events.send(AppEvent::AlarmDeleted {
+                                generation,
+                                id,
+                                result,
+                            });
                         });
                     }
                     close = true;

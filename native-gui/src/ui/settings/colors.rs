@@ -343,10 +343,11 @@ impl UntamoApp {
                         self.save();
                         let api = self.api.clone();
                         let events = self.events.clone();
+                        let generation = self.auth_generation;
                         let colors = self.state.web_colors.clone();
                         self.runtime.spawn(async move {
                             let result = api.set_web_colors(&colors).await;
-                            events.send(AppEvent::WebColorsSaved(result));
+                            events.send(AppEvent::WebColorsSaved { generation, result });
                         });
                     }
                 }
@@ -405,10 +406,11 @@ impl UntamoApp {
                             self.save();
                             let api = self.api.clone();
                             let events = self.events.clone();
+                            let generation = self.auth_generation;
                             let colors = self.state.web_colors.clone();
                             self.runtime.spawn(async move {
                                 let result = api.set_web_colors(&colors).await;
-                                events.send(AppEvent::WebColorsSaved(result));
+                                events.send(AppEvent::WebColorsSaved { generation, result });
                             });
                         }
                     });

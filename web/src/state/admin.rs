@@ -5,6 +5,7 @@ use untamo_core::models::*;
 
 use crate::api::WebClient;
 
+use super::runtime::{session_generation, session_is_current};
 use super::types::{Route, Store, ToastKind};
 
 impl Store {
@@ -22,9 +23,13 @@ impl Store {
 
     pub fn admin_login(&self, password: String) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().admin_login(&password).await {
                 Ok(response) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     let client = WebClient {
                         base: store.data.with_untracked(|data| data.state.address.clone()),
                         token: store.data.with_untracked(|data| data.state.token.clone()),
@@ -36,63 +41,102 @@ impl Store {
                     });
                     match client.admin_users().await {
                         Ok(users) => {
+                            if !session_is_current(generation) {
+                                return;
+                            }
                             store.data.update(|data| data.admin_users = users);
                             store.close_modal();
                             store.toast(ToastKind::Success, "Admin", "Admin rights granted");
                             store.navigate(Route::Admin);
                         }
-                        Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+                        Err(error) => {
+                            if session_is_current(generation) {
+                                store.toast(ToastKind::Error, "Admin", error.message);
+                            }
+                        }
                     }
                 }
-                Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+                Err(error) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Admin", error.message);
+                    }
+                }
             }
         });
     }
 
     pub fn admin_refresh_users(&self) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().admin_users().await {
-                Ok(users) => store.data.update(|data| data.admin_users = users),
-                Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+                Ok(users) if session_is_current(generation) => {
+                    store.data.update(|data| data.admin_users = users);
+                }
+                Err(error) if session_is_current(generation) => {
+                    store.toast(ToastKind::Error, "Admin", error.message);
+                }
+                _ => {}
             }
         });
     }
 
     pub fn admin_update_user(&self, id: String, active: bool, admin: bool) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().admin_update_user(&id, active, admin).await {
                 Ok(users) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| data.admin_users = users);
                     store.close_modal();
                     store.toast(ToastKind::Success, "Admin", format!("Changed user: {id}"));
                 }
-                Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+                Err(error) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Admin", error.message);
+                    }
+                }
             }
         });
     }
 
     pub fn admin_delete_user(&self, id: String) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().admin_delete_user(&id).await {
                 Ok(users) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| data.admin_users = users);
                     store.close_modal();
                     store.toast(ToastKind::Success, "Admin", format!("Deleted user: {id}"));
                 }
-                Err(error) => store.toast(ToastKind::Error, "Admin", error.message),
+                Err(error) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Admin", error.message);
+                    }
+                }
             }
         });
     }
 
     pub fn owner_refresh(&self) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().owner_settings().await {
-                Ok(config) => store.data.update(|data| data.owner_config = Some(config)),
-                Err(error) => store.toast(ToastKind::Error, "Owner", error.message),
+                Ok(config) if session_is_current(generation) => {
+                    store.data.update(|data| data.owner_config = Some(config));
+                }
+                Err(error) if session_is_current(generation) => {
+                    store.toast(ToastKind::Error, "Owner", error.message);
+                }
+                _ => {}
             }
         });
     }
@@ -105,13 +149,21 @@ impl Store {
         config.database_path = config.database_path.trim().to_owned();
         config.database_type = config.database_type.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().set_owner_settings(&config).await {
                 Ok(saved) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| data.owner_config = Some(saved));
                     store.toast(ToastKind::Success, "Owner", "Settings saved");
                 }
-                Err(error) => store.toast(ToastKind::Error, "Owner", error.message),
+                Err(error) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Owner", error.message);
+                    }
+                }
             }
         });
     }

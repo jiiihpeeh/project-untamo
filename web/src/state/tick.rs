@@ -7,7 +7,7 @@ use super::alarms::{mark_rung, next_due_ms, was_rung};
 use super::audio::{load_audio_bytes, play_audio};
 use super::runtime::{
     BACKGROUND_REFRESHING, LAST_BACKGROUND_REFRESH_MS, LAST_REFRESH_ATTEMPT_MS,
-    LAST_SESSION_RETRY_MS,
+    LAST_SESSION_RETRY_MS, session_generation, session_is_current,
 };
 use super::types::{Route, Store, ToastKind};
 use super::util::now_ms;
@@ -51,8 +51,9 @@ impl Store {
                 if !BACKGROUND_REFRESHING.with(|flag| flag.get()) {
                     BACKGROUND_REFRESHING.with(|flag| flag.set(true));
                     let store = *self;
+                    let generation = session_generation();
                     spawn_local(async move {
-                        store.refresh_data_inner(false).await;
+                        store.refresh_data_inner(false, generation).await;
                         BACKGROUND_REFRESHING.with(|flag| flag.set(false));
                     });
                 }
@@ -97,6 +98,7 @@ impl Store {
         if let Some((due_ms, alarm)) = candidate {
             mark_rung(&alarm.id, due_ms);
             let store = *self;
+            let generation = session_generation();
             let tune = alarm.tune.clone();
             let label = alarm.label.clone();
             let volume = self.data.with_untracked(|data| data.state.volume);
@@ -106,6 +108,9 @@ impl Store {
             spawn_local(async move {
                 let client = store.client();
                 let bytes = load_audio_bytes(&client, &tune).await;
+                if !session_is_current(generation) {
+                    return;
+                }
                 if !bytes.is_empty() {
                     play_audio(&bytes, volume);
                 } else {

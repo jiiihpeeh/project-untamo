@@ -6,6 +6,7 @@ use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::limits::valid_web_colors;
 use super::macros::{parse_body_or_400, require_session};
 use crate::http::auth::{delete_admin_for_user, delete_other_user_sessions_with_ws};
 use crate::http::handlers::auth::{EmailParam, RefreshTokenResponse};
@@ -297,7 +298,7 @@ pub async fn set_web_colors(ws_hub: Inject<WsHub>, push: Inject<PushService>, re
     let mut colors = parse_body_or_400!(WebColors, &request);
     colors.remove("Light");
     colors.remove("Dark");
-    if colors.len() > 20 {
+    if !valid_web_colors(&colors) {
         return message(400, "Too large map");
     }
 

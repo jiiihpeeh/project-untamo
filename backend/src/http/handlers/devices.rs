@@ -3,6 +3,7 @@ use laravel::model::create;
 use laravel::prelude::*;
 use serde::Deserialize;
 
+use super::limits::{MAX_DEVICES_PER_USER, valid_device_payload};
 use super::macros::{parse_body_or_400, require_session};
 use crate::http::response::{data, message, ok_message};
 use crate::models::{Device, DevicePayload};
@@ -37,7 +38,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
 
     let payload = parse_body_or_400!(DevicePayload, &request);
     let device_name = payload.device_name.trim().to_owned();
-    if device_name.is_empty() {
+    if device_name.is_empty() || !valid_device_payload(&payload) {
         return message(400, "Bad request");
     }
     let user_id = context.session.user_id.clone();
@@ -46,6 +47,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
     enum StoreOutcome {
         Created(Device),
         Duplicate,
+        Quota,
     }
 
     let outcome = db::transaction(async |_| {
@@ -56,6 +58,10 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
             .is_some()
         {
             return Ok(StoreOutcome::Duplicate);
+        }
+        let count = Device::query().filter(Device::user.eq(&user_id)).count().await?;
+        if count >= MAX_DEVICES_PER_USER as u64 {
+            return Ok(StoreOutcome::Quota);
         }
         let device = create!(Device {
             id: new_ulid(),
@@ -71,6 +77,7 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
     let device = match outcome {
         Ok(StoreOutcome::Created(device)) => device,
         Ok(StoreOutcome::Duplicate) => return message(400, "Name taken or too short"),
+        Ok(StoreOutcome::Quota) => return message(400, "Too many devices"),
         Err(error) => {
             tracing::error!(%error, "failed to add device");
             return message(500, "Failed to add device to db");
@@ -96,7 +103,7 @@ pub async fn update(
     if param.id != payload.id {
         return message(400, "Bad request");
     }
-    if payload.id.is_empty() {
+    if payload.id.is_empty() || !valid_device_payload(&payload) {
         return message(400, "Bad request");
     }
 

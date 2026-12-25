@@ -11,7 +11,9 @@ use crate::api::WebClient;
 
 use super::alarms::clear_rung_history;
 use super::audio::{audio_db_clear, stop_audio};
-use super::runtime::ACTION_JSON_FALLBACK;
+use super::runtime::{
+    ACTION_JSON_FALLBACK, bump_session_generation, session_generation, session_is_current,
+};
 use super::storage::{apply_theme, load_state, persist, resolve_light};
 use super::types::{
     AppData, Modal, Route, StopwatchState, Store, TimerEditorState, Toast, ToastKind, WebPushState,
@@ -183,6 +185,7 @@ impl Store {
     }
 
     async fn boot_async(&self) {
+        let generation = session_generation();
         if self.data.with_untracked(|data| data.state.token.is_empty()) {
             self.data
                 .update(|data| data.session_status = SessionStatus::NotValid);
@@ -195,12 +198,23 @@ impl Store {
             return;
         }
         apply_cached_push_update(*self).await;
+        if !session_is_current(generation) {
+            return;
+        }
         let client = self.client();
-        match client.is_session_valid().await {
+        let result = client.is_session_valid().await;
+        if !session_is_current(generation) {
+            return;
+        }
+        match result {
             Ok(_) => {
                 self.data
                     .update(|data| data.session_status = SessionStatus::Valid);
-                self.refresh_data().await;
+                if !self.refresh_data_inner(true, generation).await
+                    || !session_is_current(generation)
+                {
+                    return;
+                }
                 if matches!(self.route.get_untracked(), Route::Login | Route::Register) {
                     let has_device = self.data.with_untracked(|data| {
                         !data.state.devices.is_empty() && data.state.current_device.is_some()
@@ -301,6 +315,9 @@ impl Store {
     }
 
     pub(super) fn reset_account_state(&self) {
+        bump_session_generation();
+        self.modal.set(None);
+        self.alarm_pop_open.set(false);
         self.disconnect_action_socket();
         ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
         clear_rung_history();

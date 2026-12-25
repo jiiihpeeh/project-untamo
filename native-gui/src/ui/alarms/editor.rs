@@ -398,12 +398,14 @@ impl UntamoApp {
                         } else {
                             let api = self.api.clone();
                             let events = self.events.clone();
+                            let generation = self.auth_generation;
                             if let Some(id) = editing_id {
                                 alarm.id = id;
                                 let attempted = alarm.clone();
                                 self.runtime.spawn(async move {
                                     let result = api.update_alarm(&alarm).await;
                                     events.send(AppEvent::AlarmUpdated {
+                                        generation,
                                         alarm: attempted,
                                         result,
                                         from_toggle: false,
@@ -415,6 +417,7 @@ impl UntamoApp {
                                 self.runtime.spawn(async move {
                                     let result = api.create_alarm(&alarm).await;
                                     events.send(AppEvent::AlarmCreated {
+                                        generation,
                                         alarm: attempted,
                                         result,
                                     });

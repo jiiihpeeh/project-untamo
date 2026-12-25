@@ -5,7 +5,9 @@ use crate::ui::state::*;
 impl UntamoApp {
     pub(super) fn handle_admin_event(&mut self, event: AppEvent) {
         match event {
-            AppEvent::AdminLogin { request_id, result } => {
+            AppEvent::AdminLogin {
+                request_id, result, ..
+            } => {
                 if request_id == self.user_menu.admin_request_seq {
                     self.user_menu.admin_pending = false;
                     match result {
@@ -34,7 +36,7 @@ impl UntamoApp {
                     }
                 }
             }
-            AppEvent::AdminUsers(result) => match result {
+            AppEvent::AdminUsers { result, .. } => match result {
                 Ok(users) => {
                     self.admin.users = users;
                     self.admin.users_loaded = true;
@@ -49,7 +51,7 @@ impl UntamoApp {
                     }
                 }
             },
-            AppEvent::AdminAction(result) => match result {
+            AppEvent::AdminAction { result, .. } => match result {
                 Ok(users) => {
                     self.admin.users = users;
                     self.admin.confirm = None;
@@ -65,7 +67,7 @@ impl UntamoApp {
                     self.spawn_admin_users();
                 }
             },
-            AppEvent::OwnerLoaded(result) => match result {
+            AppEvent::OwnerLoaded { result, .. } => match result {
                 Ok(config) => {
                     self.owner.timing =
                         crate::ui::state::OwnerTiming::from_ms(config.session_length);
@@ -82,7 +84,7 @@ impl UntamoApp {
                     );
                 }
             },
-            AppEvent::OwnerSaved(result) => match result {
+            AppEvent::OwnerSaved { result, .. } => match result {
                 Ok(config) => {
                     self.owner.timing =
                         crate::ui::state::OwnerTiming::from_ms(config.session_length);

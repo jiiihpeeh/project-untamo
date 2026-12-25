@@ -1925,3 +1925,179 @@ async fn qr_login_rejects_expired_deleted_and_inactive_sessions(app: Application
         .assert_not_found();
     Ok(())
 }
+
+#[laravel::test]
+async fn payload_bounds_and_record_quotas_are_enforced(app: Application) -> laravel::Result<()> {
+    let email = "limits@example.com";
+    let password = "Correct-Horse-Battery-Staple-77!";
+    app.post("/register")
+        .json(json!({ "email": email, "password": password, "firstName": "L", "lastName": "U", "question": "" }))
+        .await
+        .assert_ok();
+    let login = app
+        .post("/login")
+        .json(json!({ "email": email, "password": password }))
+        .await;
+    login.assert_ok();
+    let token = login.json()["token"].as_str().unwrap().to_owned();
+    let user_id = token[..26].to_owned();
+
+    let device = app
+        .post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "Phone", "type": "Phone" }))
+        .await;
+    device.assert_ok();
+    let device_id = device.json()["id"].as_str().unwrap().to_owned();
+
+    app.post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "x".repeat(129), "type": "Phone" }))
+        .await
+        .assert_status(400);
+    app.post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "Tablet", "type": "x".repeat(33) }))
+        .await
+        .assert_status(400);
+
+    let valid_alarm = json!({
+        "occurrence": "daily",
+        "time": [8, 0],
+        "weekdays": 0,
+        "date": [0, 0, 0],
+        "label": "Wake",
+        "devices": [device_id],
+        "snooze": [0],
+        "tune": "rooster",
+        "active": true,
+        "modified": 1,
+        "fingerprint": "limits",
+        "closeTask": false
+    });
+    let created = app
+        .post("/api/alarm")
+        .header("token", &token)
+        .json(valid_alarm.clone())
+        .await;
+    created.assert_ok();
+    let alarm_id = created.json()["id"].as_str().unwrap().to_owned();
+
+    let long_devices: Vec<String> = (0..65).map(|index| format!("device-{index}")).collect();
+    let too_long_tune = "t".repeat(129);
+    for body in [
+        json!({
+            "occurrence": "daily", "time": [8, 0], "weekdays": 0, "date": [0, 0, 0],
+            "label": "x".repeat(257), "devices": [device_id], "snooze": [0],
+            "tune": "rooster", "active": true, "modified": 1, "fingerprint": "limits", "closeTask": false
+        }),
+        json!({
+            "occurrence": "daily", "time": [8, 0], "weekdays": 0, "date": [0, 0, 0],
+            "label": "Wake", "devices": long_devices, "snooze": [0],
+            "tune": "rooster", "active": true, "modified": 1, "fingerprint": "limits", "closeTask": false
+        }),
+        json!({
+            "occurrence": "daily", "time": [8, 0], "weekdays": 0, "date": [0, 0, 0],
+            "label": "Wake", "devices": [device_id], "snooze": vec![0i64; 257],
+            "tune": "rooster", "active": true, "modified": 1, "fingerprint": "limits", "closeTask": false
+        }),
+        json!({
+            "occurrence": "daily", "time": [8, 0], "weekdays": 0, "date": [0, 0, 0],
+            "label": "Wake", "devices": [device_id], "snooze": [0],
+            "tune": too_long_tune, "active": true, "modified": 1, "fingerprint": "limits", "closeTask": false
+        }),
+    ] {
+        app.post("/api/alarm")
+            .header("token", &token)
+            .json(body)
+            .await
+            .assert_status(400);
+    }
+    app.put(format!("/api/alarm/{alarm_id}"))
+        .header("token", &token)
+        .json(json!({
+            "id": alarm_id, "occurrence": "daily", "time": [8, 0], "weekdays": 0, "date": [0, 0, 0],
+            "label": "x".repeat(257), "devices": [device_id], "snooze": [0],
+            "tune": "rooster", "active": true, "modified": 2, "fingerprint": "limits", "closeTask": false
+        }))
+        .await
+        .assert_status(400);
+
+    for body in [
+        json!({
+            "title": "x".repeat(257), "laps": [], "kind": "countdown",
+            "durationMs": 60_000, "remainingMs": 60_000, "running": false,
+            "endsAt": 0, "updated": 0, "devices": []
+        }),
+        json!({
+            "title": "Timer", "laps": [], "kind": "stopwatch",
+            "durationMs": 0, "remainingMs": 0, "running": false,
+            "endsAt": 0, "updated": 0, "devices": []
+        }),
+    ] {
+        app.post("/api/timer")
+            .header("token", &token)
+            .json(json!({
+                "title": body["title"], "laps": if body["kind"] == "stopwatch" { vec![1u64; 10_001] } else { Vec::<u64>::new() },
+                "kind": body["kind"], "durationMs": body["durationMs"], "remainingMs": body["remainingMs"],
+                "running": false, "endsAt": 0, "updated": 0, "devices": []
+            }))
+            .await
+            .assert_status(400);
+    }
+
+    let long_color_name = "c".repeat(65);
+    app.post("/api/web-colors")
+        .header("token", &token)
+        .json(json!({
+            long_color_name: { "inactive": "#111", "even": "#222", "odd": "#333", "background": "#444" }
+        }))
+        .await
+        .assert_status(400);
+    app.post("/api/web-colors")
+        .header("token", &token)
+        .json(json!({
+            "Custom": { "inactive": "x".repeat(65), "even": "#222", "odd": "#333", "background": "#444" }
+        }))
+        .await
+        .assert_status(400);
+
+    db::query!(
+        "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100) INSERT INTO alarms (ID, User) SELECT 'quota-alarm-' || n, {user_id} FROM seq"
+    )
+    .insert()
+    .await?;
+    app.post("/api/alarm")
+        .header("token", &token)
+        .json(valid_alarm)
+        .await
+        .assert_status(400);
+
+    db::query!(
+        "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 100) INSERT INTO timers (ID, User) SELECT 'quota-timer-' || n, {user_id} FROM seq"
+    )
+    .insert()
+    .await?;
+    app.post("/api/timer")
+        .header("token", &token)
+        .json(json!({
+            "title": "Timer", "laps": [], "kind": "countdown",
+            "durationMs": 60_000, "remainingMs": 60_000, "running": false,
+            "endsAt": 0, "updated": 0, "devices": []
+        }))
+        .await
+        .assert_status(400);
+
+    db::query!(
+        "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 31) INSERT INTO devices (ID, DeviceName, DeviceType, User) SELECT 'quota-device-' || n, 'Quota Phone ' || n, 'Phone', {user_id} FROM seq"
+    )
+    .insert()
+    .await?;
+    app.post("/api/device")
+        .header("token", &token)
+        .json(json!({ "deviceName": "One too many", "type": "Phone" }))
+        .await
+        .assert_status(400);
+
+    Ok(())
+}

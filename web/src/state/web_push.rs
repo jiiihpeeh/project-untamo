@@ -6,6 +6,7 @@ use web_sys::window;
 
 use untamo_core::models::*;
 
+use super::runtime::{session_generation, session_is_current};
 use super::types::{Store, ToastKind, WebPushState};
 
 pub(super) fn service_worker_container() -> Option<web_sys::ServiceWorkerContainer> {
@@ -140,55 +141,78 @@ impl Store {
                 .update(|data| data.web_push_state = WebPushState::Unknown);
             return;
         }
+        let generation = session_generation();
         spawn_local(async move {
             if !web_push_supported() {
-                store
-                    .data
-                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                if session_is_current(generation) {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unsupported);
+                }
                 return;
             }
             let Some(container) = service_worker_container() else {
-                store
-                    .data
-                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                if session_is_current(generation) {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unsupported);
+                }
                 return;
             };
             let Ok(ready) = container.ready() else {
-                store
-                    .data
-                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                if session_is_current(generation) {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unsupported);
+                }
                 return;
             };
             let Ok(value) = JsFuture::from(ready).await else {
-                store
-                    .data
-                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                if session_is_current(generation) {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unsupported);
+                }
                 return;
             };
+            if !session_is_current(generation) {
+                return;
+            }
             let Ok(registration) = value.dyn_into::<web_sys::ServiceWorkerRegistration>() else {
-                store
-                    .data
-                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                if session_is_current(generation) {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unsupported);
+                }
                 return;
             };
             let Ok(manager) = registration.push_manager() else {
-                store
-                    .data
-                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                if session_is_current(generation) {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unsupported);
+                }
                 return;
             };
             let Ok(promise) = manager.get_subscription() else {
-                store
-                    .data
-                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                if session_is_current(generation) {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unsupported);
+                }
                 return;
             };
             let Ok(existing) = JsFuture::from(promise).await else {
-                store
-                    .data
-                    .update(|data| data.web_push_state = WebPushState::Unsupported);
+                if session_is_current(generation) {
+                    store
+                        .data
+                        .update(|data| data.web_push_state = WebPushState::Unsupported);
+                }
                 return;
             };
+            if !session_is_current(generation) {
+                return;
+            }
             let has_subscription = !existing.is_null() && !existing.is_undefined();
             if !has_subscription {
                 store
@@ -197,22 +221,23 @@ impl Store {
                 return;
             }
             store.update_web_push_auth();
-            match register_existing_push_subscription(store, existing).await {
-                Ok(()) => {
+            match register_existing_push_subscription(store, existing, generation).await {
+                Ok(()) if session_is_current(generation) => {
                     store
                         .data
                         .update(|data| data.web_push_state = WebPushState::On);
                 }
-                Err(WebPushEnableError::Unavailable) => {
+                Err(WebPushEnableError::Unavailable) if session_is_current(generation) => {
                     store
                         .data
                         .update(|data| data.web_push_state = WebPushState::Unavailable);
                 }
-                Err(WebPushEnableError::Message(message)) => {
+                Err(WebPushEnableError::Message(message)) if session_is_current(generation) => {
                     store
                         .data
                         .update(|data| data.web_push_state = WebPushState::Error(message));
                 }
+                _ => {}
             }
         });
     }
@@ -237,9 +262,13 @@ impl Store {
         } else {
             None
         };
+        let generation = session_generation();
         spawn_local(async move {
-            match enable_web_push_async(store, permission_promise).await {
+            match enable_web_push_async(store, permission_promise, generation).await {
                 Ok(()) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store
                         .data
                         .update(|data| data.web_push_state = WebPushState::On);
@@ -250,7 +279,11 @@ impl Store {
                         "Background sync enabled",
                     );
                 }
+                Err(WebPushEnableError::Stale) => {}
                 Err(error) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     let (state, message) = match error {
                         WebPushEnableError::Unavailable => (
                             WebPushState::Unavailable,
@@ -259,6 +292,7 @@ impl Store {
                         WebPushEnableError::Message(message) => {
                             (WebPushState::Error(message.clone()), message)
                         }
+                        WebPushEnableError::Stale => return,
                     };
                     store.data.update(|data| data.web_push_state = state);
                     store.toast(
@@ -285,6 +319,7 @@ impl Store {
         ) {
             return;
         }
+        let generation = session_generation();
         spawn_local(async move {
             let client = store.client();
             let _ = client.delete_push_subscription().await;
@@ -301,6 +336,9 @@ impl Store {
                 && let Ok(unsubscribe) = subscription.unsubscribe()
             {
                 let _ = JsFuture::from(unsubscribe).await;
+            }
+            if !session_is_current(generation) {
+                return;
             }
             worker_message("untamo-signout", None, None);
             store
@@ -376,6 +414,7 @@ pub(super) async fn apply_cached_push_update(store: Store) {
 enum WebPushEnableError {
     Unavailable,
     Message(String),
+    Stale,
 }
 
 impl From<String> for WebPushEnableError {
@@ -403,12 +442,16 @@ fn push_subscription_request(
 async fn register_existing_push_subscription(
     store: Store,
     existing: JsValue,
+    generation: u64,
 ) -> Result<(), WebPushEnableError> {
     let client = store.client();
     if client.token.is_empty() {
-        return Err("Not signed in".to_owned().into());
+        return Err(WebPushEnableError::Unavailable);
     }
     let config = client.push_config().await.map_err(|error| error.message)?;
+    if !session_is_current(generation) {
+        return Err(WebPushEnableError::Stale);
+    }
     if !config.enabled {
         return Err(WebPushEnableError::Unavailable);
     }
@@ -420,12 +463,16 @@ async fn register_existing_push_subscription(
         .register_push_subscription(&request)
         .await
         .map_err(|error| error.message)?;
+    if !session_is_current(generation) {
+        return Err(WebPushEnableError::Stale);
+    }
     Ok(())
 }
 
 async fn enable_web_push_async(
     store: Store,
     permission_promise: Option<js_sys::Promise>,
+    generation: u64,
 ) -> Result<(), WebPushEnableError> {
     use base64::Engine as _;
     if !web_push_supported() {
@@ -436,6 +483,9 @@ async fn enable_web_push_async(
             .await
             .map_err(|error| crate::api::js_error(&error))?;
     }
+    if !session_is_current(generation) {
+        return Err(WebPushEnableError::Stale);
+    }
     let permission = web_sys::Notification::permission();
     if permission != web_sys::NotificationPermission::Granted {
         return Err("Notification permission was denied".to_owned().into());
@@ -443,6 +493,9 @@ async fn enable_web_push_async(
 
     let client = store.client();
     let config = client.push_config().await.map_err(|error| error.message)?;
+    if !session_is_current(generation) {
+        return Err(WebPushEnableError::Stale);
+    }
     if !config.enabled {
         return Err(WebPushEnableError::Unavailable);
     }
@@ -458,6 +511,9 @@ async fn enable_web_push_async(
     let value = JsFuture::from(ready)
         .await
         .map_err(|error| crate::api::js_error(&error))?;
+    if !session_is_current(generation) {
+        return Err(WebPushEnableError::Stale);
+    }
     let registration = value
         .dyn_into::<web_sys::ServiceWorkerRegistration>()
         .map_err(|_| "Service worker registration is unavailable".to_owned())?;
@@ -470,6 +526,9 @@ async fn enable_web_push_async(
     let existing = JsFuture::from(existing_promise)
         .await
         .map_err(|error| crate::api::js_error(&error))?;
+    if !session_is_current(generation) {
+        return Err(WebPushEnableError::Stale);
+    }
     let subscription = if !existing.is_null() && !existing.is_undefined() {
         existing
             .dyn_into::<web_sys::PushSubscription>()
@@ -488,6 +547,9 @@ async fn enable_web_push_async(
         let value = JsFuture::from(promise)
             .await
             .map_err(|error| crate::api::js_error(&error))?;
+        if !session_is_current(generation) {
+            return Err(WebPushEnableError::Stale);
+        }
         value
             .dyn_into::<web_sys::PushSubscription>()
             .map_err(|_| "Browser returned an invalid push subscription".to_owned())?
@@ -497,5 +559,8 @@ async fn enable_web_push_async(
         .register_push_subscription(&request)
         .await
         .map_err(|error| error.message)?;
+    if !session_is_current(generation) {
+        return Err(WebPushEnableError::Stale);
+    }
     Ok(())
 }

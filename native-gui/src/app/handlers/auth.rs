@@ -122,7 +122,7 @@ impl UntamoApp {
                     }
                 }
             }
-            AppEvent::Activated(result) => match result {
+            AppEvent::Activated { result, .. } => match result {
                 Ok(_) => {
                     self.state.user.active = true;
                     self.session = SessionStatus::Valid;
@@ -144,7 +144,7 @@ impl UntamoApp {
                     self.spawn_captcha();
                 }
             },
-            AppEvent::LoggedOut(result) => {
+            AppEvent::LoggedOut { result, .. } => {
                 if result.is_err() {
                     self.notify(ToastKind::Error, "Logged out", "Failed to clear user info");
                 } else {
@@ -224,7 +224,9 @@ impl UntamoApp {
                     }
                 }
             }
-            AppEvent::EditProfile { request, result } => match result {
+            AppEvent::EditProfile {
+                request, result, ..
+            } => match result {
                 Ok(_) => {
                     self.state.user.email = request.email;
                     self.state.user.first_name = request.first_name;

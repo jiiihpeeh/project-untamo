@@ -92,9 +92,13 @@ impl UntamoApp {
             base, ws_token, ws_pair, ws_tx, stop_rx,
         ));
         let events = self.events.clone();
+        let generation = self.auth_generation;
         self.runtime.spawn(async move {
             while let Some(event) = ws_rx.recv().await {
-                events.send(AppEvent::Action(event));
+                events.send(AppEvent::Action {
+                    generation,
+                    action: event,
+                });
             }
         });
         self.ws_stop = Some(stop_tx);

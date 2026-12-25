@@ -92,19 +92,19 @@ impl UntamoApp {
                     }
                 }
             }
-            AppEvent::WebColors(result) => match result {
+            AppEvent::WebColors { result, .. } => match result {
                 Ok(colors) => {
                     self.state.web_colors = untamo_core::merge_web_colors(colors);
                     self.save();
                 }
                 Err(_) => self.notify(ToastKind::Error, "Web Colors", "Failed to get web colors"),
             },
-            AppEvent::WebColorsSaved(result) => {
+            AppEvent::WebColorsSaved { result, .. } => {
                 if result.is_err() {
                     self.notify(ToastKind::Error, "Web Colors", "Failed to save web colors");
                 }
             }
-            AppEvent::Action(action) => self.handle_action(action),
+            AppEvent::Action { action, .. } => self.handle_action(action),
             _ => {}
         }
     }

@@ -6,14 +6,14 @@ use untamo_core::models::*;
 impl UntamoApp {
     pub(super) fn handle_audio_event(&mut self, event: AppEvent) {
         match event {
-            AppEvent::AudioList(result) => {
+            AppEvent::AudioList { result, .. } => {
                 if let Ok(tracks) = result
                     && !tracks.is_empty()
                 {
                     self.tracks = tracks;
                 }
             }
-            AppEvent::AudioLoaded { name, result } => match result {
+            AppEvent::AudioLoaded { name, result, .. } => match result {
                 Ok(bytes) => {
                     self.cache_audio(&name, &bytes);
                     if self.route == Route::PlayAlarm && !self.audio_playing {

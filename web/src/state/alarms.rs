@@ -7,7 +7,7 @@ use untamo_core::domain::sync::apply_alarm_response;
 use untamo_core::models::*;
 
 use super::audio::stop_audio;
-use super::runtime::LAST_RUNG_DUE;
+use super::runtime::{LAST_RUNG_DUE, session_generation, session_is_current};
 use super::storage::persist;
 use super::types::{AlarmEditor, Modal, Route, Store, ToastKind};
 use super::util::{default_editor, now_ms, random_alnum};
@@ -64,11 +64,18 @@ impl Store {
             return;
         }
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             if let Some(id) = editing_id {
                 alarm.id = id;
                 match store.client().update_alarm(&alarm).await {
                     Ok(saved) => {
+                        if !session_is_current(generation) {
+                            return;
+                        }
                         let mut applied = false;
                         store.data.update(|data| {
                             applied = apply_alarm_response(
@@ -88,6 +95,9 @@ impl Store {
                         }
                     }
                     Err(_) => {
+                        if !session_is_current(generation) {
+                            return;
+                        }
                         alarm.offline = true;
                         store.data.update(|data| {
                             data.state.alarms.retain(|item| item.id != alarm.id);
@@ -103,10 +113,16 @@ impl Store {
             } else {
                 match store.client().create_alarm(&alarm).await {
                     Ok(saved) => {
+                        if !session_is_current(generation) {
+                            return;
+                        }
                         store.data.update(|data| data.state.alarms.push(saved));
                         store.toast(ToastKind::Success, "Alarm", "Alarm inserted");
                     }
                     Err(_) => {
+                        if !session_is_current(generation) {
+                            return;
+                        }
                         let mut offline = alarm.clone();
                         offline.id = format!("{}{}OFFLINE", random_alnum(10), now_ms());
                         offline.offline = true;
@@ -119,6 +135,9 @@ impl Store {
                     }
                 }
             }
+            if !session_is_current(generation) {
+                return;
+            }
             persist(store);
             store.prefetch_alarm_audio();
             store.close_modal();
@@ -127,7 +146,11 @@ impl Store {
 
     pub fn toggle_alarm(&self, id: String) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             let alarm = store.data.with_untracked(|data| {
                 data.state
                     .alarms
@@ -160,6 +183,9 @@ impl Store {
             }
             match store.client().update_alarm(&alarm).await {
                 Ok(saved) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     let mut applied = false;
                     store.data.update(|data| {
                         applied = apply_alarm_response(
@@ -179,6 +205,9 @@ impl Store {
                     }
                 }
                 Err(_) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     alarm.offline = true;
                     store.data.update(|data| {
                         if let Some(existing) = data
@@ -197,13 +226,19 @@ impl Store {
                     );
                 }
             }
-            persist(store);
+            if session_is_current(generation) {
+                persist(store);
+            }
         });
     }
 
     pub fn delete_alarm(&self, id: String) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             if id.ends_with("OFFLINE") {
                 store
                     .data
@@ -214,6 +249,9 @@ impl Store {
             }
             match store.client().delete_alarm(&id).await {
                 Ok(_) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store
                         .data
                         .update(|data| data.state.alarms.retain(|alarm| alarm.id != id));
@@ -221,11 +259,15 @@ impl Store {
                     store.toast(ToastKind::Success, "Delete Alarm", "Alarm removed");
                     store.close_modal();
                 }
-                Err(_) => store.toast(
-                    ToastKind::Error,
-                    "Delete alarm",
-                    "Delete alarm failed not supported offline",
-                ),
+                Err(_) => {
+                    if session_is_current(generation) {
+                        store.toast(
+                            ToastKind::Error,
+                            "Delete alarm",
+                            "Delete alarm failed not supported offline",
+                        );
+                    }
+                }
             }
         });
     }
@@ -233,7 +275,11 @@ impl Store {
     pub fn snooze_alarm(&self) {
         self.modal.set(None);
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             let alarm = store.data.with_untracked(|data| data.ringing_alarm.clone());
             let Some(mut alarm) = alarm else {
                 return;
@@ -247,12 +293,18 @@ impl Store {
                 .with_untracked(|data| data.state.fingerprint.clone());
             match store.client().update_alarm(&alarm).await {
                 Ok(saved) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| {
                         apply_alarm_response(&mut data.state.alarms, saved, alarm.modified);
                         data.ringing_alarm = None;
                     });
                 }
                 Err(_) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     alarm.offline = true;
                     store.data.update(|data| {
                         if let Some(existing) = data
@@ -267,6 +319,9 @@ impl Store {
                     });
                 }
             }
+            if !session_is_current(generation) {
+                return;
+            }
             stop_audio();
             persist(store);
             store.navigate(Route::Alarms);
@@ -275,7 +330,11 @@ impl Store {
 
     pub fn reset_snooze(&self, id: String) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             let alarm = store.data.with_untracked(|data| {
                 data.state
                     .alarms
@@ -308,11 +367,17 @@ impl Store {
             }
             match store.client().update_alarm(&alarm).await {
                 Ok(saved) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| {
                         apply_alarm_response(&mut data.state.alarms, saved, alarm.modified);
                     });
                 }
                 Err(_) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     alarm.offline = true;
                     store.data.update(|data| {
                         if let Some(existing) = data
@@ -326,7 +391,9 @@ impl Store {
                     });
                 }
             }
-            persist(store);
+            if session_is_current(generation) {
+                persist(store);
+            }
         });
     }
 
@@ -348,7 +415,11 @@ impl Store {
 
     pub fn turn_off_alarm(&self) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
+            if !session_is_current(generation) {
+                return;
+            }
             let alarm = store.data.with_untracked(|data| data.ringing_alarm.clone());
             if let Some(mut alarm) = alarm {
                 alarm.snooze = vec![0];
@@ -375,11 +446,17 @@ impl Store {
                 } else {
                     match store.client().update_alarm(&alarm).await {
                         Ok(saved) => {
+                            if !session_is_current(generation) {
+                                return;
+                            }
                             store.data.update(|data| {
                                 apply_alarm_response(&mut data.state.alarms, saved, alarm.modified);
                             });
                         }
                         Err(_) => {
+                            if !session_is_current(generation) {
+                                return;
+                            }
                             alarm.offline = true;
                             store.data.update(|data| {
                                 if let Some(existing) = data
@@ -393,8 +470,14 @@ impl Store {
                             });
                         }
                     }
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     persist(store);
                 }
+            }
+            if !session_is_current(generation) {
+                return;
             }
             stop_audio();
             store.modal.set(None);

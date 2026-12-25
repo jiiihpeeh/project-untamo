@@ -183,6 +183,7 @@ impl PersistedState {
         self.timers.clear();
         self.viewable_devices.clear();
         self.current_device = None;
+        self.web_colors = default_web_colors();
     }
 
     pub fn clear_all_settings(&mut self) {
@@ -279,5 +280,24 @@ mod tests {
         state.set_panel_size(64);
         assert_eq!(state.mb, 64);
         assert_eq!(state.mt, 0);
+    }
+
+    #[test]
+    fn clear_session_resets_account_scoped_web_colors() {
+        let mut state = PersistedState {
+            token: "token".to_owned(),
+            ..Default::default()
+        };
+        state.alarms.push(Alarm::default());
+        let custom = CardColors {
+            background: "#123456".to_owned(),
+            ..Default::default()
+        };
+        state.web_colors.insert("Custom".to_owned(), custom);
+        state.clear_session();
+        assert!(state.token.is_empty());
+        assert!(state.alarms.is_empty());
+        assert!(!state.web_colors.contains_key("Custom"));
+        assert_eq!(state.web_colors, default_web_colors());
     }
 }

@@ -6,7 +6,7 @@ use untamo_core::domain::sync::{apply_alarm_response, apply_server_alarm};
 impl UntamoApp {
     pub(super) fn handle_alarms_event(&mut self, event: AppEvent) {
         match event {
-            AppEvent::AlarmCreated { alarm, result } => match result {
+            AppEvent::AlarmCreated { alarm, result, .. } => match result {
                 Ok(alarm) => {
                     apply_server_alarm(&mut self.state.alarms, alarm);
                     self.alarm_editor = AlarmEditorUi::default();
@@ -31,6 +31,7 @@ impl UntamoApp {
                 alarm,
                 result,
                 from_toggle,
+                ..
             } => match result {
                 Ok(saved) => {
                     let applied =
@@ -74,7 +75,9 @@ impl UntamoApp {
                     );
                 }
             },
-            AppEvent::OfflineAlarmInserted { local_id, result } => match result {
+            AppEvent::OfflineAlarmInserted {
+                local_id, result, ..
+            } => match result {
                 Ok(alarm) => {
                     self.state.alarms.retain(|a| a.id != local_id);
                     apply_server_alarm(&mut self.state.alarms, alarm);
@@ -91,7 +94,7 @@ impl UntamoApp {
                     " Offline Alarm save failed ",
                 ),
             },
-            AppEvent::OfflineAlarmEdited { alarm, result } => match result {
+            AppEvent::OfflineAlarmEdited { alarm, result, .. } => match result {
                 Ok(server_alarm) => {
                     apply_alarm_response(&mut self.state.alarms, server_alarm, alarm.modified);
                     self.save();
@@ -107,7 +110,7 @@ impl UntamoApp {
                     "Offline alarm edit save failed",
                 ),
             },
-            AppEvent::AlarmDeleted { id, result } => match result {
+            AppEvent::AlarmDeleted { id, result, .. } => match result {
                 Ok(_) => {
                     self.state.alarms.retain(|alarm| alarm.id != id);
                     self.delete_alarm = DeleteAlarmUi::default();
@@ -120,7 +123,7 @@ impl UntamoApp {
                     "Delete alarm failed not supported offline",
                 ),
             },
-            AppEvent::AlarmSynced { alarm, result } => match result {
+            AppEvent::AlarmSynced { alarm, result, .. } => match result {
                 Ok(saved) => {
                     if apply_alarm_response(&mut self.state.alarms, saved, alarm.modified) {
                         self.save();

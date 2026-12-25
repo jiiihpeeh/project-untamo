@@ -6,7 +6,10 @@ use untamo_core::models::*;
 use crate::api::{ApiError, WebClient, check_password_strength};
 
 use super::audio::{audio_db_clear, stop_audio};
-use super::runtime::{LAST_REFRESH_ATTEMPT_MS, REFRESHING};
+use super::runtime::{
+    LAST_REFRESH_ATTEMPT_MS, REFRESHING, bump_session_generation, session_generation,
+    session_is_current,
+};
 use super::storage::{persist, storage};
 use super::types::{Route, Store, ToastKind, WebState};
 use super::util::{
@@ -22,6 +25,7 @@ impl Store {
     pub fn login(&self, email: String, password: String) {
         let email = email.trim().to_owned();
         let store = *self;
+        let attempt_generation = bump_session_generation();
         spawn_local(async move {
             store
                 .data
@@ -29,7 +33,11 @@ impl Store {
             let client = store.client();
             match client.login(&email, &password).await {
                 Ok(response) => {
+                    if !session_is_current(attempt_generation) {
+                        return;
+                    }
                     store.reset_account_state();
+                    let generation = session_generation();
                     let now = now_ms();
                     store.data.update(|data| {
                         data.state.user = UserInfo {
@@ -61,7 +69,11 @@ impl Store {
                         store.navigate(Route::Activate);
                         return;
                     }
-                    store.refresh_data().await;
+                    if !store.refresh_data_inner(true, generation).await
+                        || !session_is_current(generation)
+                    {
+                        return;
+                    }
                     let has_device = store.data.with_untracked(|data| {
                         !data.state.devices.is_empty() && data.state.current_device.is_some()
                     });
@@ -75,6 +87,9 @@ impl Store {
                     store.check_web_push_status();
                 }
                 Err(_) => {
+                    if !session_is_current(attempt_generation) {
+                        return;
+                    }
                     store
                         .data
                         .update(|data| data.session_status = SessionStatus::NotValid);
@@ -87,6 +102,7 @@ impl Store {
     pub fn login_with_qr(&self, server: String, token: String) {
         let token = token.trim().to_owned();
         let store = *self;
+        let attempt_generation = bump_session_generation();
         spawn_local(async move {
             let requested_server = server.trim().trim_end_matches('/').to_owned();
             let base = if requested_server.is_empty() {
@@ -95,13 +111,18 @@ impl Store {
                 match validate_server_url(&requested_server) {
                     Ok(address) => address,
                     Err(error) => {
-                        store.toast(ToastKind::Error, "QR Login", error);
+                        if session_is_current(attempt_generation) {
+                            store.toast(ToastKind::Error, "QR Login", error);
+                        }
                         return;
                     }
                 }
             };
             match WebClient::new(&base).qr_login(&token).await {
                 Ok(response) => {
+                    if !session_is_current(attempt_generation) {
+                        return;
+                    }
                     if !requested_server.is_empty()
                         && let Err(error) = store.apply_server_address(base)
                     {
@@ -109,6 +130,7 @@ impl Store {
                         return;
                     }
                     store.reset_account_state();
+                    let generation = session_generation();
                     let now = now_ms();
                     store.data.update(|data| {
                         data.state.user = response.user_info();
@@ -132,7 +154,11 @@ impl Store {
                         store.navigate(Route::Activate);
                         return;
                     }
-                    store.refresh_data().await;
+                    if !store.refresh_data_inner(true, generation).await
+                        || !session_is_current(generation)
+                    {
+                        return;
+                    }
                     let has_device = store.data.with_untracked(|data| {
                         !data.state.devices.is_empty() && data.state.current_device.is_some()
                     });
@@ -146,6 +172,9 @@ impl Store {
                     store.check_web_push_status();
                 }
                 Err(error) => {
+                    if !session_is_current(attempt_generation) {
+                        return;
+                    }
                     store.toast(ToastKind::Error, "QR Login", error.message);
                 }
             }
@@ -153,43 +182,43 @@ impl Store {
     }
 
     pub fn logout(&self) {
-        let store = *self;
+        let client = self.client();
+        self.clear_session();
+        self.toast(ToastKind::Info, "Logged out", "Logged out");
+        self.navigate(Route::Login);
         spawn_local(async move {
-            let client = store.client();
             let _ = client.logout().await;
-            store.clear_session();
-            store.toast(ToastKind::Info, "Logged out", "Logged out");
-            store.navigate(Route::Login);
         });
     }
 
     pub fn clear_settings_logout(&self) {
-        let store = *self;
+        let client = self.client();
+        bump_session_generation();
+        if let Some(storage) = storage() {
+            let _ = storage.remove_item("store");
+            let _ = storage.remove_item("ui-theme");
+        }
+        self.data.update(|data| {
+            let address = data.state.address.clone();
+            clear_session_fields(data);
+            let fingerprint = data.state.fingerprint.clone();
+            data.state = WebState::default();
+            data.state.fingerprint = fingerprint;
+            data.state.address = address.clone();
+            data.state.ws_address = websocket_base(&address);
+            data.state.ws_action = format!("{}/action", data.state.ws_address);
+            data.state.ws_register = format!("{}/register-check", data.state.ws_address);
+        });
+        self.modal.set(None);
+        self.alarm_pop_open.set(false);
+        self.disconnect_action_socket();
+        worker_message("untamo-signout", None, None);
+        stop_audio();
+        persist(*self);
+        self.navigate(Route::Login);
         spawn_local(async move {
-            let client = store.client();
             let _ = client.logout().await;
-            if let Some(storage) = storage() {
-                let _ = storage.remove_item("store");
-                let _ = storage.remove_item("ui-theme");
-            }
-            store.data.update(|data| {
-                let address = data.state.address.clone();
-                clear_session_fields(data);
-                let fingerprint = data.state.fingerprint.clone();
-                data.state = WebState::default();
-                data.state.fingerprint = fingerprint;
-                data.state.address = address.clone();
-                data.state.ws_address = websocket_base(&address);
-                data.state.ws_action = format!("{}/action", data.state.ws_address);
-                data.state.ws_register = format!("{}/register-check", data.state.ws_address);
-            });
-            store.modal.set(None);
-            store.disconnect_action_socket();
-            worker_message("untamo-signout", None, None);
             let _ = audio_db_clear().await;
-            stop_audio();
-            persist(store);
-            store.navigate(Route::Login);
         });
     }
 
@@ -223,6 +252,7 @@ impl Store {
         let verification = verification.trim().to_owned();
         let captcha = captcha.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             let client = store.client();
             match client
@@ -230,18 +260,29 @@ impl Store {
                 .await
             {
                 Ok(_) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| {
                         data.state.user.active = true;
                         data.session_status = SessionStatus::Valid;
                     });
                     persist(store);
                     store.toast(ToastKind::Info, "Activate", "Account activated");
-                    store.refresh_data().await;
+                    if !store.refresh_data_inner(true, generation).await
+                        || !session_is_current(generation)
+                    {
+                        return;
+                    }
                     store.navigate(Route::Welcome);
                     store.connect_action_socket();
                     store.update_web_push_auth();
                 }
-                Err(_) => store.toast(ToastKind::Error, "Activate", "Account activation failed"),
+                Err(_) => {
+                    if session_is_current(generation) {
+                        store.toast(ToastKind::Error, "Activate", "Account activation failed");
+                    }
+                }
             }
         });
     }
@@ -249,14 +290,18 @@ impl Store {
     pub fn forgot_password(&self, email: String) {
         let email = email.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().forgot_password(&email).await {
-                Ok(_) => store.toast(
+                Ok(_) if session_is_current(generation) => store.toast(
                     ToastKind::Success,
                     "Reset Password",
                     "Reset code for password was sent to email address",
                 ),
-                Err(_) => store.toast(ToastKind::Error, "Reset Password", "Password reset failed"),
+                Err(_) if session_is_current(generation) => {
+                    store.toast(ToastKind::Error, "Reset Password", "Password reset failed")
+                }
+                _ => {}
             }
         });
     }
@@ -264,18 +309,20 @@ impl Store {
     pub fn resend_activation(&self, email: String) {
         let email = email.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().resend_activation(&email).await {
-                Ok(_) => store.toast(
+                Ok(_) if session_is_current(generation) => store.toast(
                     ToastKind::Success,
                     "Resend Activation",
                     "Activation code was sent to email address",
                 ),
-                Err(_) => store.toast(
+                Err(_) if session_is_current(generation) => store.toast(
                     ToastKind::Error,
                     "Resend Activation",
                     "Activation resend failed",
                 ),
+                _ => {}
             }
         });
     }
@@ -284,9 +331,10 @@ impl Store {
         request.email = request.email.trim().to_owned();
         request.password_reset_token = request.password_reset_token.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().reset_password(&request).await {
-                Ok(_) => {
+                Ok(_) if session_is_current(generation) => {
                     store.toast(
                         ToastKind::Success,
                         "Reset Password",
@@ -294,11 +342,12 @@ impl Store {
                     );
                     store.navigate(Route::Login);
                 }
-                Err(error) => store.toast(
+                Err(error) if session_is_current(generation) => store.toast(
                     ToastKind::Error,
                     "Reset Password",
                     format!("Password reset failed: {}", error.message),
                 ),
+                _ => {}
             }
         });
     }
@@ -309,6 +358,7 @@ impl Store {
         request.last_name = request.last_name.trim().to_owned();
         request.screen_name = request.screen_name.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             let current_email = store
                 .data
@@ -324,6 +374,9 @@ impl Store {
             }
             match store.client().edit_user(&email, &request).await {
                 Ok(_) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.data.update(|data| {
                         data.state.user.email = request.email.clone();
                         data.state.user.screen_name = request.screen_name.clone();
@@ -337,11 +390,15 @@ impl Store {
                         "User information modified",
                     );
                 }
-                Err(error) => store.toast(
-                    ToastKind::Error,
-                    "Edit Profile",
-                    format!("Profile save failed: {}", error.message),
-                ),
+                Err(error) => {
+                    if session_is_current(generation) {
+                        store.toast(
+                            ToastKind::Error,
+                            "Edit Profile",
+                            format!("Profile save failed: {}", error.message),
+                        );
+                    }
+                }
             }
         });
     }
@@ -353,9 +410,13 @@ impl Store {
         REFRESHING.with(|flag| *flag.borrow_mut() = true);
         LAST_REFRESH_ATTEMPT_MS.with(|last| last.set(now_ms()));
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             let result = store.client().refresh_token().await;
             REFRESHING.with(|flag| *flag.borrow_mut() = false);
+            if !session_is_current(generation) {
+                return;
+            }
             match result {
                 Ok(response) => {
                     store.data.update(|data| {
@@ -370,7 +431,11 @@ impl Store {
                         }
                     });
                     persist(store);
-                    store.refresh_data().await;
+                    if !store.refresh_data_inner(true, generation).await
+                        || !session_is_current(generation)
+                    {
+                        return;
+                    }
                     store.connect_action_socket();
                     store.update_web_push_auth();
                     if notify {

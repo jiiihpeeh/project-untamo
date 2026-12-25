@@ -727,10 +727,12 @@ impl UntamoApp {
                             } else {
                                 let api = self.api.clone();
                                 let events = self.events.clone();
+                                let generation = self.auth_generation;
                                 let attempted = alarm.clone();
                                 self.runtime.spawn(async move {
                                     let result = api.update_alarm(&alarm).await;
                                     events.send(AppEvent::AlarmUpdated {
+                                        generation,
                                         alarm: attempted,
                                         result,
                                         from_toggle: true,

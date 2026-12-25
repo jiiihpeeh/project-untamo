@@ -4,6 +4,7 @@ use laravel::db;
 use laravel::prelude::*;
 use serde::Deserialize;
 
+use super::limits::{MAX_TIMERS_PER_USER, valid_timer_payload};
 use super::macros::{parse_body_or_400, require_session};
 use crate::http::response::{data, message, ok_message};
 use crate::models::{Timer, TimerOut};
@@ -85,6 +86,23 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
 
     let now = now_ms();
     let timer_in = normalize_timer(timer_in, now);
+    if !valid_timer_payload(&timer_in) {
+        return message(400, "Bad request");
+    }
+    let count = match Timer::query()
+        .filter(Timer::user.eq(&context.session.user_id))
+        .count()
+        .await
+    {
+        Ok(count) => count,
+        Err(error) => {
+            tracing::error!(%error, "failed to count timers");
+            return message(500, "Failed to add timer");
+        }
+    };
+    if count >= MAX_TIMERS_PER_USER as u64 {
+        return message(400, "Too many timers");
+    }
     let laps = serde_json::to_string(&timer_in.laps).unwrap_or_else(|_| "[]".to_owned());
     let devices = serde_json::to_string(&timer_in.devices).unwrap_or_else(|_| "[]".to_owned());
     let timer = match Timer::create()
@@ -131,6 +149,9 @@ pub async fn update(
 
     let now = now_ms();
     let mut out = normalize_timer(timer_in, now);
+    if !valid_timer_payload(&out) {
+        return message(400, "Bad request");
+    }
     out.id = param.id.clone();
     out.updated = now;
     let timer_id = param.id.clone();

@@ -575,9 +575,10 @@ impl UntamoApp {
                             let device_type = self.add_device.device_type;
                             let api = self.api.clone();
                             let events = self.events.clone();
+                            let generation = self.auth_generation;
                             self.runtime.spawn(async move {
                                 let result = api.create_device(&name, device_type).await;
-                                events.send(AppEvent::DeviceCreated(result));
+                                events.send(AppEvent::DeviceCreated { generation, result });
                             });
                         }
                     }
@@ -677,9 +678,10 @@ impl UntamoApp {
                             device_name: name,
                             device_type,
                         };
+                        let generation = self.auth_generation;
                         self.runtime.spawn(async move {
                             let result = api.update_device(&device).await;
-                            events.send(AppEvent::DeviceUpdated(result));
+                            events.send(AppEvent::DeviceUpdated { generation, result });
                         });
                     }
                 }
@@ -736,10 +738,15 @@ impl UntamoApp {
                         if let Some(id) = self.delete_device.id.clone() {
                             let api = self.api.clone();
                             let events = self.events.clone();
+                            let generation = self.auth_generation;
                             self.delete_device.open = false;
                             self.runtime.spawn(async move {
                                 let result = api.delete_device(&id).await;
-                                events.send(AppEvent::DeviceDeleted { id, result });
+                                events.send(AppEvent::DeviceDeleted {
+                                    generation,
+                                    id,
+                                    result,
+                                });
                             });
                         }
                         close = true;

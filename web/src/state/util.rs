@@ -79,6 +79,7 @@ pub(super) fn clear_session_fields(data: &mut AppData) {
     data.timer_editor = TimerEditorState::default();
     data.state.viewable_devices.clear();
     data.state.current_device = None;
+    data.editor = default_editor(&data.state);
     data.session_status = SessionStatus::NotValid;
     data.admin_token.clear();
     data.admin_expire = 0;

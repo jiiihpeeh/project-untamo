@@ -81,9 +81,14 @@ impl UntamoApp {
         }
         let api = self.api.clone();
         let events = self.events.clone();
+        let generation = self.auth_generation;
         self.runtime.spawn(async move {
             let result = api.create_timer(&timer).await;
-            events.send(AppEvent::TimerCreated { timer, result });
+            events.send(AppEvent::TimerCreated {
+                generation,
+                timer,
+                result,
+            });
         });
     }
 
@@ -105,9 +110,14 @@ impl UntamoApp {
         }
         let api = self.api.clone();
         let events = self.events.clone();
+        let generation = self.auth_generation;
         self.runtime.spawn(async move {
             let result = api.update_timer(&timer).await;
-            events.send(AppEvent::TimerUpdated { timer, result });
+            events.send(AppEvent::TimerUpdated {
+                generation,
+                timer,
+                result,
+            });
         });
     }
 
@@ -115,7 +125,7 @@ impl UntamoApp {
         if self.session == SessionStatus::Guest {
             self.state.timers.retain(|timer| timer.id != id);
             self.finished_timers.retain(|timer| timer.id != id);
-            if self.finished_timers.is_empty() {
+            if self.finished_timers.is_empty() && self.ringing_alarm.is_none() {
                 self.stop_audio();
             }
             self.save();
@@ -124,9 +134,14 @@ impl UntamoApp {
         }
         let api = self.api.clone();
         let events = self.events.clone();
+        let generation = self.auth_generation;
         self.runtime.spawn(async move {
             let result = api.delete_timer(&id).await;
-            events.send(AppEvent::TimerDeleted { id, result });
+            events.send(AppEvent::TimerDeleted {
+                generation,
+                id,
+                result,
+            });
         });
     }
 
@@ -223,7 +238,7 @@ impl UntamoApp {
         if !self.finished_timers.is_empty() {
             self.finished_timers.remove(0);
         }
-        if self.finished_timers.is_empty() {
+        if self.finished_timers.is_empty() && self.ringing_alarm.is_none() {
             self.stop_audio();
         }
     }
@@ -248,7 +263,7 @@ impl UntamoApp {
         if !self.finished_timers.is_empty() {
             self.finished_timers.remove(0);
         }
-        if self.finished_timers.is_empty() {
+        if self.finished_timers.is_empty() && self.ringing_alarm.is_none() {
             self.stop_audio();
         }
     }

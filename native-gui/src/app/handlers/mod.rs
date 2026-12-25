@@ -16,6 +16,11 @@ mod timers;
 
 impl UntamoApp {
     pub(crate) fn handle_event(&mut self, ctx: &Context, event: AppEvent) {
+        if let Some(generation) = event.generation()
+            && generation != self.auth_generation
+        {
+            return;
+        }
         match &event {
             AppEvent::Login { .. }
             | AppEvent::SessionChecked { .. }

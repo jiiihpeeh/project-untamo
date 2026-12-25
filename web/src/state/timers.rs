@@ -5,6 +5,7 @@ use untamo_core::models::*;
 
 use super::audio::stop_audio;
 use super::export::{open_save_target, write_save_target};
+use super::runtime::{session_generation, session_is_current};
 use super::storage::persist;
 use super::types::{Store, ToastKind};
 use super::util::now_ms;
@@ -52,17 +53,25 @@ impl Store {
     pub fn create_timer(&self, mut timer: Timer) {
         timer.title = timer.title.trim().to_owned();
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().create_timer(&timer).await {
                 Ok(saved) => {
+                    if !session_is_current(generation) {
+                        return;
+                    }
                     store.upsert_timer(saved);
                     store.toast(ToastKind::Success, "Timer", "Timer saved");
                 }
-                Err(error) => store.toast(
-                    ToastKind::Error,
-                    "Timer",
-                    format!("Could not save timer: {}", error.message),
-                ),
+                Err(error) => {
+                    if session_is_current(generation) {
+                        store.toast(
+                            ToastKind::Error,
+                            "Timer",
+                            format!("Could not save timer: {}", error.message),
+                        );
+                    }
+                }
             }
         });
     }
@@ -70,14 +79,23 @@ impl Store {
     pub fn update_timer(&self, timer: Timer) {
         self.upsert_timer(timer.clone());
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             match store.client().update_timer(&timer).await {
-                Ok(saved) => store.upsert_timer(saved),
-                Err(error) => store.toast(
-                    ToastKind::Error,
-                    "Timer",
-                    format!("Could not update timer: {}", error.message),
-                ),
+                Ok(saved) => {
+                    if session_is_current(generation) {
+                        store.upsert_timer(saved);
+                    }
+                }
+                Err(error) => {
+                    if session_is_current(generation) {
+                        store.toast(
+                            ToastKind::Error,
+                            "Timer",
+                            format!("Could not update timer: {}", error.message),
+                        );
+                    }
+                }
             }
         });
     }
@@ -89,14 +107,17 @@ impl Store {
         });
         if self
             .data
-            .with_untracked(|data| data.finished_timers.is_empty())
+            .with_untracked(|data| data.finished_timers.is_empty() && data.ringing_alarm.is_none())
         {
             stop_audio();
         }
         persist(*self);
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
-            if let Err(error) = store.client().delete_timer(&id).await {
+            if let Err(error) = store.client().delete_timer(&id).await
+                && session_is_current(generation)
+            {
                 store.toast(
                     ToastKind::Error,
                     "Timer",
@@ -110,46 +131,55 @@ impl Store {
         let store = *self;
         let timers = self.data.with_untracked(|data| data.state.timers.clone());
         let csv = untamo_core::domain::stopwatch_csv(&timers);
+        let generation = session_generation();
         spawn_local(async move {
             let content_type = "text/csv";
             let target = match open_save_target("untamo-stopwatch.csv", content_type).await {
                 Ok(Some(target)) => target,
                 Ok(None) => return,
                 Err(error) => {
-                    store.toast(
-                        ToastKind::Error,
-                        "Stopwatch",
-                        format!("CSV export failed: {error}"),
-                    );
+                    if session_is_current(generation) {
+                        store.toast(
+                            ToastKind::Error,
+                            "Stopwatch",
+                            format!("CSV export failed: {error}"),
+                        );
+                    }
                     return;
                 }
             };
             match write_save_target(target, "untamo-stopwatch.csv", content_type, csv.as_bytes())
                 .await
             {
-                Ok(()) => store.toast(ToastKind::Success, "Stopwatch", "CSV export saved"),
-                Err(error) => store.toast(
+                Ok(()) if session_is_current(generation) => {
+                    store.toast(ToastKind::Success, "Stopwatch", "CSV export saved")
+                }
+                Err(error) if session_is_current(generation) => store.toast(
                     ToastKind::Error,
                     "Stopwatch",
                     format!("CSV export failed: {error}"),
                 ),
+                _ => {}
             }
         });
     }
 
     pub fn export_stopwatch_xlsx(&self) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             let content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
             let target = match open_save_target("untamo-stopwatch.xlsx", content_type).await {
                 Ok(Some(target)) => target,
                 Ok(None) => return,
                 Err(error) => {
-                    store.toast(
-                        ToastKind::Error,
-                        "Stopwatch",
-                        format!("XLSX export failed: {error}"),
-                    );
+                    if session_is_current(generation) {
+                        store.toast(
+                            ToastKind::Error,
+                            "Stopwatch",
+                            format!("XLSX export failed: {error}"),
+                        );
+                    }
                     return;
                 }
             };
@@ -158,19 +188,23 @@ impl Store {
                     match write_save_target(target, "untamo-stopwatch.xlsx", content_type, &bytes)
                         .await
                     {
-                        Ok(()) => store.toast(ToastKind::Success, "Stopwatch", "XLSX export saved"),
-                        Err(error) => store.toast(
+                        Ok(()) if session_is_current(generation) => {
+                            store.toast(ToastKind::Success, "Stopwatch", "XLSX export saved")
+                        }
+                        Err(error) if session_is_current(generation) => store.toast(
                             ToastKind::Error,
                             "Stopwatch",
                             format!("XLSX export failed: {error}"),
                         ),
+                        _ => {}
                     }
                 }
-                Err(error) => store.toast(
+                Err(error) if session_is_current(generation) => store.toast(
                     ToastKind::Error,
                     "Stopwatch",
                     format!("XLSX export failed: {}", error.message),
                 ),
+                Err(_) => {}
             }
         });
     }
@@ -232,7 +266,10 @@ impl Store {
                 }
             }
         }
-        if play_sound {
+        let alarm_ringing = self
+            .data
+            .with_untracked(|data| data.ringing_alarm.is_some());
+        if play_sound && !alarm_ringing {
             self.preview_tune("rooster".to_owned());
         }
     }
@@ -245,7 +282,7 @@ impl Store {
         });
         if self
             .data
-            .with_untracked(|data| data.finished_timers.is_empty())
+            .with_untracked(|data| data.finished_timers.is_empty() && data.ringing_alarm.is_none())
         {
             stop_audio();
         }
@@ -268,7 +305,7 @@ impl Store {
         });
         if self
             .data
-            .with_untracked(|data| data.finished_timers.is_empty())
+            .with_untracked(|data| data.finished_timers.is_empty() && data.ringing_alarm.is_none())
         {
             stop_audio();
         }

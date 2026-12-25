@@ -2,6 +2,7 @@ use laravel::db;
 use laravel::prelude::*;
 use serde::Deserialize;
 
+use super::limits::{MAX_ALARMS_PER_USER, valid_alarm_payload};
 use super::macros::{parse_body_or_400, require_session};
 use crate::http::response::{data, message, ok_message};
 use crate::models::{Alarm, AlarmOut};
@@ -41,6 +42,10 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
         reliability::record_alarm_create_failure();
     });
     alarm_in.label = alarm_in.label.trim().to_owned();
+    if !valid_alarm_payload(&alarm_in) {
+        reliability::record_alarm_create_failure();
+        return message(400, "Bad request");
+    }
     let requested_id = alarm_in.id.trim().to_owned();
     let client_id = if requested_id.is_empty() {
         None
@@ -65,6 +70,23 @@ pub async fn store(ws_hub: Inject<WsHub>, push: Inject<PushService>, request: Re
                 return message(500, "Failed to add alarm to db");
             }
         }
+    }
+
+    let count = match Alarm::query()
+        .filter(Alarm::user.eq(&context.session.user_id))
+        .count()
+        .await
+    {
+        Ok(count) => count,
+        Err(error) => {
+            reliability::record_alarm_create_failure();
+            tracing::error!(%error, "failed to count alarms");
+            return message(500, "Failed to add alarm to db");
+        }
+    };
+    if count >= MAX_ALARMS_PER_USER as u64 {
+        reliability::record_alarm_create_failure();
+        return message(400, "Too many alarms");
     }
 
     let modified = now_ms();
@@ -125,6 +147,10 @@ pub async fn update(
         reliability::record_alarm_update_failure();
     });
     alarm_in.label = alarm_in.label.trim().to_owned();
+    if !valid_alarm_payload(&alarm_in) {
+        reliability::record_alarm_update_failure();
+        return message(400, "Bad request");
+    }
     if param.id != alarm_in.id {
         reliability::record_alarm_update_failure();
         return message(400, "Bad request");

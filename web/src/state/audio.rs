@@ -6,7 +6,7 @@ use web_sys::HtmlAudioElement;
 
 use crate::api::WebClient;
 
-use super::runtime::AUDIO;
+use super::runtime::{AUDIO, session_generation, session_is_current};
 use super::storage::storage;
 use super::types::Store;
 
@@ -132,10 +132,14 @@ impl Store {
             return;
         }
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             let client = store.client();
             let mut seen = std::collections::HashSet::new();
             for tune in tunes {
+                if !session_is_current(generation) {
+                    return;
+                }
                 if tune.is_empty() || !seen.insert(tune.clone()) {
                     continue;
                 }
@@ -151,8 +155,12 @@ impl Store {
 
     pub fn preview_tune(&self, name: String) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
             let bytes = store.audio_bytes(&name).await;
+            if !session_is_current(generation) {
+                return;
+            }
             if !bytes.is_empty() {
                 let volume = store.data.with_untracked(|data| data.state.volume);
                 play_audio(&bytes, volume);
@@ -171,8 +179,11 @@ impl Store {
 
     pub fn refresh_audio_tracks(&self) {
         let store = *self;
+        let generation = session_generation();
         spawn_local(async move {
-            if let Ok(tracks) = store.client().audio_list().await {
+            if let Ok(tracks) = store.client().audio_list().await
+                && session_is_current(generation)
+            {
                 store.data.update(|data| data.audio_tracks = tracks);
             }
         });
