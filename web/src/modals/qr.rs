@@ -12,6 +12,7 @@ use web_sys::{HtmlVideoElement, MediaStream, MediaStreamConstraints, MediaStream
 use crate::icons::{Icon, LucideIcon};
 use crate::state::{Store, ToastKind};
 use crate::ui::input_value;
+use untamo_core::models::{QR_LOGIN_PAYLOAD_PREFIX, QrLoginPayload};
 
 thread_local! {
     static QR_STREAM: RefCell<Option<MediaStream>> = const { RefCell::new(None) };
@@ -33,6 +34,17 @@ fn stop_qr_stream() {
 
 fn parse_qr_payload(raw: &str, default_server: String) -> (String, String) {
     let trimmed = raw.trim();
+    if let Some(payload) = QrLoginPayload::decode(trimmed) {
+        let server = if payload.server.trim().is_empty() {
+            default_server
+        } else {
+            payload.server.trim().trim_end_matches('/').to_owned()
+        };
+        return (server, payload.token);
+    }
+    if trimmed.starts_with(QR_LOGIN_PAYLOAD_PREFIX) {
+        return (String::new(), String::new());
+    }
     if trimmed.starts_with('{') {
         let Ok(value) = js_sys::JSON::parse(trimmed) else {
             return (String::new(), String::new());
@@ -318,10 +330,12 @@ pub(super) fn QrPairingModal() -> impl IntoView {
                 } else {
                     response.server.trim().trim_end_matches('/').to_owned()
                 };
-                let value = format!(
-                    "{{\"token\":\"{}\",\"server\":\"{}\"}}",
-                    response.qr_token, base
-                );
+                let value = QrLoginPayload {
+                    token: response.qr_token,
+                    server: base,
+                }
+                .encode()
+                .unwrap_or_default();
                 if let Some(image) = render_qr_data_url(&value) {
                     qr_image.set(image);
                 }

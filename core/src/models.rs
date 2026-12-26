@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "native")]
 use serde_json::Value;
@@ -800,6 +801,37 @@ pub struct PushSubscriptionRequest {
     pub channel_id: String,
 }
 
+pub const QR_LOGIN_PAYLOAD_PREFIX: &str = "untamo:qr:v1:";
+
+/// Pairing/login payload encoded into the QR code. The CBOR message is wrapped
+/// in a URL-safe, unpadded base64 text envelope so QR scanners can return it as
+/// text.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QrLoginPayload {
+    pub token: String,
+    pub server: String,
+}
+
+impl QrLoginPayload {
+    pub fn encode(&self) -> Option<String> {
+        let mut bytes = Vec::new();
+        ciborium::into_writer(self, &mut bytes).ok()?;
+        Some(format!(
+            "{QR_LOGIN_PAYLOAD_PREFIX}{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+        ))
+    }
+
+    pub fn decode(payload: &str) -> Option<Self> {
+        let encoded = payload.trim().strip_prefix(QR_LOGIN_PAYLOAD_PREFIX)?;
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(encoded)
+            .ok()?;
+        ciborium::from_reader(bytes.as_slice()).ok()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioFormat {
     Opus,
@@ -837,7 +869,21 @@ impl AudioFormat {
 
 #[cfg(test)]
 mod tests {
-    use super::AudioFormat;
+    use super::{AudioFormat, QR_LOGIN_PAYLOAD_PREFIX, QrLoginPayload};
+
+    #[test]
+    fn qr_login_payload_roundtrips_cbor_text_envelope() {
+        let payload = QrLoginPayload {
+            token: "qr-token".to_owned(),
+            server: "https://untamo.example".to_owned(),
+        };
+        let encoded = payload.encode().expect("encode QR payload");
+        assert!(encoded.starts_with(QR_LOGIN_PAYLOAD_PREFIX));
+        assert!(!encoded.contains('{'));
+        assert_eq!(QrLoginPayload::decode(&encoded), Some(payload));
+        assert_eq!(QrLoginPayload::decode("raw-token"), None);
+        assert_eq!(QrLoginPayload::decode("untamo:qr:v1:not-base64!"), None);
+    }
 
     #[test]
     fn audio_formats_expose_extensions_and_mime_types() {

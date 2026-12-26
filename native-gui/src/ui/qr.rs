@@ -1,6 +1,5 @@
 use chrono::Local;
 use eframe::egui::{self, Align2, Context, RichText, TextureHandle, TextureOptions, Vec2};
-use serde::Deserialize;
 
 use crate::app::{AppEvent, UntamoApp};
 #[cfg(not(target_os = "android"))]
@@ -10,14 +9,8 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::state::ToastKind;
 use crate::ui::theme::{self, Palette};
 use crate::ui::widgets::{self, ButtonSize, ButtonVariant};
-use untamo_core::api::ApiClient;
-
-#[derive(Clone, Debug, Deserialize)]
-struct QrLoginPayload {
-    token: String,
-    #[serde(default)]
-    server: String,
-}
+use untamo_core::ApiClient;
+use untamo_core::models::{QR_LOGIN_PAYLOAD_PREFIX, QrLoginPayload};
 
 const QR_LOGO_PNG: &[u8] = include_bytes!("../../assets/icons/icon-128.png");
 
@@ -339,11 +332,12 @@ impl UntamoApp {
                     } else {
                         self.qr.pair_server.trim()
                     };
-                    let payload = serde_json::json!({
-                        "token": self.qr.token,
-                        "server": server,
-                    })
-                    .to_string();
+                    let payload = QrLoginPayload {
+                        token: self.qr.token.clone(),
+                        server: server.to_owned(),
+                    }
+                    .encode()
+                    .unwrap_or_default();
                     let needs_texture = self
                         .qr
                         .texture
@@ -682,7 +676,7 @@ impl UntamoApp {
                     ui.add_space(10.0);
                     widgets::divider(ui, p);
                     ui.add_space(4.0);
-                    widgets::field_label(ui, p, "Or enter QR token / JSON payload");
+                    widgets::field_label(ui, p, "Or enter QR token / payload");
                     widgets::text_input(
                         ui,
                         p,
@@ -690,7 +684,7 @@ impl UntamoApp {
                         "",
                         false,
                         380.0,
-                        "QR token or JSON payload",
+                        "QR token or payload",
                     );
                 }
                 if let Some(error) = &self.qr.login_error {
@@ -761,9 +755,17 @@ fn parse_qr_login(input: &str) -> Result<(String, Option<String>), String> {
     if input.is_empty() {
         return Err("Enter a QR token or payload".to_owned());
     }
-    if input.starts_with('{') {
-        let payload: QrLoginPayload =
-            serde_json::from_str(input).map_err(|_| "Invalid QR code payload".to_owned())?;
+    let payload = if input.starts_with(QR_LOGIN_PAYLOAD_PREFIX) {
+        Some(QrLoginPayload::decode(input).ok_or_else(|| "Invalid QR code payload".to_owned())?)
+    } else if input.starts_with('{') {
+        Some(
+            serde_json::from_str::<QrLoginPayload>(input)
+                .map_err(|_| "Invalid QR code payload".to_owned())?,
+        )
+    } else {
+        None
+    };
+    if let Some(payload) = payload {
         if payload.token.trim().is_empty() {
             return Err("QR code payload has no login token".to_owned());
         }
@@ -785,10 +787,20 @@ mod tests {
     #[test]
     fn qr_login_parser_accepts_token_or_payload() {
         assert_eq!(parse_qr_login("abc").unwrap(), ("abc".to_owned(), None));
+        let encoded = QrLoginPayload {
+            token: "qrx".to_owned(),
+            server: "https://untamo.example/".to_owned(),
+        }
+        .encode()
+        .unwrap();
+        let (token, server) = parse_qr_login(&encoded).unwrap();
+        assert_eq!(token, "qrx");
+        assert_eq!(server.as_deref(), Some("https://untamo.example"));
         let (token, server) =
             parse_qr_login(r#"{"token":"qrx","server":"https://untamo.example/"}"#).unwrap();
         assert_eq!(token, "qrx");
         assert_eq!(server.as_deref(), Some("https://untamo.example"));
+        assert!(parse_qr_login("untamo:qr:v1:not-cbor!").is_err());
         assert!(parse_qr_login("{not-json").is_err());
         assert!(parse_qr_login(r#"{"token":""}"#).is_err());
     }
@@ -812,7 +824,13 @@ mple.com"}"#
 
     #[test]
     fn qr_render_produces_square_image() {
-        let image = render_qr(r#"{"token":"qr-token","server":"http://localhost:3001"}"#).unwrap();
+        let payload = QrLoginPayload {
+            token: "qr-token".to_owned(),
+            server: "http://localhost:3001".to_owned(),
+        }
+        .encode()
+        .unwrap();
+        let image = render_qr(&payload).unwrap();
         let size = image.resolution();
         assert_eq!(size[0], size[1]);
         assert!(size[0] >= 228);
