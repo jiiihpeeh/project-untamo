@@ -11,9 +11,7 @@ use crate::api::WebClient;
 
 use super::alarms::clear_rung_history;
 use super::audio::{audio_db_clear, stop_audio};
-use super::runtime::{
-    ACTION_JSON_FALLBACK, bump_session_generation, session_generation, session_is_current,
-};
+use super::runtime::{bump_session_generation, session_generation, session_is_current};
 use super::storage::{apply_theme, load_state, persist, resolve_light};
 use super::types::{
     AppData, Modal, Route, StopwatchState, Store, TimerEditorState, Toast, ToastKind, WebPushState,
@@ -324,7 +322,6 @@ impl Store {
         self.modal.set(None);
         self.alarm_pop_open.set(false);
         self.disconnect_action_socket();
-        ACTION_JSON_FALLBACK.with(|flag| *flag.borrow_mut() = false);
         clear_rung_history();
         worker_message("untamo-signout", None, None);
         stop_audio();

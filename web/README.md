@@ -27,16 +27,6 @@ Chromium/Chrome):
 UNTAMO_E2E_SERVER=http://127.0.0.1:3001 node web/e2e-smoke.mjs
 ```
 
-Run the same smoke against forced JSON REST/WebSocket fallback:
-
-```sh
-UNTAMO_E2E_SERVER=http://127.0.0.1:3001 UNTAMO_E2E_FORCE_JSON=1 \
-  node web/e2e-smoke.mjs
-```
-
-The forced-JSON diagnostic is enabled in the web client by setting
-`localStorage["untamo-force-json"] = "1"` before the app boots; it makes REST
-and `/action` WebSocket traffic use JSON even when the server supports CBOR.
 The smoke checks the negotiated REST `Content-Type` and WebSocket subprotocol,
 covers login/logout, alarm CRUD, remote alarm sync over the action WebSocket,
 settings (theme/toolbar/time format/color schemes), profile/about/session
@@ -91,12 +81,12 @@ Release builds use `opt-level = "z"`, fat LTO, `codegen-units = 1`, and
 `wasm-opt -Oz` runs over the main and chunk WASM outputs when available (falling
 back to `wasm-strip`). Current release sizes (raw / Brotli):
 
-- core `untamo_web_bg.wasm`: ~1.55 MB / ~441 KB
-- auth chunk: ~102 KB / ~31 KB
+- core `untamo_web_bg.wasm`: ~1.37 MB / ~403 KB
+- auth chunk: ~89 KB / ~28 KB
 - alarms chunk: ~74 KB / ~29 KB
 - timers chunk: ~141 KB / ~49 KB
-- admin chunk: ~170 KB / ~53 KB
-- shared `chunk_5.wasm`: ~3.7 KB / ~1.9 KB
+- admin chunk: ~145 KB / ~47 KB
+- shared `chunk_5.wasm`: ~3.8 KB / ~2.0 KB
 - `untamo_web.js`: ~30 KB / ~7.5 KB; `__wasm_split.js`: ~1.5 KB / ~0.4 KB
 
 `untamo_web.js` and `__wasm_split.js` are minified by the bundled Rust tool in
@@ -125,18 +115,21 @@ cache; legacy `name` WAV cache entries remain as a last-resort offline fallback.
 ## Transport
 
 
-`web/src/api.rs` prefers CBOR (`application/cbor`, WebSocket subprotocol
-`untamo.cbor`) for all REST and WebSocket traffic, decodes responses by
-`Content-Type`, decodes CBOR byte strings for captcha/audio, fetches the CBOR
-emoji dataset (`/assets/emoji-data.cbor`), and retries JSON for older servers
-(including `/action` and `/register-check` WebSocket handshakes). Debug builds log `[wire] ...` details to the browser console;
-release builds omit them. `web/src/state.rs` persists state under the same
-`localStorage` `store`/`ui-theme` keys as the legacy frontend.
+`web/src/api.rs` uses CBOR exclusively (`application/cbor`, WebSocket
+subprotocol `untamo.cbor`) for all REST and WebSocket traffic, decodes CBOR byte
+strings for captcha/audio, and fetches the CBOR emoji dataset
+(`/assets/emoji-data.cbor`). JSON-only/legacy servers are not supported by the
+web client. Debug builds log `[wire] ...` details to the browser console;
+release builds omit them. `web/src/state/storage.rs` persists state under the
+`localStorage` `store` key as base64-encoded CBOR (`ui-theme` stays plain text);
+old JSON `store` values are ignored once, so existing browser sessions reset at
+upgrade. The Web Push service worker caches `/api/update` as CBOR in the runtime
+cache for the next launch.
 
 ## Status
 
-The Leptos SPA now includes CBOR-first emoji data (`/assets/emoji-data.cbor`
-with JSON fallback), lucide SVG icons, QR pairing image generation with the app
+The Leptos SPA now includes CBOR-only emoji data (`/assets/emoji-data.cbor`),
+lucide SVG icons, QR pairing image generation with the app
 logo embedded (error-correction level Q), camera QR
 login scanning where `BarcodeDetector` is available (manual payload entry is
 debug-only),
@@ -145,8 +138,7 @@ modal, admin/owner settings, color scheme management, dark input contrast,
 session refresh, a stopwatch with saved sessions plus frontend-generated CSV and
 server-generated XLSX export through the File System Access save dialog (with
 download fallback), and synced countdown timers with per-device selection and a
-finished-timer popup. WebSocket transport also falls back to JSON when a legacy
-server does not negotiate `untamo.cbor`.
+finished-timer popup.
 
 When the backend has VAPID/autopush push configured, Settings → Background sync
 enables standard browser Web Push (VAPID key from `/api/push/config`, endpoint

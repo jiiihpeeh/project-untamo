@@ -12,7 +12,7 @@ stack.
 | `core/` | Shared `untamo-core` crate: headless API client, models, alarm-time/domain logic, persistence and WebSocket sync, used by both native and web clients. |
 | `native-gui/` | Native desktop crate `untamo-egui` (eframe/egui 0.38 + wgpu app), built on `core/`. |
 | `android/` | Gradle/Kotlin GameActivity host for the shared `untamo-egui`/`untamo-core` crates (wgpu Vulkan, IME/insets/Back bridges, notifications, FCM/WorkManager). |
-| `web/` | Leptos 0.8 CSR web frontend compiled to Rust/WASM with CBOR-first transport and JSON fallback. |
+| `web/` | Leptos 0.8 CSR web frontend compiled to Rust/WASM with CBOR-only transport. |
 | `tools/untamo-dev/` | Root `cargo run` launcher that builds/starts an isolated backend + egui session. |
 | `docs/` | Parity ledger, CBOR transport plan, and remaining work checklists. |
 | `old_experiments/` | Archived prototypes and reference implementations kept for history/reference only. |
@@ -90,9 +90,9 @@ Release builds optimize and strip the WASM with `opt-level = "z"`, LTO, and
 Brotli sidecars (`brotli -q 11 -w 24`) from the minified assets served with
 `Content-Encoding: br` (~517 KB WASM, ~7.3 KB JS). Emoji CBOR also gets an
 extreme zstd sidecar (`zstd --ultra -22 --no-check`, ~69 KB) negotiated via
-`Accept-Encoding` when Brotli is not preferred. The web client prefers CBOR
-(`application/cbor` / `untamo.cbor` WebSocket, plus `/assets/emoji-data.cbor`
-with JSON fallback) and logs `[wire] ...` details to the browser console in debug
+`Accept-Encoding` when Brotli is not preferred. The web client uses CBOR
+(`application/cbor` / `untamo.cbor` WebSocket, plus `/assets/emoji-data.cbor`)
+and logs `[wire] ...` details to the browser console in debug
 builds. The UI uses inline lucide SVG icons and keeps the existing
 Tailwind/DaisyUI styling with a dark-mode input palette. It also includes a
 stopwatch with lap saving and CSV/XLSX export via a browser save dialog (with

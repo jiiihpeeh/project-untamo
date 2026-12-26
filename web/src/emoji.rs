@@ -117,27 +117,10 @@ async fn fetch_emoji_data(client: WebClient) -> Result<Vec<EmojiCategory>, Strin
     if let Some(cached) = cached_emoji_data() {
         return Ok(cached);
     }
-    let raw = match client
+    let raw = client
         .get_cbor_asset::<RawEmojiData>("/assets/emoji-data.cbor")
         .await
-    {
-        Ok(raw) => raw,
-        Err(cbor_error) => {
-            if cfg!(debug_assertions) {
-                web_sys::console::log_1(
-                    &format!(
-                        "[wire] emoji cbor asset unavailable ({}); falling back to json",
-                        cbor_error.message
-                    )
-                    .into(),
-                );
-            }
-            client
-                .get_json::<RawEmojiData>("/assets/emoji-data.json")
-                .await
-                .map_err(|error| error.message)?
-        }
-    };
+        .map_err(|error| error.message)?;
     let mut remaining = raw.emojis;
     let mut categories = Vec::new();
     for category in &raw.categories {

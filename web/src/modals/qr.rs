@@ -34,24 +34,23 @@ fn stop_qr_stream() {
 fn parse_qr_payload(raw: &str, default_server: String) -> (String, String) {
     let trimmed = raw.trim();
     if trimmed.starts_with('{') {
-        match serde_json::from_str::<serde_json::Value>(trimmed) {
-            Ok(value) => (
-                value
-                    .get("server")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-                value
-                    .get("token")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_owned(),
-            ),
-            Err(_) => (String::new(), String::new()),
-        }
+        let Ok(value) = js_sys::JSON::parse(trimmed) else {
+            return (String::new(), String::new());
+        };
+        (
+            json_string_field(&value, "server"),
+            json_string_field(&value, "token"),
+        )
     } else {
         (default_server, trimmed.to_owned())
     }
+}
+
+fn json_string_field(value: &JsValue, key: &str) -> String {
+    Reflect::get(value, &JsValue::from_str(key))
+        .ok()
+        .and_then(|value| value.as_string())
+        .unwrap_or_default()
 }
 
 const QR_LOGO_PNG: &[u8] = include_bytes!("../../assets/icon-128.png");

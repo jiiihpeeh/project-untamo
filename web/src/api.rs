@@ -1,6 +1,4 @@
-use std::collections::HashSet;
 use std::fmt;
-use std::sync::{Mutex, OnceLock};
 
 use js_sys::{ArrayBuffer, Uint8Array};
 use serde::Serialize;
@@ -12,7 +10,6 @@ use web_sys::{Headers, Request, RequestInit, RequestMode, Response, window};
 use untamo_core::models::*;
 
 pub const CBOR_MEDIA_TYPE: &str = "application/cbor";
-pub const JSON_MEDIA_TYPE: &str = "application/json";
 pub const CBOR_WS_SUBPROTOCOL: &str = "untamo.cbor";
 
 #[derive(Clone, Debug, Default)]
@@ -52,26 +49,6 @@ impl fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WireFormat {
-    Json,
-    Cbor,
-}
-
-impl WireFormat {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Json => "json",
-            Self::Cbor => "cbor",
-        }
-    }
-}
-
-fn fallback_bases() -> &'static Mutex<HashSet<String>> {
-    static BASES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    BASES.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
 fn normalize_base(base: &str) -> String {
     base.trim().trim_end_matches('/').to_owned()
 }
@@ -82,33 +59,6 @@ fn is_unauthenticated_path(path: &str) -> bool {
         "/login" | "/register" | "/qr-login" | "/reset-password"
     ) || path.starts_with("/forgot-password/")
         || path.starts_with("/resend-activation/")
-}
-
-fn mark_json_fallback(base: &str) {
-    fallback_bases()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(normalize_base(base));
-}
-
-/// Diagnostics/testing hook: setting `localStorage["untamo-force-json"] = "1"`
-/// forces the web client to use JSON REST and JSON WebSocket fallback even
-/// when the server supports CBOR.
-pub fn force_json_fallback_requested() -> bool {
-    window()
-        .and_then(|win| win.local_storage().ok().flatten())
-        .and_then(|storage| storage.get_item("untamo-force-json").ok().flatten())
-        .is_some_and(|value| matches!(value.trim(), "1" | "true" | "TRUE" | "yes"))
-}
-
-fn is_json_fallback(base: &str) -> bool {
-    if force_json_fallback_requested() {
-        return true;
-    }
-    fallback_bases()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .contains(&normalize_base(base))
 }
 
 fn encode_cbor<T: Serialize>(value: &T) -> Result<Vec<u8>, String> {
@@ -155,30 +105,23 @@ fn is_cbor_content_type(value: Option<&str>) -> bool {
     value.is_some_and(|value| media_type(value) == CBOR_MEDIA_TYPE)
 }
 
-fn is_json_content_type(value: Option<&str>) -> bool {
-    value.is_some_and(|value| {
-        let media = media_type(value);
-        media == JSON_MEDIA_TYPE || media.ends_with("+json")
-    })
-}
-
 fn response_format_label(content_type: Option<&str>) -> &'static str {
     if is_cbor_content_type(content_type) {
         "cbor"
-    } else if is_json_content_type(content_type) {
-        "json"
     } else {
         "raw"
     }
 }
 
-fn decode_error_message(content_type: Option<&str>, bytes: &[u8]) -> Option<String> {
-    let body: ErrorBody = if is_cbor_content_type(content_type) {
-        ciborium::from_reader(bytes).ok()?
-    } else {
-        serde_json::from_slice(bytes).ok()?
-    };
+fn decode_error_message(bytes: &[u8]) -> Option<String> {
+    let body: ErrorBody = ciborium::from_reader(bytes).ok()?;
     body.message.filter(|message| !message.is_empty())
+}
+
+fn decode_null<T: DeserializeOwned>() -> Result<T, String> {
+    ciborium::Value::Null
+        .deserialized()
+        .map_err(|err| err.to_string())
 }
 
 struct HttpReply {
@@ -273,12 +216,7 @@ impl WebClient {
         }
     }
 
-    fn auth_headers_for_path(
-        &self,
-        path: &str,
-        format: WireFormat,
-        has_body: bool,
-    ) -> Vec<(&'static str, String)> {
+    fn auth_headers_for_path(&self, path: &str, has_body: bool) -> Vec<(&'static str, String)> {
         let mut headers = Vec::new();
         if !is_unauthenticated_path(path) {
             if !self.token.is_empty() {
@@ -289,23 +227,9 @@ impl WebClient {
                 headers.push(("admintoken", self.admin_token.clone()));
             }
         }
-        headers.push((
-            "accept",
-            match format {
-                WireFormat::Cbor => CBOR_MEDIA_TYPE,
-                WireFormat::Json => JSON_MEDIA_TYPE,
-            }
-            .to_owned(),
-        ));
+        headers.push(("accept", CBOR_MEDIA_TYPE.to_owned()));
         if has_body {
-            headers.push((
-                "content-type",
-                match format {
-                    WireFormat::Cbor => CBOR_MEDIA_TYPE,
-                    WireFormat::Json => JSON_MEDIA_TYPE,
-                }
-                .to_owned(),
-            ));
+            headers.push(("content-type", CBOR_MEDIA_TYPE.to_owned()));
         }
         headers
     }
@@ -317,20 +241,13 @@ impl WebClient {
         body: Option<&B>,
     ) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let mut format = if is_json_fallback(&self.base) {
-            WireFormat::Json
-        } else {
-            WireFormat::Cbor
-        };
         let mut compress_request = true;
         loop {
             let encoded = match body {
-                Some(body) => Some(match format {
-                    WireFormat::Cbor => encode_cbor(body)
+                Some(body) => Some(
+                    encode_cbor(body)
                         .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?,
-                    WireFormat::Json => serde_json::to_vec(body)
-                        .map_err(|err| ApiError::network(format!("Invalid request: {err}")))?,
-                }),
+                ),
                 None => None,
             };
             let (encoded, encoding) = match encoded {
@@ -345,23 +262,18 @@ impl WebClient {
             let compressed = encoding != "identity";
             let body_len = encoded.as_ref().map_or(0, Vec::len);
             dev_log(format!(
-                "HTTP {} {} wire={} enc={} body_bytes={}",
-                method,
-                path,
-                format.label(),
-                encoding,
-                body_len
+                "HTTP {} {} wire=cbor enc={} body_bytes={}",
+                method, path, encoding, body_len
             ));
-            let mut headers = self.auth_headers_for_path(path, format, encoded.is_some());
+            let mut headers = self.auth_headers_for_path(path, encoded.is_some());
             if compressed {
                 headers.push(("content-encoding", encoding.to_owned()));
             }
             let reply = fetch_raw(&url, method, &headers, encoded).await?;
             dev_log(format!(
-                "HTTP {} {} wire={} -> status={} resp={} resp_ct={} resp_bytes={}",
+                "HTTP {} {} wire=cbor -> status={} resp={} resp_ct={} resp_bytes={}",
                 method,
                 path,
-                format.label(),
                 reply.status,
                 response_format_label(reply.content_type.as_deref()),
                 reply.content_type.as_deref().unwrap_or("-"),
@@ -369,73 +281,34 @@ impl WebClient {
             ));
             if !(200..300).contains(&reply.status) {
                 if compressed && matches!(reply.status, 400 | 415) {
-                    let legacy_cbor = format == WireFormat::Cbor
-                        && body.is_some()
-                        && is_json_content_type(reply.content_type.as_deref())
-                        && !is_cbor_content_type(reply.content_type.as_deref());
-                    if legacy_cbor {
-                        mark_json_fallback(&self.base);
-                        format = WireFormat::Json;
-                    }
                     dev_log(format!(
-                        "HTTP {} {} request encoding=gzip rejected (status={}); retrying uncompressed{}",
-                        method,
-                        path,
-                        reply.status,
-                        if legacy_cbor { " as json" } else { "" }
+                        "HTTP {} {} request encoding=gzip rejected (status={}); retrying uncompressed",
+                        method, path, reply.status
                     ));
                     compress_request = false;
                     continue;
                 }
-                if format == WireFormat::Cbor
-                    && body.is_some()
-                    && matches!(reply.status, 400 | 415)
-                    && is_json_content_type(reply.content_type.as_deref())
-                {
-                    dev_log(format!(
-                        "HTTP {} {} wire=cbor rejected by legacy server (status={}); falling back to json",
-                        method, path, reply.status
-                    ));
-                    mark_json_fallback(&self.base);
-                    format = WireFormat::Json;
-                    continue;
-                }
-                let message = decode_error_message(reply.content_type.as_deref(), &reply.bytes)
+                let message = decode_error_message(&reply.bytes)
                     .unwrap_or_else(|| format!("Request failed ({})", reply.status));
                 return Err(ApiError::status(reply.status, message));
             }
             if reply.bytes.is_empty() {
-                return serde_json::from_str::<T>("null")
+                return decode_null::<T>()
                     .map_err(|err| ApiError::network(format!("Invalid response: {err}")));
             }
-            return if is_cbor_content_type(reply.content_type.as_deref()) {
-                decode_cbor::<T>(&reply.bytes)
-                    .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
-            } else {
-                serde_json::from_slice::<T>(&reply.bytes)
-                    .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
-            };
+            return decode_cbor::<T>(&reply.bytes)
+                .map_err(|err| ApiError::network(format!("Invalid response: {err}")));
         }
     }
 
     pub async fn request_bytes(&self, path: &str) -> Result<Vec<u8>, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let format = if is_json_fallback(&self.base) {
-            WireFormat::Json
-        } else {
-            WireFormat::Cbor
-        };
-        let headers = self.auth_headers_for_path(path, format, false);
-        dev_log(format!(
-            "HTTP GET {} wire={} body_bytes=0",
-            path,
-            format.label()
-        ));
+        let headers = self.auth_headers_for_path(path, false);
+        dev_log(format!("HTTP GET {} wire=cbor body_bytes=0", path));
         let reply = fetch_raw(&url, "GET", &headers, None).await?;
         dev_log(format!(
-            "HTTP GET {} wire={} -> status={} resp={} resp_ct={} resp_bytes={}",
+            "HTTP GET {} wire=cbor -> status={} resp={} resp_ct={} resp_bytes={}",
             path,
-            format.label(),
             reply.status,
             response_format_label(reply.content_type.as_deref()),
             reply.content_type.as_deref().unwrap_or("-"),
@@ -444,7 +317,7 @@ impl WebClient {
         if !(200..300).contains(&reply.status) {
             return Err(ApiError::status(
                 reply.status,
-                decode_error_message(reply.content_type.as_deref(), &reply.bytes)
+                decode_error_message(&reply.bytes)
                     .unwrap_or_else(|| format!("Request failed ({})", reply.status)),
             ));
         }
@@ -696,7 +569,7 @@ impl WebClient {
 
     pub async fn get_cbor_asset<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
         let url = format!("{}{}", self.base, path);
-        let headers = self.auth_headers_for_path(path, WireFormat::Cbor, false);
+        let headers = self.auth_headers_for_path(path, false);
         dev_log(format!("HTTP GET {} wire=cbor body_bytes=0", path));
         let reply = fetch_raw(&url, "GET", &headers, None).await?;
         dev_log(format!(
@@ -710,51 +583,12 @@ impl WebClient {
         if !(200..300).contains(&reply.status) {
             return Err(ApiError::status(
                 reply.status,
-                decode_error_message(reply.content_type.as_deref(), &reply.bytes)
+                decode_error_message(&reply.bytes)
                     .unwrap_or_else(|| format!("Request failed ({})", reply.status)),
             ));
         }
-        if is_cbor_content_type(reply.content_type.as_deref()) {
-            decode_cbor::<T>(&reply.bytes)
-                .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
-        } else if is_json_content_type(reply.content_type.as_deref()) {
-            serde_json::from_slice::<T>(&reply.bytes)
-                .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
-        } else {
-            decode_cbor::<T>(&reply.bytes).or_else(|_| {
-                serde_json::from_slice::<T>(&reply.bytes)
-                    .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
-            })
-        }
-    }
-
-    pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
-        let url = format!("{}{}", self.base, path);
-        let headers = self.auth_headers_for_path(path, WireFormat::Json, false);
-        dev_log(format!("HTTP GET {} wire=json body_bytes=0", path));
-        let reply = fetch_raw(&url, "GET", &headers, None).await?;
-        dev_log(format!(
-            "HTTP GET {} wire=json -> status={} resp={} resp_ct={} resp_bytes={}",
-            path,
-            reply.status,
-            response_format_label(reply.content_type.as_deref()),
-            reply.content_type.as_deref().unwrap_or("-"),
-            reply.bytes.len()
-        ));
-        if !(200..300).contains(&reply.status) {
-            return Err(ApiError::status(
-                reply.status,
-                decode_error_message(reply.content_type.as_deref(), &reply.bytes)
-                    .unwrap_or_else(|| format!("Request failed ({})", reply.status)),
-            ));
-        }
-        if is_cbor_content_type(reply.content_type.as_deref()) {
-            decode_cbor::<T>(&reply.bytes)
-                .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
-        } else {
-            serde_json::from_slice::<T>(&reply.bytes)
-                .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
-        }
+        decode_cbor::<T>(&reply.bytes)
+            .map_err(|err| ApiError::network(format!("Invalid response: {err}")))
     }
 
     #[cfg(feature = "admin")]
@@ -884,89 +718,145 @@ pub fn websocket_url(base: &str, path: &str) -> String {
     ws
 }
 
-/// Check password strength over the `/register-check` WebSocket, preferring
-/// binary CBOR frames with `untamo.cbor` and falling back to JSON text frames.
+/// Check password strength over the `/register-check` WebSocket using binary
+/// CBOR frames with the `untamo.cbor` subprotocol.
 pub async fn check_password_strength(
     base: &str,
     request: &RegisterRequest,
 ) -> Result<RegisterCheckResponse, ApiError> {
-    let mut last_error = None;
-    for subprotocol in [Some(CBOR_WS_SUBPROTOCOL), None] {
-        match attempt_check_password(base, request, subprotocol).await {
-            Ok(response) => return Ok(response),
-            Err(error) => {
-                dev_log(format!(
-                    "WS /register-check format={} failed ({}); trying next transport",
-                    if subprotocol.is_some() {
-                        "cbor"
-                    } else {
-                        "json"
-                    },
-                    error.message
-                ));
-                last_error = Some(error);
+    attempt_check_password(base, request).await
+}
+
+async fn attempt_check_password(
+    base: &str,
+    request: &RegisterRequest,
+) -> Result<RegisterCheckResponse, ApiError> {
+    use futures_channel::oneshot;
+    use wasm_bindgen::closure::Closure;
+    use web_sys::{BinaryType, MessageEvent, WebSocket};
+
+    let url = websocket_url(base, "/register-check");
+    let ws = WebSocket::new_with_str(&url, CBOR_WS_SUBPROTOCOL).map_err(|err| {
+        ApiError::network(format!(
+            "Password check connection failed: {}",
+            js_error(&err)
+        ))
+    })?;
+    ws.set_binary_type(BinaryType::Arraybuffer);
+    let (tx, rx) = oneshot::channel::<Result<RegisterCheckResponse, String>>();
+    let tx = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
+    let request_cbor = encode_cbor(request).map_err(|err| ApiError::network(err.to_string()))?;
+
+    let ws_open = ws.clone();
+    let tx_open = tx.clone();
+    let on_open = Closure::<dyn FnMut()>::new(move || {
+        let use_cbor = ws_open.protocol() == CBOR_WS_SUBPROTOCOL;
+        dev_log(format!(
+            "WS connect route=/register-check format=cbor subprotocol={}",
+            if use_cbor {
+                CBOR_WS_SUBPROTOCOL
+            } else {
+                "none"
             }
+        ));
+        dev_log(format!(
+            "WS /register-check send=cbor bytes={}",
+            request_cbor.len()
+        ));
+        let _ = ws_open.send_with_u8_array(&request_cbor);
+        let _ = tx_open;
+    });
+    ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+    on_open.forget();
+
+    let ws_msg = ws.clone();
+    let tx_msg = tx.clone();
+    let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+        let data = event.data();
+        let result = if let Ok(buffer) = data.dyn_into::<ArrayBuffer>() {
+            let bytes = Uint8Array::new(&buffer).to_vec();
+            dev_log(format!(
+                "WS /register-check recv=cbor bytes={}",
+                bytes.len()
+            ));
+            decode_cbor::<RegisterCheckResponse>(&bytes)
+        } else {
+            Err("Invalid password check response".to_owned())
+        };
+        if let Some(tx) = tx_msg.borrow_mut().take() {
+            let _ = tx.send(result);
         }
+        let _ = ws_msg.close();
+    });
+    ws.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+    on_message.forget();
+
+    let tx_err = tx.clone();
+    let ws_err = ws.clone();
+    let on_error = Closure::<dyn FnMut()>::new(move || {
+        if let Some(tx) = tx_err.borrow_mut().take() {
+            let _ = tx.send(Err("Password check connection failed".to_owned()));
+        }
+        let _ = ws_err.close();
+    });
+    ws.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+    on_error.forget();
+
+    let tx_close = tx.clone();
+    let on_close = Closure::<dyn FnMut()>::new(move || {
+        if let Some(tx) = tx_close.borrow_mut().take() {
+            let _ = tx.send(Err("Password check connection closed".to_owned()));
+        }
+    });
+    ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
+    on_close.forget();
+
+    match rx.await {
+        Ok(result) => result.map_err(ApiError::network),
+        Err(_) => Err(ApiError::network("Password check failed")),
     }
-    Err(last_error.unwrap_or_else(|| ApiError::network("Password check failed")))
 }
 
 #[cfg(test)]
 mod wasm_tests {
     use super::*;
-    use serde_json::json;
     use wasm_bindgen_test::wasm_bindgen_test;
 
     #[wasm_bindgen_test]
-    fn cbor_and_json_content_helpers_roundtrip_on_wasm() {
+    fn cbor_content_helpers_roundtrip_on_wasm() {
         assert_eq!(
             media_type("Application/CBOR; charset=utf-8"),
             CBOR_MEDIA_TYPE
         );
         assert!(is_cbor_content_type(Some("application/cbor")));
-        assert!(is_json_content_type(Some(
-            "application/json; charset=utf-8"
-        )));
-        assert!(is_json_content_type(Some("application/problem+json")));
+        assert!(!is_cbor_content_type(Some("application/json")));
         assert_eq!(response_format_label(Some("application/cbor")), "cbor");
-        assert_eq!(response_format_label(Some("application/json")), "json");
+        assert_eq!(response_format_label(Some("application/json")), "raw");
         assert_eq!(response_format_label(None), "raw");
 
-        let value = json!({
-            "id": "alarm-1",
-            "time": [7, 30],
-            "devices": ["dev-1"],
-            "active": true,
-        });
+        let value = Device {
+            id: "alarm-1".to_owned(),
+            device_name: "Phone".to_owned(),
+            device_type: DeviceType::Phone,
+        };
         let encoded = encode_cbor(&value).expect("encode CBOR");
-        let decoded: serde_json::Value = decode_cbor(&encoded).expect("decode CBOR");
-        assert_eq!(decoded, value);
+        let decoded: Device = decode_cbor(&encoded).expect("decode CBOR");
+        assert_eq!(decoded.device_name, "Phone");
 
         assert_eq!(
-            decode_error_message(Some("application/cbor"), &encoded_error("Session expired")),
+            decode_error_message(&encoded_error("Session expired")),
             Some("Session expired".to_owned())
         );
-        assert_eq!(
-            decode_error_message(Some("application/json"), br#"{"message":"Bad request"}"#),
-            Some("Bad request".to_owned())
-        );
-
-        let storage = window().and_then(|win| win.local_storage().ok().flatten());
-        if let Some(storage) = storage {
-            let _ = storage.remove_item("untamo-force-json");
-            assert!(!force_json_fallback_requested());
-            assert!(!is_json_fallback("http://legacy.example"));
-            let _ = storage.set_item("untamo-force-json", "1");
-            assert!(force_json_fallback_requested());
-            assert!(is_json_fallback("http://legacy.example"));
-            let _ = storage.remove_item("untamo-force-json");
-            assert!(!force_json_fallback_requested());
-        }
+        assert_eq!(decode_error_message(b"{}"), None);
     }
 
     fn encoded_error(message: &str) -> Vec<u8> {
+        #[derive(Serialize)]
+        struct Error<'a> {
+            message: &'a str,
+        }
         let mut out = Vec::new();
-        ciborium::into_writer(&json!({ "message": message }), &mut out).expect("encode error");
+        ciborium::into_writer(&Error { message }, &mut out).expect("encode error");
         out
     }
 
@@ -1011,126 +901,9 @@ mod wasm_tests {
             device_name: "Phone".to_owned(),
             device_type: DeviceType::Phone,
         };
-        let roundtrip: Device =
-            serde_json::from_str(&serde_json::to_string(&device).unwrap()).unwrap();
+        let encoded = encode_cbor(&device).expect("encode CBOR");
+        let roundtrip: Device = decode_cbor(&encoded).expect("decode CBOR");
         assert_eq!(roundtrip.device_name, "Phone");
         assert_eq!(alarm.time, [7, 30]);
     }
-}
-
-async fn attempt_check_password(
-    base: &str,
-    request: &RegisterRequest,
-    subprotocol: Option<&str>,
-) -> Result<RegisterCheckResponse, ApiError> {
-    use futures_channel::oneshot;
-    use wasm_bindgen::closure::Closure;
-    use web_sys::{BinaryType, MessageEvent, WebSocket};
-
-    let url = websocket_url(base, "/register-check");
-    let ws = match subprotocol {
-        Some(protocol) => WebSocket::new_with_str(&url, protocol),
-        None => WebSocket::new(&url),
-    }
-    .map_err(|err| {
-        ApiError::network(format!(
-            "Password check connection failed: {}",
-            js_error(&err)
-        ))
-    })?;
-    ws.set_binary_type(BinaryType::Arraybuffer);
-    let (tx, rx) = oneshot::channel::<Result<RegisterCheckResponse, String>>();
-    let tx = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
-    let request_json =
-        serde_json::to_string(request).map_err(|err| ApiError::network(err.to_string()))?;
-    let request_cbor = encode_cbor(request).map_err(|err| ApiError::network(err.to_string()))?;
-
-    let ws_open = ws.clone();
-    let tx_open = tx.clone();
-    let on_open = Closure::<dyn FnMut()>::new(move || {
-        let use_cbor = ws_open.protocol() == CBOR_WS_SUBPROTOCOL;
-        dev_log(format!(
-            "WS connect route=/register-check format={} subprotocol={}",
-            if use_cbor { "cbor" } else { "json" },
-            if use_cbor {
-                CBOR_WS_SUBPROTOCOL
-            } else {
-                "none"
-            }
-        ));
-        if use_cbor {
-            dev_log(format!(
-                "WS /register-check send=cbor bytes={}",
-                request_cbor.len()
-            ));
-            let _ = ws_open.send_with_u8_array(&request_cbor);
-        } else {
-            dev_log(format!(
-                "WS /register-check send=json bytes={}",
-                request_json.len()
-            ));
-            let _ = ws_open.send_with_str(&request_json);
-        }
-        let _ = tx_open;
-    });
-    ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
-    on_open.forget();
-
-    let ws_msg = ws.clone();
-    let tx_msg = tx.clone();
-    let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-        let data = event.data();
-        let result = if let Some(text) = data.as_string() {
-            dev_log(format!("WS /register-check recv=json bytes={}", text.len()));
-            serde_json::from_str::<RegisterCheckResponse>(&text).map_err(|err| err.to_string())
-        } else if let Ok(buffer) = data.dyn_into::<ArrayBuffer>() {
-            let bytes = Uint8Array::new(&buffer).to_vec();
-            let use_cbor = ws_msg.protocol() == CBOR_WS_SUBPROTOCOL;
-            dev_log(format!(
-                "WS /register-check recv={} bytes={}",
-                if use_cbor { "cbor" } else { "json-binary" },
-                bytes.len()
-            ));
-            if use_cbor {
-                decode_cbor::<RegisterCheckResponse>(&bytes)
-            } else {
-                serde_json::from_slice::<RegisterCheckResponse>(&bytes)
-                    .map_err(|err| err.to_string())
-                    .or_else(|_| decode_cbor::<RegisterCheckResponse>(&bytes))
-            }
-        } else {
-            Err("Invalid password check response".to_owned())
-        };
-        if let Some(tx) = tx_msg.borrow_mut().take() {
-            let _ = tx.send(result);
-        }
-        let _ = ws_msg.close();
-    });
-    ws.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-    on_message.forget();
-
-    let tx_err = tx.clone();
-    let ws_err = ws.clone();
-    let on_error = Closure::<dyn FnMut()>::new(move || {
-        if let Some(tx) = tx_err.borrow_mut().take() {
-            let _ = tx.send(Err("Password check connection failed".to_owned()));
-        }
-        let _ = ws_err.close();
-    });
-    ws.set_onerror(Some(on_error.as_ref().unchecked_ref()));
-    on_error.forget();
-
-    let tx_close = tx.clone();
-    let on_close = Closure::<dyn FnMut()>::new(move || {
-        if let Some(tx) = tx_close.borrow_mut().take() {
-            let _ = tx.send(Err("Password check connection closed".to_owned()));
-        }
-    });
-    ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
-    on_close.forget();
-
-    let result = rx
-        .await
-        .map_err(|_| ApiError::network("Password check connection closed"))?;
-    result.map_err(ApiError::network)
 }

@@ -1,4 +1,4 @@
-const CACHE_NAME = "untamo-shell-v4";
+const CACHE_NAME = "untamo-shell-v5";
 const RUNTIME_CACHE = "untamo-runtime-v1";
 const AUTH_CACHE_KEY = "/__untamo_auth";
 const UPDATE_CACHE_KEY = "/__untamo_update";
@@ -199,7 +199,7 @@ self.addEventListener("push", (event) => {
       const response = await fetch(auth.address + "/api/update", {
         headers: {
           token: auth.token,
-          Accept: "application/json",
+          Accept: "application/cbor",
         },
       });
       if (response.status === 401) {
@@ -209,11 +209,15 @@ self.addEventListener("push", (event) => {
       if (!response.ok) {
         return;
       }
-      const update = await response.json();
+      const update = await response.arrayBuffer();
       await authCache.put(
         UPDATE_CACHE_KEY,
-        new Response(JSON.stringify({ fetchedAt: Date.now(), token: auth.token, update }), {
-          headers: { "Content-Type": "application/json" },
+        new Response(update, {
+          headers: {
+            "Content-Type": "application/cbor",
+            "X-Untamo-Token": auth.token,
+            "X-Untamo-Fetched-At": String(Date.now()),
+          },
         })
       );
       const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });

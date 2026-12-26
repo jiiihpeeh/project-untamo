@@ -8,7 +8,7 @@ use wasm_bindgen_test::wasm_bindgen_test;
 use super::alarms::{clear_rung_history, mark_rung, next_due_ms, was_rung};
 use super::audio::{audio_db_clear, cache_audio_bytes, cached_audio_bytes};
 use super::runtime::{bump_session_generation, session_generation, session_is_current};
-use super::storage::{load_state, storage};
+use super::storage::{decode_envelope, encode_envelope, load_state, storage};
 use super::types::{
     AppData, Route, StopwatchState, Store, StoredEnvelope, TimerEditorState, WebPushState, WebState,
 };
@@ -63,9 +63,15 @@ fn local_storage_state_roundtrips_on_wasm() {
         ..Default::default()
     };
     let envelope = StoredEnvelope { state, version: 0 };
+    let raw = encode_envelope(&envelope).expect("encode CBOR envelope");
+    assert!(
+        raw.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '+' || c == '/' || c == '=')
+    );
+    assert!(decode_envelope(&raw).is_some());
+    assert!(decode_envelope(r#"{"state":{"token":"legacy-json"}}"#).is_none());
     storage()
         .expect("localStorage")
-        .set_item("store", &serde_json::to_string(&envelope).unwrap())
+        .set_item("store", &raw)
         .unwrap();
     storage()
         .expect("localStorage")

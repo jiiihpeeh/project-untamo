@@ -3,6 +3,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "native")]
 use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -760,6 +761,7 @@ pub struct AdminUserUpdate {
 }
 
 /// Raw websocket broadcast envelope used by `/action/{token}`.
+#[cfg(feature = "native")]
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ActionEnvelope {
     #[serde(rename = "type")]

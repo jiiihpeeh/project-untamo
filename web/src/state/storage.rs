@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::window;
@@ -6,8 +7,21 @@ use untamo_core::models::ColorMode;
 
 use super::types::{Store, StoredEnvelope, WebState};
 
+const STORE_KEY: &str = "store";
+
 pub(super) fn storage() -> Option<web_sys::Storage> {
     window()?.local_storage().ok().flatten()
+}
+
+pub(super) fn encode_envelope(envelope: &StoredEnvelope) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    ciborium::into_writer(envelope, &mut bytes).map_err(|err| err.to_string())?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+pub(super) fn decode_envelope(raw: &str) -> Option<StoredEnvelope> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(raw).ok()?;
+    ciborium::from_reader(bytes.as_slice()).ok()
 }
 
 pub(super) fn load_state() -> WebState {
@@ -15,10 +29,10 @@ pub(super) fn load_state() -> WebState {
         return WebState::default();
     };
     let mut state = storage
-        .get_item("store")
+        .get_item(STORE_KEY)
         .ok()
         .flatten()
-        .and_then(|raw| serde_json::from_str::<StoredEnvelope>(&raw).ok())
+        .and_then(|raw| decode_envelope(&raw))
         .map(|envelope| envelope.state)
         .unwrap_or_default();
     if let Ok(Some(theme)) = storage.get_item("ui-theme")
@@ -79,8 +93,8 @@ pub(super) fn persist(store: Store) {
             state: state.clone(),
             version: 0,
         };
-        if let Ok(raw) = serde_json::to_string(&envelope) {
-            let _ = storage.set_item("store", &raw);
+        if let Ok(raw) = encode_envelope(&envelope) {
+            let _ = storage.set_item(STORE_KEY, &raw);
         }
         let theme = match state.color_mode {
             ColorMode::Light => "light",

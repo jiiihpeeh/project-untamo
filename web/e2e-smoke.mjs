@@ -9,8 +9,6 @@
 //
 // Usage:
 //   UNTAMO_E2E_SERVER=http://127.0.0.1:3001 node web/e2e-smoke.mjs
-//   UNTAMO_E2E_SERVER=http://127.0.0.1:3001 UNTAMO_E2E_FORCE_JSON=1 \
-//     node web/e2e-smoke.mjs
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -21,7 +19,6 @@ const SERVER = (process.env.UNTAMO_E2E_SERVER ?? 'http://127.0.0.1:3001').replac
 const EMAIL = process.env.UNTAMO_E2E_EMAIL ?? 'demo@example.com';
 const PASSWORD = process.env.UNTAMO_E2E_PASSWORD ?? 'Correct-Horse-Battery-Staple-77!';
 const CHROME = process.env.UNTAMO_CHROME ?? 'chromium';
-const FORCE_JSON = /^(1|true|yes)$/i.test(process.env.UNTAMO_E2E_FORCE_JSON ?? '');
 const RUN_ID = Date.now().toString(36).slice(-5);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -308,11 +305,99 @@ async function main() {
             };
         `,
     });
-    if (FORCE_JSON) {
-        await send('Page.addScriptToEvaluateOnNewDocument', {
-            source: `try { localStorage.setItem('untamo-force-json', '1'); } catch {}`,
-        });
-    }
+    await send('Page.addScriptToEvaluateOnNewDocument', {
+        source: `(() => {
+            const decodeBase64 = (raw) => {
+                const binary = atob(raw);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+                return bytes;
+            };
+            const decodeCbor = (bytes) => {
+                let offset = 0;
+                const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                const readUint = (count) => {
+                    let value = 0;
+                    for (let i = 0; i < count; i += 1) value = value * 256 + bytes[offset++];
+                    return value;
+                };
+                const readArg = (info) => {
+                    if (info < 24) return info;
+                    if (info === 24) return readUint(1);
+                    if (info === 25) return readUint(2);
+                    if (info === 26) return readUint(4);
+                    if (info === 27) {
+                        let value = 0n;
+                        for (let i = 0; i < 8; i += 1) value = value * 256n + BigInt(bytes[offset++]);
+                        return Number(value);
+                    }
+                    return info;
+                };
+                const value = () => {
+                    const initial = bytes[offset++];
+                    const major = initial >> 5;
+                    const info = initial & 31;
+                    if (major === 0) return readArg(info);
+                    if (major === 1) return -1 - readArg(info);
+                    if (major === 2) {
+                        const length = readArg(info);
+                        const out = Array.from(bytes.slice(offset, offset + length));
+                        offset += length;
+                        return out;
+                    }
+                    if (major === 3) {
+                        const length = readArg(info);
+                        const out = new TextDecoder().decode(bytes.slice(offset, offset + length));
+                        offset += length;
+                        return out;
+                    }
+                    if (major === 4) {
+                        const length = readArg(info);
+                        const out = [];
+                        for (let i = 0; i < length; i += 1) out.push(value());
+                        return out;
+                    }
+                    if (major === 5) {
+                        const length = readArg(info);
+                        const out = {};
+                        for (let i = 0; i < length; i += 1) {
+                            const key = value();
+                            out[key] = value();
+                        }
+                        return out;
+                    }
+                    if (major === 6) {
+                        readArg(info);
+                        return value();
+                    }
+                    if (info === 20) return false;
+                    if (info === 21) return true;
+                    if (info === 22 || info === 23) return null;
+                    if (info === 26) {
+                        const out = view.getFloat32(offset);
+                        offset += 4;
+                        return out;
+                    }
+                    if (info === 27) {
+                        const out = view.getFloat64(offset);
+                        offset += 8;
+                        return out;
+                    }
+                    throw new Error('unsupported cbor value');
+                };
+                return value();
+            };
+            window.__untamoStore = () => {
+                try {
+                    const raw = localStorage.getItem('store');
+                    if (!raw) return {};
+                    return decodeCbor(decodeBase64(raw)) || {};
+                } catch {
+                    return {};
+                }
+            };
+        })()`,
+    });
     await send('Page.navigate', { url: `${SERVER}/login` });
     await waitFor(`!!document.querySelector('#email')`, 'login form');
     await assertWasmChunkLoaded('split_auth_area.wasm', 'auth chunk loaded on login route');
@@ -368,23 +453,18 @@ async function main() {
             `${error.message} (responses=${[...networkResponses.keys()].join(',')}, ws=${wsHandshakeSeen}, paired=${wsFrameSentSeen})`,
         );
     }
-    const expectedContentType = FORCE_JSON ? 'application/json' : 'application/cbor';
     for (const pathname of ['/login', '/api/update']) {
         const contentType = responseContentType(networkResponses.get(pathname));
-        if (!contentType.includes(expectedContentType)) {
-            throw new Error(`${pathname} expected ${expectedContentType}, got ${contentType || 'none'}`);
+        if (!contentType.includes('application/cbor')) {
+            throw new Error(`${pathname} expected application/cbor, got ${contentType || 'none'}`);
         }
     }
-    if (FORCE_JSON) {
-        if (wsProtocol) {
-            throw new Error(`forced JSON expected no WebSocket subprotocol, got ${wsProtocol}`);
-        }
-    } else if (wsProtocol !== 'untamo.cbor') {
+    if (wsProtocol !== 'untamo.cbor') {
         throw new Error(`expected untamo.cbor WebSocket subprotocol, got ${wsProtocol || 'none'}`);
     }
 
     // Remote alarm changes arrive over the action WebSocket and update the
-    // visible list without a reload (CBOR and JSON fallback).
+    // visible list without a reload.
     const apiToken = (await apiRequest('POST', '/login', null, { email: EMAIL, password: PASSWORD })).token;
     const apiUpdate = await apiRequest('GET', '/api/update', apiToken);
     if (!apiUpdate.devices.length) throw new Error('expected a device for remote sync alarm');
@@ -435,7 +515,7 @@ async function main() {
 
     // Settings modal: theme, toolbar, time format, color schemes, Escape close.
     const initialUi = await evaluate(`(() => {
-        const parsed = JSON.parse(localStorage.getItem('store') ?? '{}');
+        const parsed = window.__untamoStore();
         const state = parsed.state ?? {};
         return {
             colorMode: state.colorMode ?? 'light',
@@ -454,7 +534,7 @@ async function main() {
             return true;
         })()`);
     };
-    const persistedUiState = `JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {}`;
+    const persistedUiState = `(window.__untamoStore().state ?? {})`;
     const selectColorMode = async (labelText) => {
         const target = labelText.toLowerCase();
         const previous = await evaluate(`(${persistedUiState}).colorMode`);
@@ -578,7 +658,7 @@ async function main() {
 
     // Edit Profile: update and restore profile fields through the real API.
     const originalProfile = await evaluate(`(() => {
-        const user = JSON.parse(localStorage.getItem('store') ?? '{}').state?.user ?? {};
+        const user = (window.__untamoStore().state?.user ?? {});
         return {
             screenName: user.screenName ?? '',
             firstName: user.firstName ?? '',
@@ -597,7 +677,7 @@ async function main() {
         await waitForNoDialog('profile edit save close');
         await waitFor(
             `(() => {
-                const user = JSON.parse(localStorage.getItem('store') ?? '{}').state?.user ?? {};
+                const user = (window.__untamoStore().state?.user ?? {});
                 return user.screenName === ${JSON.stringify(screenName)}
                     && user.firstName === ${JSON.stringify(firstName)};
             })()`,
@@ -813,7 +893,7 @@ async function main() {
     await waitForNoDialog('add device close');
     await waitFor(
         `(() => {
-            const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+            const state = (window.__untamoStore().state ?? {});
             return (state.devices ?? []).some((device) => device.deviceName === ${JSON.stringify(deviceName)});
         })()`,
         'added device in store',
@@ -946,7 +1026,7 @@ async function main() {
         'running timer card',
     );
     const timerId = await evaluate(`(() => {
-        const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+        const state = (window.__untamoStore().state ?? {});
         const timer = (state.timers ?? []).find((item) => item.title === ${JSON.stringify(timerTitle)});
         return timer?.id ?? '';
     })()`);
@@ -1153,7 +1233,7 @@ async function main() {
         5000,
     );
     const offlineAlarmId = await evaluate(`(() => {
-        const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+        const state = (window.__untamoStore().state ?? {});
         const alarm = (state.alarms ?? []).find((item) => item.label === ${JSON.stringify(offlineLabel)});
         return alarm && alarm.id.endsWith('OFFLINE') && alarm.offline ? alarm.id : '';
     })()`);
@@ -1183,7 +1263,7 @@ async function main() {
     await waitFor(`location.pathname === '/alarms'`, 'return to alarms after offline turn off', 15000);
     await waitFor(
         `(() => {
-            const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+            const state = (window.__untamoStore().state ?? {});
             const alarm = (state.alarms ?? []).find((item) => item.label === ${JSON.stringify(offlineLabel)});
             return !!alarm && alarm.active === false && alarm.offline === true;
         })()`,
@@ -1199,7 +1279,7 @@ async function main() {
     await send('Page.reload', { ignoreCache: false });
     await waitFor(
         `(() => {
-            const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+            const state = (window.__untamoStore().state ?? {});
             const alarm = (state.alarms ?? []).find((item) => item.label === ${JSON.stringify(offlineLabel)});
             return !!alarm && alarm.active === false && alarm.offline === true;
         })()`,
@@ -1233,7 +1313,7 @@ async function main() {
     }
     await waitFor(
         `(() => {
-            const state = JSON.parse(localStorage.getItem('store') ?? '{}').state ?? {};
+            const state = (window.__untamoStore().state ?? {});
             const alarms = state.alarms ?? [];
             return !alarms.some((item) => item.label === ${JSON.stringify(offlineLabel)} && item.id.endsWith('OFFLINE'));
         })()`,
@@ -1254,7 +1334,7 @@ async function main() {
     await waitFor(
         `location.pathname === '/login'
             && !!document.querySelector('#email')
-            && !(JSON.parse(localStorage.getItem('store') ?? '{}').state?.token)`,
+            && !(window.__untamoStore().state?.token)`,
         'logout returns to login',
         20000,
     );
@@ -1490,7 +1570,7 @@ async function main() {
         throw new Error(`uncaught page exceptions: ${exceptions.join('; ')}${consoleDetail}`);
     }
     console.log(
-        `E2E smoke passed against ${SERVER} (${alarmCount} alarm cards, ${FORCE_JSON ? 'forced JSON' : 'CBOR'} wire)`,
+        `E2E smoke passed against ${SERVER} (${alarmCount} alarm cards, CBOR wire)`,
     );
 }
 

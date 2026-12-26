@@ -1730,7 +1730,6 @@ dependencies = [
  "chrono",
  "ciborium",
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1746,7 +1745,6 @@ dependencies = [
  "leptos",
  "qrcode",
  "serde",
- "serde_json",
  "untamo-core",
  "wasm-bindgen",
  "wasm-bindgen-futures",

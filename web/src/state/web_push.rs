@@ -377,38 +377,32 @@ pub(super) async fn apply_cached_push_update(store: Store) {
     let Ok(response) = response_value.dyn_into::<web_sys::Response>() else {
         return;
     };
-    let Ok(json_promise) = response.json() else {
-        return;
-    };
-    let Ok(json_value) = JsFuture::from(json_promise).await else {
-        return;
-    };
-    let Ok(text) = js_sys::JSON::stringify(&json_value) else {
-        return;
-    };
-    let Some(text) = text.as_string() else {
-        return;
-    };
-    let Ok(payload) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return;
-    };
-    let stored_token = payload
-        .get("token")
-        .and_then(|value| value.as_str())
+    let stored_token = response
+        .headers()
+        .get("x-untamo-token")
+        .ok()
+        .flatten()
         .unwrap_or_default();
     let current_token = store.data.with_untracked(|data| data.state.token.clone());
     if stored_token.is_empty() || stored_token != current_token {
         return;
     }
-    let Some(update_value) = payload.get("update").cloned() else {
+    let Ok(buffer_promise) = response.array_buffer() else {
         return;
     };
-    let Ok(update) = serde_json::from_value::<UpdateResponse>(update_value) else {
+    let Ok(buffer_value) = JsFuture::from(buffer_promise).await else {
+        return;
+    };
+    let Ok(buffer) = buffer_value.dyn_into::<js_sys::ArrayBuffer>() else {
+        return;
+    };
+    let bytes = Uint8Array::new(&buffer).to_vec();
+    let delete = cache.delete_with_str("/__untamo_update");
+    let _ = JsFuture::from(delete).await;
+    let Ok(update) = ciborium::from_reader::<UpdateResponse, _>(bytes.as_slice()) else {
         return;
     };
     store.update_state(update);
-    let delete = cache.delete_with_str("/__untamo_update");
-    let _ = JsFuture::from(delete).await;
 }
 
 enum WebPushEnableError {
