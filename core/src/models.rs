@@ -797,3 +797,54 @@ pub struct PushSubscriptionRequest {
     #[serde(rename = "channelID")]
     pub channel_id: String,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioFormat {
+    Opus,
+    Flac,
+    Wav,
+}
+
+impl AudioFormat {
+    pub const ALL: [Self; 3] = [Self::Opus, Self::Flac, Self::Wav];
+
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Opus => "opus",
+            Self::Flac => "flac",
+            Self::Wav => "wav",
+        }
+    }
+
+    pub const fn playback_mime_type(self) -> &'static str {
+        match self {
+            Self::Opus => "audio/ogg",
+            Self::Flac => "audio/flac",
+            Self::Wav => "audio/wav",
+        }
+    }
+
+    pub const fn web_can_play_type(self) -> &'static str {
+        match self {
+            Self::Opus => "audio/ogg; codecs=\"opus\"",
+            Self::Flac => "audio/flac",
+            Self::Wav => "audio/wav",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AudioFormat;
+
+    #[test]
+    fn audio_formats_expose_extensions_and_mime_types() {
+        assert_eq!(AudioFormat::Opus.extension(), "opus");
+        assert_eq!(AudioFormat::Flac.extension(), "flac");
+        assert_eq!(AudioFormat::Wav.extension(), "wav");
+        assert_eq!(AudioFormat::Opus.playback_mime_type(), "audio/ogg");
+        assert_eq!(AudioFormat::Flac.playback_mime_type(), "audio/flac");
+        assert_eq!(AudioFormat::Wav.playback_mime_type(), "audio/wav");
+        assert!(AudioFormat::Opus.web_can_play_type().contains("opus"));
+    }
+}

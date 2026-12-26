@@ -1,7 +1,12 @@
+use std::future::Future;
+use std::pin::Pin;
+
 use leptos::prelude::*;
+use leptos::wasm_split::SplitLoaderError;
 use untamo_core::models::*;
 
 use crate::icons::{Icon, LucideIcon};
+use crate::modals::{AdminConfirmModal, AdminLoginModal, AdminPopModal};
 use crate::state::{Modal, Route, Store};
 use crate::ui::{input_checked, input_value};
 
@@ -21,6 +26,47 @@ fn initials_from_email(email: &str) -> String {
 }
 
 #[component]
+fn AdminRouteArea() -> impl IntoView {
+    let store = expect_context::<Store>();
+    view! {
+        {move || match store.modal.get() {
+            Some(Modal::AdminLogin) => Some(view! { <AdminLoginModal /> }.into_any()),
+            Some(Modal::AdminConfirm(action, user)) => Some(
+                view! { <AdminConfirmModal action=action user=user /> }.into_any(),
+            ),
+            Some(Modal::AdminPop) => Some(view! { <AdminPopModal /> }.into_any()),
+            _ => None,
+        }}
+        {move || match store.route.get() {
+            Route::Owner => view! { <OwnerPage /> }.into_any(),
+            _ => view! { <AdminPage /> }.into_any(),
+        }}
+    }
+}
+
+#[cfg_attr(not(test), leptos::wasm_split::wasm_split(admin_area, wasm_split_path = ::leptos::wasm_split, fallible))]
+fn load_admin_area() -> Result<AnyView, SplitLoaderError> {
+    Ok(view! { <AdminRouteArea /> }.into_any())
+}
+
+fn boxed_load_admin_area() -> Pin<Box<dyn Future<Output = Result<AnyView, SplitLoaderError>> + Send>>
+{
+    #[cfg(not(test))]
+    {
+        Box::pin(load_admin_area())
+    }
+    #[cfg(test)]
+    {
+        Box::pin(async { load_admin_area() })
+    }
+}
+
+#[component]
+pub fn LazyAdminArea() -> impl IntoView {
+    view! { <super::LazyArea loader=boxed_load_admin_area loading="Loading admin…" /> }
+}
+
+#[component]
 pub fn AdminPage() -> impl IntoView {
     let store = expect_context::<Store>();
     Effect::new(move |_| {
@@ -28,7 +74,12 @@ pub fn AdminPage() -> impl IntoView {
             !data.admin_token.is_empty() && data.admin_expire > js_sys::Date::now() as i64
         });
         if !active {
-            store.navigate(Route::Alarms);
+            let login_open = store
+                .modal
+                .with_untracked(|modal| matches!(modal, Some(Modal::AdminLogin)));
+            if !login_open {
+                store.open_modal(Modal::AdminLogin);
+            }
         } else {
             store.admin_refresh_users();
             store.admin_refresh_quotas();

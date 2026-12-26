@@ -162,15 +162,21 @@ async fn brotli_skips_precompressed_assets_and_binary_media(app: Application) ->
     let token = login.json()["token"].as_str().unwrap().to_owned();
 
     // Already-compressed audio media is not re-compressed even when br is accepted.
-    let audio = app
-        .get("/audio-resources/analog-watch.opus")
-        .header("token", &token)
-        .header("accept-encoding", "br")
-        .await;
-    audio.assert_ok();
-    assert_eq!(audio.header("content-type"), Some("audio/opus"));
-    assert_eq!(audio.header("content-encoding"), None);
-    assert!(!audio.bytes().is_empty());
+    for (path, content_type, magic) in [
+        ("/audio-resources/analog-watch.opus", "audio/opus", b"OggS".as_slice()),
+        ("/audio-resources/analog-watch.flac", "audio/flac", b"fLaC".as_slice()),
+        ("/audio-resources/analog-watch.wav", "audio/wav", b"RIFF".as_slice()),
+    ] {
+        let audio = app
+            .get(path)
+            .header("token", &token)
+            .header("accept-encoding", "br")
+            .await;
+        audio.assert_ok();
+        assert_eq!(audio.header("content-type"), Some(content_type), "{path}");
+        assert_eq!(audio.header("content-encoding"), None, "{path}");
+        assert!(audio.bytes().starts_with(magic), "{path}");
+    }
 
     Ok(())
 }

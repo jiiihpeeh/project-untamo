@@ -1,4 +1,8 @@
+use std::future::Future;
+use std::pin::Pin;
+
 use leptos::prelude::*;
+use leptos::wasm_split::SplitLoaderError;
 use untamo_core::models::*;
 
 use crate::clock::{AnimatedClock, ClockSlot};
@@ -343,4 +347,36 @@ pub fn PlayAlarmPage() -> impl IntoView {
             }}
         </div>
     }
+}
+
+#[component]
+fn AlarmsRouteArea() -> impl IntoView {
+    let store = expect_context::<Store>();
+    move || match store.route.get() {
+        Route::Welcome => view! { <WelcomePage /> }.into_any(),
+        Route::PlayAlarm => view! { <PlayAlarmPage /> }.into_any(),
+        _ => view! { <AlarmsPage /> }.into_any(),
+    }
+}
+
+#[cfg_attr(not(test), leptos::wasm_split::wasm_split(alarms_area, wasm_split_path = ::leptos::wasm_split, fallible))]
+fn load_alarms_area() -> Result<AnyView, SplitLoaderError> {
+    Ok(view! { <AlarmsRouteArea /> }.into_any())
+}
+
+fn boxed_load_alarms_area()
+-> Pin<Box<dyn Future<Output = Result<AnyView, SplitLoaderError>> + Send>> {
+    #[cfg(not(test))]
+    {
+        Box::pin(load_alarms_area())
+    }
+    #[cfg(test)]
+    {
+        Box::pin(async { load_alarms_area() })
+    }
+}
+
+#[component]
+pub fn LazyAlarmsArea() -> impl IntoView {
+    view! { <super::LazyArea loader=boxed_load_alarms_area loading="Loading alarms…" /> }
 }

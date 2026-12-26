@@ -5,7 +5,7 @@ use web_sys::window;
 
 use crate::api::WebClient;
 use crate::icons::{Icon, LucideIcon};
-use crate::state::{AdminAction, Modal, Store, ToastKind, WebPushState, format_countdown};
+use crate::state::{Modal, Store, ToastKind, WebPushState};
 use crate::ui::{input_checked, input_value};
 
 use super::alarms::PressSnoozeSlider;
@@ -283,7 +283,7 @@ pub(super) fn SettingsModal() -> impl IntoView {
                 "Alarms ring only while this tab or installed app is open in your browser. Keep it open or install Untamo and leave it running in the background. Background sync wakes the app shell for remote updates while it is closed."
             </p>
         }
-    );
+    )
 }
 
 #[component]
@@ -302,7 +302,7 @@ pub(super) fn ClearSettingsModal() -> impl IntoView {
                 <button class="btn btn-error" on:click=move |_| store.clear_settings_logout()>"OK"</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -324,7 +324,7 @@ pub(super) fn AboutModal() -> impl IntoView {
         <div class="modal-action">
             <button class="btn btn-primary" on:click=move |_| close()>"OK"</button>
         </div>
-    });
+    })
 }
 
 #[component]
@@ -364,7 +364,7 @@ pub(super) fn ServerLocationModal() -> impl IntoView {
                 }>"Apply"</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -465,106 +465,7 @@ pub(super) fn ProfileModal() -> impl IntoView {
                 }>"Save"</button>
             </div>
         }
-    );
-}
-
-#[component]
-pub(super) fn AdminLoginModal() -> impl IntoView {
-    let store = expect_context::<Store>();
-    let password = RwSignal::new(String::new());
-    let close = move || store.close_modal();
-    modal_shell!(
-        z = "1000",
-        box_class = "modal-box max-w-sm",
-        close = close,
-        {
-            <h3 class="font-semibold text-lg mb-4">"Request admin rights?"</h3>
-            <div class="form-control">
-                <label class="label"><span class="label-text">"Password"</span></label>
-                <input class="input input-bordered w-full" type="password"
-                    prop:value=move || password.get()
-                    on:input=move |ev| password.set(input_value(&ev)) />
-            </div>
-            <div class="modal-action">
-                <button class="btn btn-outline btn-sm" on:click=move |_| close()>"Cancel"</button>
-                <button class="btn btn-error btn-sm" on:click=move |_| store.admin_login(password.get())>"Apply"</button>
-            </div>
-        }
-    );
-}
-
-#[component]
-pub(super) fn AdminConfirmModal(action: AdminAction, user: AdminUser) -> impl IntoView {
-    let store = expect_context::<Store>();
-    let close = move || store.close_modal();
-    let id = user.user.clone();
-    let active = user.active;
-    let admin = user.admin;
-    let (title, text, button) = match action {
-        AdminAction::Activity => (
-            "Activity Status",
-            "Activity status of the user will be changed. Current sessions will be erased if accepted and activity is turned OFF",
-            "Change Activity Status",
-        ),
-        AdminAction::Admin => (
-            "Admin Status",
-            "Admin status of the user will be changed",
-            "Change Admin Status",
-        ),
-        AdminAction::Delete => (
-            "Delete?",
-            "Delete user? User information will be erased.",
-            "Delete user",
-        ),
-    };
-    modal_shell!(
-        no_close;
-        z = "1020",
-        box_class = "modal-box max-w-sm",
-        close = close,
-        {
-            <h3 class="font-bold text-lg mb-4">{title}</h3>
-            <p>{text}</p>
-            <div class="modal-action">
-                <button class="btn" on:click=move |_| close()>"Cancel"</button>
-                <button class="btn btn-error" on:click=move |_| match action {
-                    AdminAction::Activity => store.admin_update_user(id.clone(), !active, admin),
-                    AdminAction::Admin => store.admin_update_user(id.clone(), active, !admin),
-                    AdminAction::Delete => store.admin_delete_user(id.clone()),
-                }>{button}</button>
-            </div>
-        }
-    );
-}
-
-#[component]
-pub(super) fn AdminPopModal() -> impl IntoView {
-    let store = expect_context::<Store>();
-    let close = move || store.close_modal();
-    let remaining = move || {
-        store.data.with(|data| {
-            if data.admin_expire > 0 {
-                format_countdown(data.admin_expire, data.now)
-            } else {
-                "—".to_owned()
-            }
-        })
-    };
-    modal_shell!(
-        z = "1000",
-        box_class = "modal-box max-w-xs",
-        close = close,
-        {
-            <h3 class="font-bold text-lg mb-2 text-center">"Admin Info"</h3>
-            <div class="text-center mb-4">
-                <div class="text-sm opacity-70">"Session time left"</div>
-                <div class="text-error font-bold text-lg">{remaining}</div>
-            </div>
-            <div class="flex justify-center">
-                <button class="btn btn-sm" on:click=move |_| store.admin_end_session()>"End Admin Session"</button>
-            </div>
-        }
-    );
+    )
 }
 
 #[component]
@@ -586,14 +487,31 @@ pub(super) fn UserMenuModal() -> impl IntoView {
             <div class="flex flex-col gap-2">
                 <button class="btn btn-block" disabled=move || !valid()
                     on:click=move |_| store.open_modal(Modal::Profile)>"Edit Profile"</button>
-                {move || if admin() {
-                    Some(view! {
-                        <button class="btn btn-block btn-error" disabled=move || !valid()
-                            on:click=move |_| store.open_modal(Modal::AdminLogin)>
-                            "Admin Log In"
-                        </button>
-                    })
-                } else { None }}
+                {move || {
+                    if !admin() {
+                        return None;
+                    }
+                    #[cfg(feature = "admin")]
+                    {
+                        Some(view! {
+                            <button class="btn btn-block btn-error" disabled=move || !valid()
+                                on:click=move |_| {
+                                    store.close_modal();
+                                    store.navigate(crate::state::Route::Admin);
+                                }>
+                                "Admin"
+                            </button>
+                        }.into_any())
+                    }
+                    #[cfg(not(feature = "admin"))]
+                    {
+                        Some(view! {
+                            <a href="/admin" class="btn btn-block btn-error">
+                                "Admin"
+                            </a>
+                        }.into_any())
+                    }
+                }}
                 <button id="logout-button" class="btn btn-block btn-error btn-outline" on:click=move |_| store.logout()>
                     "Log Out"
                 </button>
@@ -604,7 +522,7 @@ pub(super) fn UserMenuModal() -> impl IntoView {
                 <button class="btn btn-block" on:click=move |_| store.open_modal(Modal::About)>"About Untamo"</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -641,7 +559,7 @@ fn EmailActionModal(
                 }>{submit_label}</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]

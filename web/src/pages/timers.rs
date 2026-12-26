@@ -1,11 +1,15 @@
+use std::future::Future;
+use std::pin::Pin;
+
 use chrono::Local;
 use leptos::prelude::*;
+use leptos::wasm_split::SplitLoaderError;
 use untamo_core::models::*;
 
 use crate::components::DeviceSelectionTable;
 use crate::icons::{Icon, LucideIcon};
 use crate::modals::TimerPickerModal;
-use crate::state::{Store, map_devices};
+use crate::state::{Route, Store, map_devices};
 use crate::ui::input_value;
 
 #[component]
@@ -477,4 +481,35 @@ pub fn TimersPage() -> impl IntoView {
             } else { None }}
         </div>
     }
+}
+
+#[component]
+fn TimersRouteArea() -> impl IntoView {
+    let store = expect_context::<Store>();
+    move || match store.route.get() {
+        Route::Stopwatch => view! { <StopwatchPage /> }.into_any(),
+        _ => view! { <TimersPage /> }.into_any(),
+    }
+}
+
+#[cfg_attr(not(test), leptos::wasm_split::wasm_split(timers_area, wasm_split_path = ::leptos::wasm_split, fallible))]
+fn load_timers_area() -> Result<AnyView, SplitLoaderError> {
+    Ok(view! { <TimersRouteArea /> }.into_any())
+}
+
+fn boxed_load_timers_area()
+-> Pin<Box<dyn Future<Output = Result<AnyView, SplitLoaderError>> + Send>> {
+    #[cfg(not(test))]
+    {
+        Box::pin(load_timers_area())
+    }
+    #[cfg(test)]
+    {
+        Box::pin(async { load_timers_area() })
+    }
+}
+
+#[component]
+pub fn LazyTimersArea() -> impl IntoView {
+    view! { <super::LazyArea loader=boxed_load_timers_area loading="Loading timers…" /> }
 }

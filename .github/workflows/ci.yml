@@ -57,9 +57,12 @@ jobs:
           workspaces: |
             web -> target
             tools/js-minifier -> target
+            tools/wasm-splitter -> target
       - run: cargo fmt --all -- --check
         working-directory: web
       - run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
+        working-directory: web
+      - run: cargo clippy --target wasm32-unknown-unknown --no-default-features -- -D warnings
         working-directory: web
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: cargo install geckodriver --version 0.37.1 --locked
@@ -69,7 +72,15 @@ jobs:
         working-directory: tools/js-minifier
       - run: cargo test
         working-directory: tools/js-minifier
+      - run: cargo fetch
+        working-directory: tools/wasm-splitter
+      - run: cargo test
+        working-directory: tools/wasm-splitter
       - run: cargo test --offline --target wasm32-unknown-unknown
+        working-directory: web
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+      - run: cargo test --offline --target wasm32-unknown-unknown --no-default-features
         working-directory: web
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
@@ -134,7 +145,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sh -n build.sh && sh -n deploy/backup.sh && sh -n deploy/restore.sh && sh -n deploy/prune-backups.sh && sh -n deploy/scheduled-backup.sh
+      - run: bash -n web/build.sh && sh -n build.sh && sh -n deploy/backup.sh && sh -n deploy/restore.sh && sh -n deploy/prune-backups.sh && sh -n deploy/scheduled-backup.sh
       - run: python3 -m unittest discover -s deploy -p 'test_*.py'
       - run: cp deploy/.env.example deploy/.env && docker compose -f deploy/docker-compose.yml config --quiet
       - run: cp deploy/.env.example deploy/.env && docker compose -f deploy/docker-compose.yml build

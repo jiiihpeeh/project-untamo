@@ -938,6 +938,23 @@ async fn admin_and_owner_routes_require_matching_admin_token(app: Application) -
 }
 
 #[laravel::test]
+async fn admin_and_owner_routes_serve_html_shells(app: Application) -> laravel::Result<()> {
+    for path in ["/admin", "/owner", "/alarms", "/"] {
+        let response = app.get(path).await;
+        response.assert_ok();
+        assert_eq!(
+            response.header("content-type"),
+            Some("text/html; charset=utf-8"),
+            "{path}"
+        );
+        let html = response.text();
+        assert!(html.to_ascii_lowercase().contains("<!doctype html>"), "{path}: {html}");
+        assert!(html.contains("/pkg/"), "{path}: {html}");
+    }
+    Ok(())
+}
+
+#[laravel::test]
 async fn forwarded_uri_header_cannot_inject_markup(app: Application) -> laravel::Result<()> {
     let attack = "/\"><script>alert(1)</script>";
     let response = app.get("/").header("x-forwarded-uri", attack).await;

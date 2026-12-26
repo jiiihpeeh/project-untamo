@@ -50,10 +50,15 @@ impl Store {
             session_status,
             toasts: Vec::new(),
             editor,
+            #[cfg(feature = "admin")]
             admin_token: String::new(),
+            #[cfg(feature = "admin")]
             admin_expire: 0,
+            #[cfg(feature = "admin")]
             admin_users: Vec::new(),
+            #[cfg(feature = "admin")]
             admin_quotas: QuotaSettings::default(),
+            #[cfg(feature = "admin")]
             owner_config: None,
             audio_tracks: Vec::new(),
             ringing_alarm: None,
@@ -74,16 +79,15 @@ impl Store {
     }
 
     pub fn client(&self) -> WebClient {
-        let (base, token, admin_token) = self.data.with_untracked(|data| {
-            (
-                data.state.address.clone(),
-                data.state.token.clone(),
-                data.admin_token.clone(),
-            )
-        });
+        let (base, token) = self
+            .data
+            .with_untracked(|data| (data.state.address.clone(), data.state.token.clone()));
+        #[cfg(feature = "admin")]
+        let admin_token = self.data.with_untracked(|data| data.admin_token.clone());
         WebClient {
             base,
             token,
+            #[cfg(feature = "admin")]
             admin_token,
         }
     }

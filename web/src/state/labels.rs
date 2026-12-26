@@ -75,6 +75,7 @@ pub fn sorted_visible_alarms(state: &WebState) -> Vec<Alarm> {
     alarms
 }
 
+#[cfg(feature = "admin")]
 pub fn format_countdown(target_ms: i64, now: i64) -> String {
     let remaining = (target_ms - now).max(0) / 1000;
     let days = remaining / 86400;

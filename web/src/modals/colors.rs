@@ -316,7 +316,7 @@ pub(super) fn AlarmColorsModal() -> impl IntoView {
                 </div>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -387,7 +387,7 @@ pub(super) fn SaveColorSchemeModal() -> impl IntoView {
                 </button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -437,5 +437,5 @@ pub(super) fn ChangeAlarmColorsModal() -> impl IntoView {
                 }>"Default"</button>
             </div>
         }
-    );
+    )
 }

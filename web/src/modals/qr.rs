@@ -299,7 +299,7 @@ pub(super) fn QrLoginModal() -> impl IntoView {
                 }}
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -379,5 +379,5 @@ pub(super) fn QrPairingModal() -> impl IntoView {
                 </button>
             </div>
         }
-    );
+    )
 }

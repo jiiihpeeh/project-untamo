@@ -9,6 +9,7 @@ __pycache__/
 Cargo.lock
 **/Cargo.lock
 !tools/js-minifier/Cargo.lock
+!tools/wasm-splitter/Cargo.lock
 **/*.rs.bk
 *.pdb
 *.rlib

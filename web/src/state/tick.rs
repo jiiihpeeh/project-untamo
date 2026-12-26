@@ -4,7 +4,7 @@ use wasm_bindgen_futures::spawn_local;
 use untamo_core::models::*;
 
 use super::alarms::{mark_rung, next_due_ms, was_rung};
-use super::audio::{load_audio_bytes, play_audio};
+use super::audio::{load_audio_clip, play_audio};
 use super::runtime::{
     BACKGROUND_REFRESHING, LAST_BACKGROUND_REFRESH_MS, LAST_REFRESH_ATTEMPT_MS,
     LAST_SESSION_RETRY_MS, session_generation, session_is_current,
@@ -66,12 +66,25 @@ impl Store {
                 self.background_refresh_now();
             }
         }
-        let admin_expired = self.data.with_untracked(|data| {
-            !data.admin_token.is_empty() && data.admin_expire > 0 && data.admin_expire <= now
-        });
-        if admin_expired {
-            self.admin_end_session();
-            self.toast(ToastKind::Info, "Admin", "Admin session expired");
+        #[cfg(feature = "admin")]
+        {
+            let admin_expired = self.data.with_untracked(|data| {
+                !data.admin_token.is_empty() && data.admin_expire > 0 && data.admin_expire <= now
+            });
+            if admin_expired {
+                self.data.update(|data| {
+                    data.admin_token.clear();
+                    data.admin_expire = 0;
+                    data.admin_users.clear();
+                    data.admin_quotas = QuotaSettings::default();
+                    data.owner_config = None;
+                });
+                self.close_modal();
+                if matches!(self.route.get_untracked(), Route::Admin | Route::Owner) {
+                    self.navigate(Route::Alarms);
+                }
+                self.toast(ToastKind::Info, "Admin", "Admin session expired");
+            }
         }
         let ringing = self.data.with_untracked(|data| data.ringing_alarm.clone());
         if ringing.is_some() {
@@ -107,12 +120,12 @@ impl Store {
             self.toast(ToastKind::Info, label, "Alarm ringing");
             spawn_local(async move {
                 let client = store.client();
-                let bytes = load_audio_bytes(&client, &tune).await;
+                let clip = load_audio_clip(&client, &tune).await;
                 if !session_is_current(generation) {
                     return;
                 }
-                if !bytes.is_empty() {
-                    play_audio(&bytes, volume);
+                if let Some(clip) = clip {
+                    play_audio(&clip, volume);
                 } else {
                     store.toast(
                         ToastKind::Error,

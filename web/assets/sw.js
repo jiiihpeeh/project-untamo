@@ -1,4 +1,4 @@
-const CACHE_NAME = "untamo-shell-v3";
+const CACHE_NAME = "untamo-shell-v4";
 const RUNTIME_CACHE = "untamo-runtime-v1";
 const AUTH_CACHE_KEY = "/__untamo_auth";
 const UPDATE_CACHE_KEY = "/__untamo_update";

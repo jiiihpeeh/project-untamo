@@ -1,5 +1,6 @@
 use js_sys::Uint8Array;
 use leptos::prelude::*;
+use untamo_core::models::AudioFormat;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::HtmlAudioElement;
@@ -10,8 +11,41 @@ use super::runtime::{AUDIO, session_generation, session_is_current};
 use super::storage::storage;
 use super::types::Store;
 
-fn audio_cache_key(name: &str) -> String {
+fn audio_cache_key(name: &str, format: AudioFormat) -> String {
+    format!("untamo-audio:{name}.{}", format.extension())
+}
+
+fn audio_db_key(name: &str, format: AudioFormat) -> String {
+    format!("{name}.{}", format.extension())
+}
+
+fn legacy_audio_cache_key(name: &str) -> String {
     format!("untamo-audio:{name}")
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct AudioClip {
+    pub format: AudioFormat,
+    pub bytes: Vec<u8>,
+}
+
+fn audio_format_supported(format: AudioFormat) -> bool {
+    let Ok(audio) = HtmlAudioElement::new() else {
+        return false;
+    };
+    !audio.can_play_type(format.web_can_play_type()).is_empty()
+}
+
+fn preferred_audio_formats() -> Vec<AudioFormat> {
+    let supported: Vec<AudioFormat> = AudioFormat::ALL
+        .into_iter()
+        .filter(|format| audio_format_supported(*format))
+        .collect();
+    if supported.is_empty() {
+        vec![AudioFormat::Wav]
+    } else {
+        supported
+    }
 }
 
 const AUDIO_DB_OPEN: &str = "const db = await new Promise((resolve, reject) => { const req = indexedDB.open('untamo-audio', 1); req.onupgradeneeded = () => { const db = req.result; if (!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks'); }; req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error); });";
@@ -54,8 +88,17 @@ pub(super) async fn audio_db_clear() -> Result<(), JsValue> {
     Ok(())
 }
 
-pub(super) async fn cached_audio_bytes(name: &str) -> Option<Vec<u8>> {
-    if let Ok(value) = audio_db_get(name).await
+pub(super) async fn cached_audio_bytes(name: &str, format: AudioFormat) -> Option<Vec<u8>> {
+    let key = audio_db_key(name, format);
+    if let Ok(value) = audio_db_get(&key).await
+        && !value.is_null()
+        && !value.is_undefined()
+        && let Ok(array) = value.dyn_into::<Uint8Array>()
+    {
+        return Some(array.to_vec());
+    }
+    if format == AudioFormat::Wav
+        && let Ok(value) = audio_db_get(name).await
         && !value.is_null()
         && !value.is_undefined()
         && let Ok(array) = value.dyn_into::<Uint8Array>()
@@ -64,43 +107,82 @@ pub(super) async fn cached_audio_bytes(name: &str) -> Option<Vec<u8>> {
     }
     use base64::Engine as _;
     let storage = storage()?;
-    let raw = storage.get_item(&audio_cache_key(name)).ok().flatten()?;
+    let raw = storage
+        .get_item(&audio_cache_key(name, format))
+        .ok()
+        .flatten();
+    let raw = raw.or_else(|| {
+        (format == AudioFormat::Wav)
+            .then(|| {
+                storage
+                    .get_item(&legacy_audio_cache_key(name))
+                    .ok()
+                    .flatten()
+            })
+            .flatten()
+    })?;
     base64::engine::general_purpose::STANDARD.decode(raw).ok()
 }
 
-pub(super) async fn cache_audio_bytes(name: &str, bytes: &[u8]) {
-    if audio_db_put(name, bytes).await.is_ok() {
+pub(super) async fn cache_audio_bytes(name: &str, format: AudioFormat, bytes: &[u8]) {
+    if audio_db_put(&audio_db_key(name, format), bytes)
+        .await
+        .is_ok()
+    {
         return;
     }
     use base64::Engine as _;
     if let Some(storage) = storage() {
         let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        let _ = storage.set_item(&audio_cache_key(name), &encoded);
+        let _ = storage.set_item(&audio_cache_key(name, format), &encoded);
     }
 }
 
-pub(super) async fn load_audio_bytes(client: &WebClient, name: &str) -> Vec<u8> {
-    if let Some(bytes) = cached_audio_bytes(name).await {
-        return bytes;
-    }
-    match client.audio_file_wav(name).await {
-        Ok(bytes) => {
-            cache_audio_bytes(name, &bytes).await;
-            bytes
+pub(super) async fn load_audio_clip(client: &WebClient, name: &str) -> Option<AudioClip> {
+    let formats = preferred_audio_formats();
+    for format in &formats {
+        if let Some(bytes) = cached_audio_bytes(name, *format).await
+            && !bytes.is_empty()
+        {
+            return Some(AudioClip {
+                format: *format,
+                bytes,
+            });
         }
-        Err(_) => Vec::new(),
     }
+    for format in &formats {
+        if let Ok(bytes) = client.audio_file_format(name, *format).await
+            && !bytes.is_empty()
+        {
+            cache_audio_bytes(name, *format, &bytes).await;
+            return Some(AudioClip {
+                format: *format,
+                bytes,
+            });
+        }
+    }
+    if !formats.contains(&AudioFormat::Wav)
+        && let Some(bytes) = cached_audio_bytes(name, AudioFormat::Wav).await
+        && !bytes.is_empty()
+    {
+        return Some(AudioClip {
+            format: AudioFormat::Wav,
+            bytes,
+        });
+    }
+    None
 }
 
-pub(super) fn play_audio(bytes: &[u8], volume: f64) {
+pub(super) fn play_audio(clip: &AudioClip, volume: f64) {
     use base64::Engine as _;
     stop_audio();
     let Ok(audio) = HtmlAudioElement::new() else {
         return;
     };
     let src = format!(
-        "data:audio/wav;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
+        "data:{};base64,{}",
+        clip.format.playback_mime_type(),
+        base64::engine::general_purpose::STANDARD.encode(&clip.bytes)
     );
     audio.set_src(&src);
     audio.set_loop(true);
@@ -143,7 +225,7 @@ impl Store {
                 if tune.is_empty() || !seen.insert(tune.clone()) {
                     continue;
                 }
-                let _ = load_audio_bytes(&client, &tune).await;
+                let _ = load_audio_clip(&client, &tune).await;
             }
         });
     }
@@ -157,13 +239,13 @@ impl Store {
         let store = *self;
         let generation = session_generation();
         spawn_local(async move {
-            let bytes = store.audio_bytes(&name).await;
+            let clip = store.audio_clip(&name).await;
             if !session_is_current(generation) {
                 return;
             }
-            if !bytes.is_empty() {
+            if let Some(clip) = clip {
                 let volume = store.data.with_untracked(|data| data.state.volume);
-                play_audio(&bytes, volume);
+                play_audio(&clip, volume);
             }
         });
     }
@@ -172,9 +254,9 @@ impl Store {
         stop_audio();
     }
 
-    pub async fn audio_bytes(&self, name: &str) -> Vec<u8> {
+    async fn audio_clip(&self, name: &str) -> Option<AudioClip> {
         let client = self.client();
-        load_audio_bytes(&client, name).await
+        load_audio_clip(&client, name).await
     }
 
     pub fn refresh_audio_tracks(&self) {

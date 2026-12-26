@@ -11,10 +11,9 @@ mod ui;
 use leptos::prelude::*;
 
 use crate::modals::ModalHost;
-use crate::pages::{
-    ActivatePage, AdminPage, AlarmsPage, CluelessPage, LoginPage, OwnerPage, PlayAlarmPage,
-    RegisterPage, ResetPasswordPage, StopwatchPage, TimersPage, WelcomePage,
-};
+#[cfg(feature = "admin")]
+use crate::pages::LazyAdminArea;
+use crate::pages::{CluelessPage, LazyAlarmsArea, LazyAuthArea, LazyTimersArea};
 use gloo_timers::callback::Timeout;
 
 use crate::clock::{AnimatedClock, ClockSlot};
@@ -22,9 +21,9 @@ use crate::icons::{Icon, LucideIcon};
 use untamo_core::domain::alarm_time::{time_for_next_alarm, time_to_next_alarm, time_to_units};
 use untamo_core::models::Alarm;
 
-use crate::state::{
-    Modal, Route, Store, ToastKind, alarm_time_label, format_countdown, init_browser_navigation,
-};
+#[cfg(feature = "admin")]
+use crate::state::format_countdown;
+use crate::state::{Modal, Route, Store, ToastKind, alarm_time_label, init_browser_navigation};
 
 #[cfg(test)]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
@@ -80,17 +79,18 @@ fn App() -> impl IntoView {
             <AlarmPop />
             <main id="App-Container" style=main_style>
                 {move || match store.route.get() {
-                    Route::Login => view! { <LoginPage /> }.into_any(),
-                    Route::Register => view! { <RegisterPage /> }.into_any(),
-                    Route::Activate => view! { <ActivatePage /> }.into_any(),
-                    Route::ResetPassword => view! { <ResetPasswordPage /> }.into_any(),
-                    Route::Welcome => view! { <WelcomePage /> }.into_any(),
-                    Route::Alarms => view! { <AlarmsPage /> }.into_any(),
-                    Route::Stopwatch => view! { <StopwatchPage /> }.into_any(),
-                    Route::Timers => view! { <TimersPage /> }.into_any(),
-                    Route::Admin => view! { <AdminPage /> }.into_any(),
-                    Route::Owner => view! { <OwnerPage /> }.into_any(),
-                    Route::PlayAlarm => view! { <PlayAlarmPage /> }.into_any(),
+                    Route::Login
+                    | Route::Register
+                    | Route::Activate
+                    | Route::ResetPassword => view! { <LazyAuthArea /> }.into_any(),
+                    Route::Welcome | Route::Alarms | Route::PlayAlarm => {
+                        view! { <LazyAlarmsArea /> }.into_any()
+                    }
+                    Route::Stopwatch | Route::Timers => {
+                        view! { <LazyTimersArea /> }.into_any()
+                    }
+                    #[cfg(feature = "admin")]
+                    Route::Admin | Route::Owner => view! { <LazyAdminArea /> }.into_any(),
                     Route::Clueless => view! { <CluelessPage /> }.into_any(),
                 }}
             </main>
@@ -134,11 +134,13 @@ fn NavBar() -> impl IntoView {
                 .to_uppercase()
         })
     };
+    #[cfg(feature = "admin")]
     let admin_active = move || {
         store
             .data
             .with(|data| !data.admin_token.is_empty() && data.admin_expire > data.now)
     };
+    #[cfg(feature = "admin")]
     let admin_remaining = move || {
         store.data.with(|data| {
             if data.admin_expire > 0 {
@@ -255,23 +257,42 @@ fn NavBar() -> impl IntoView {
                                 on:click=move |ev| { ev.prevent_default(); store.open_modal(Modal::DeviceMenu); }>
                                 "Devices"
                             </a>
-                            {move || if admin_active() {
-                                Some(view! {
-                                    <a href="/admin" id="link-admin" class="btn btn-ghost btn-sm font-bold text-error"
-                                        on:click=move |ev| {
-                                            ev.prevent_default();
-                                            if store.route.get_untracked() == Route::Admin {
-                                                store.open_modal(Modal::AdminPop);
-                                            } else {
-                                                store.navigate(Route::Admin);
-                                            }
-                                        }>
-                                        <LucideIcon icon=Icon::Clock size=13 />
-                                        "Admin"
-                                        <span class="text-error font-bold">{move || format!(" ({})", admin_remaining())}</span>
-                                    </a>
-                                })
-                            } else { None }}
+                            {move || {
+                                #[cfg(feature = "admin")]
+                                {
+                                    if admin_active() {
+                                        return Some(view! {
+                                            <a href="/admin" id="link-admin" class="btn btn-ghost btn-sm font-bold text-error"
+                                                on:click=move |ev| {
+                                                    ev.prevent_default();
+                                                    if store.route.get_untracked() == Route::Admin {
+                                                        store.open_modal(Modal::AdminPop);
+                                                    } else {
+                                                        store.navigate(Route::Admin);
+                                                    }
+                                                }>
+                                                <LucideIcon icon=Icon::Clock size=13 />
+                                                "Admin"
+                                                <span class="text-error font-bold">{move || format!(" ({})", admin_remaining())}</span>
+                                            </a>
+                                        }.into_any());
+                                    }
+                                    None
+                                }
+                                #[cfg(not(feature = "admin"))]
+                                {
+                                    if store.data.with(|data| data.state.user.admin) {
+                                        Some(view! {
+                                            <a href="/admin" id="link-admin" class="btn btn-ghost btn-sm font-bold text-error">
+                                                <LucideIcon icon=Icon::Clock size=13 />
+                                                "Admin"
+                                            </a>
+                                        }.into_any())
+                                    } else {
+                                        None
+                                    }
+                                }
+                            }}
                             <button class="btn btn-ghost btn-circle avatar"
                                 on:click=move |_| store.open_modal(Modal::UserMenu)>
                                 <span class="avatar avatar-md">{move || initials()}</span>

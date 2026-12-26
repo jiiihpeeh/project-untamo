@@ -55,6 +55,8 @@ macro_rules! modal_shell {
         }
     };
 }
+#[cfg(feature = "admin")]
+mod admin;
 mod alarms;
 mod colors;
 mod common;
@@ -63,14 +65,15 @@ mod qr;
 mod settings;
 mod time;
 
+#[cfg(feature = "admin")]
+pub(crate) use admin::{AdminConfirmModal, AdminLoginModal, AdminPopModal};
 use alarms::{AlarmModal, DeleteAlarmModal, TaskModal};
 use colors::{AlarmColorsModal, ChangeAlarmColorsModal, SaveColorSchemeModal};
 use devices::{AddDeviceModal, DeleteDeviceModal, DeviceMenuModal, EditDeviceModal};
 use qr::{QrLoginModal, QrPairingModal};
 use settings::{
-    AboutModal, AdminConfirmModal, AdminLoginModal, AdminPopModal, ClearSettingsModal,
-    ForgotPasswordModal, ProfileModal, ResendActivationModal, ServerLocationModal, SettingsModal,
-    UserMenuModal,
+    AboutModal, ClearSettingsModal, ForgotPasswordModal, ProfileModal, ResendActivationModal,
+    ServerLocationModal, SettingsModal, UserMenuModal,
 };
 pub use time::TimerPickerModal;
 
@@ -98,11 +101,6 @@ pub fn ModalHost() -> impl IntoView {
             Some(Modal::About) => view! { <AboutModal /> }.into_any(),
             Some(Modal::ServerLocation) => view! { <ServerLocationModal /> }.into_any(),
             Some(Modal::Profile) => view! { <ProfileModal /> }.into_any(),
-            Some(Modal::AdminLogin) => view! { <AdminLoginModal /> }.into_any(),
-            Some(Modal::AdminConfirm(action, user)) => {
-                view! { <AdminConfirmModal action=action user=user /> }.into_any()
-            }
-            Some(Modal::AdminPop) => view! { <AdminPopModal /> }.into_any(),
             Some(Modal::UserMenu) => view! { <UserMenuModal /> }.into_any(),
             Some(Modal::ForgotPassword) => view! { <ForgotPasswordModal /> }.into_any(),
             Some(Modal::ResendActivation) => view! { <ResendActivationModal /> }.into_any(),
@@ -110,6 +108,8 @@ pub fn ModalHost() -> impl IntoView {
             Some(Modal::QrPairing) => view! { <QrPairingModal /> }.into_any(),
             Some(Modal::Task) => view! { <TaskModal /> }.into_any(),
             Some(Modal::ChangeAlarmColors) => view! { <ChangeAlarmColorsModal /> }.into_any(),
+            #[cfg(feature = "admin")]
+            Some(_) => ().into_any(),
             None => ().into_any(),
         }
     }

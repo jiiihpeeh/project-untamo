@@ -39,7 +39,7 @@ pub(super) fn AlarmModal(editing: bool) -> impl IntoView {
                 <button class="btn btn-success" on:click=move |_| store.save_editor()>"Save"</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -327,7 +327,7 @@ pub(super) fn DeleteAlarmModal(id: String) -> impl IntoView {
                 <button class="btn btn-error" on:click=move |_| store.delete_alarm(id_save.clone())>"OK"</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -421,5 +421,5 @@ pub(super) fn TaskModal() -> impl IntoView {
             </div>
             <p class="text-xs opacity-60 text-center mt-2">"Press and hold the snooze button to snooze."</p>
         }
-    );
+    )
 }

@@ -3,56 +3,100 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 PROFILE="${PROFILE:-debug}"
-if [ "$PROFILE" = "release" ]; then
-  cargo build --offline --release --target wasm32-unknown-unknown
-  WASM="target/wasm32-unknown-unknown/release/untamo_web.wasm"
-else
-  cargo build --offline --target wasm32-unknown-unknown
-  WASM="target/wasm32-unknown-unknown/debug/untamo_web.wasm"
-fi
+MODE="${UNTAMO_WEB_MODE:-split}"
+SPLITTER="$SCRIPT_DIR/../tools/wasm-splitter/Cargo.toml"
+
+case "$MODE" in
+  split | standard) ;;
+  *)
+    echo "unknown web mode: $MODE (expected split or standard)" >&2
+    exit 1
+    ;;
+esac
+
 rm -rf dist
 mkdir -p dist/pkg dist/fonts dist/assets
-if [ "$PROFILE" = "release" ]; then
-  wasm-bindgen --target web --no-typescript --no-demangle \
-    --remove-name-section --remove-producers-section \
-    --out-dir dist/pkg "$WASM"
+
+minify_js() {
+  local js_glue="$1"
+  local js_minifier="$SCRIPT_DIR/../tools/js-minifier/Cargo.toml"
+  if cargo run --quiet --offline --release --manifest-path "$js_minifier" -- "$js_glue" "$js_glue.min"; then
+    mv "$js_glue.min" "$js_glue"
+  elif command -v esbuild >/dev/null 2>&1; then
+    rm -f "$js_glue.min"
+    esbuild "$js_glue" --minify --legal-comments=none --target=es2020 --outfile="$js_glue.min" >/dev/null
+    mv "$js_glue.min" "$js_glue"
+  elif [ -x "node_modules/.bin/esbuild" ]; then
+    rm -f "$js_glue.min"
+    node_modules/.bin/esbuild "$js_glue" --minify --legal-comments=none --target=es2020 --outfile="$js_glue.min" >/dev/null
+    mv "$js_glue.min" "$js_glue"
+  elif command -v terser >/dev/null 2>&1; then
+    rm -f "$js_glue.min"
+    terser "$js_glue" --compress --mangle --module -o "$js_glue.min"
+    mv "$js_glue.min" "$js_glue"
+  elif command -v uglifyjs >/dev/null 2>&1; then
+    rm -f "$js_glue.min"
+    uglifyjs "$js_glue" --compress --mangle --module -o "$js_glue.min"
+    mv "$js_glue.min" "$js_glue"
+  else
+    rm -f "$js_glue.min"
+    echo "warning: Rust JS minifier and external minifiers unavailable; leaving JS unminified" >&2
+  fi
+}
+
+optimize_wasm() {
+  local file="$1"
   if command -v wasm-opt >/dev/null 2>&1; then
     wasm-opt -Oz --strip-debug --strip-producers --strip-target-features --converge \
       --enable-nontrapping-float-to-int --enable-bulk-memory --enable-sign-ext \
       --enable-mutable-globals \
-      dist/pkg/untamo_web_bg.wasm -o dist/pkg/untamo_web_bg.wasm.opt
-    mv dist/pkg/untamo_web_bg.wasm.opt dist/pkg/untamo_web_bg.wasm
+      "$file" -o "$file.opt"
+    mv "$file.opt" "$file"
   elif command -v wasm-strip >/dev/null 2>&1; then
-    wasm-strip dist/pkg/untamo_web_bg.wasm
+    wasm-strip "$file"
   fi
-  # Minify the wasm-bindgen JS glue before Brotli sidecars are generated.
-  JS_GLUE="dist/pkg/untamo_web.js"
-  JS_MINIFIER="$SCRIPT_DIR/../tools/js-minifier/Cargo.toml"
-  if cargo run --quiet --offline --release --manifest-path "$JS_MINIFIER" -- "$JS_GLUE" "$JS_GLUE.min"; then
-    mv "$JS_GLUE.min" "$JS_GLUE"
-  elif command -v esbuild >/dev/null 2>&1; then
-    rm -f "$JS_GLUE.min"
-    esbuild "$JS_GLUE" --minify --legal-comments=none --target=es2020 --outfile="$JS_GLUE.min" >/dev/null
-    mv "$JS_GLUE.min" "$JS_GLUE"
-  elif [ -x "node_modules/.bin/esbuild" ]; then
-    rm -f "$JS_GLUE.min"
-    node_modules/.bin/esbuild "$JS_GLUE" --minify --legal-comments=none --target=es2020 --outfile="$JS_GLUE.min" >/dev/null
-    mv "$JS_GLUE.min" "$JS_GLUE"
-  elif command -v terser >/dev/null 2>&1; then
-    rm -f "$JS_GLUE.min"
-    terser "$JS_GLUE" --compress --mangle --module -o "$JS_GLUE.min"
-    mv "$JS_GLUE.min" "$JS_GLUE"
-  elif command -v uglifyjs >/dev/null 2>&1; then
-    rm -f "$JS_GLUE.min"
-    uglifyjs "$JS_GLUE" --compress --mangle --module -o "$JS_GLUE.min"
-    mv "$JS_GLUE.min" "$JS_GLUE"
-  else
-    rm -f "$JS_GLUE.min"
-    echo "warning: Rust JS minifier and external minifiers unavailable; leaving untamo_web.js unminified" >&2
-  fi
+}
+
+if [ "$MODE" = "split" ]; then
+  CARGO_FLAGS=()
 else
-  wasm-bindgen --target web --no-typescript --out-dir dist/pkg "$WASM"
+  CARGO_FLAGS=(--no-default-features)
 fi
+PROFILE_ARG=""
+if [ "$PROFILE" = "release" ]; then
+  PROFILE_ARG="--release"
+  WASM="target/wasm32-unknown-unknown/release/untamo_web.wasm"
+  SPLIT_MAIN="target/wasm32-unknown-unknown/release/untamo_web_split.wasm"
+else
+  WASM="target/wasm32-unknown-unknown/debug/untamo_web.wasm"
+  SPLIT_MAIN="target/wasm32-unknown-unknown/debug/untamo_web_split.wasm"
+fi
+RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-Clink-args=--emit-relocs" \
+  cargo build --offline $PROFILE_ARG --target wasm32-unknown-unknown "${CARGO_FLAGS[@]}"
+
+cargo run --quiet --offline --release --manifest-path "$SPLITTER" -- \
+  "$WASM" "$SCRIPT_DIR/dist/pkg" "$SCRIPT_DIR/$SPLIT_MAIN" \
+  "./untamo_web.js" "./__wasm_split.js"
+
+if [ "$PROFILE" = "release" ]; then
+  wasm-bindgen --target web --no-typescript --no-demangle \
+    --keep-lld-exports --remove-name-section --remove-producers-section \
+    --out-name untamo_web \
+    --out-dir dist/pkg "$SPLIT_MAIN"
+else
+  wasm-bindgen --target web --no-typescript --keep-lld-exports \
+    --out-name untamo_web \
+    --out-dir dist/pkg "$SPLIT_MAIN"
+fi
+
+if [ "$PROFILE" = "release" ]; then
+  while IFS= read -r -d '' file; do
+    optimize_wasm "$file"
+  done < <(find dist/pkg -maxdepth 1 -type f -name '*.wasm' -print0)
+  minify_js dist/pkg/untamo_web.js
+  minify_js dist/pkg/__wasm_split.js
+fi
+
 cp index.html dist/index.html
 cp assets/style.css dist/style.css
 cp assets/extra.css dist/extra.css
@@ -67,22 +111,13 @@ cp assets/sw.js dist/sw.js
 cp assets/emoji-data.cbor dist/assets/emoji-data.cbor
 
 if [ "$PROFILE" = "release" ] && command -v brotli >/dev/null 2>&1; then
-  for file in \
-    dist/pkg/untamo_web_bg.wasm \
-    dist/pkg/untamo_web.js \
-    dist/style.css \
-    dist/extra.css \
-    dist/assets/emoji-data.cbor \
-    dist/logo.svg \
-    dist/favicon.svg \
-    dist/manifest.webmanifest \
-    dist/sw.js \
-    dist/index.html; do
-    if [ -f "$file" ]; then
-      brotli -f -q 11 -w 24 -n -o "$file.br" "$file"
-      chmod 0644 "$file.br"
-    fi
-  done
+  while IFS= read -r -d '' file; do
+    case "$file" in
+      *.br | *.zst | *.png | *.woff2) continue ;;
+    esac
+    brotli -f -q 11 -w 24 -n -o "$file.br" "$file"
+    chmod 0644 "$file.br"
+  done < <(find dist -type f -print0)
   echo "Precompressed release assets with Brotli (quality 11, window 24)"
 fi
 if [ "$PROFILE" = "release" ] && command -v zstd >/dev/null 2>&1 && [ -f dist/assets/emoji-data.cbor ]; then
@@ -90,4 +125,4 @@ if [ "$PROFILE" = "release" ] && command -v zstd >/dev/null 2>&1 && [ -f dist/as
   chmod 0644 dist/assets/emoji-data.cbor.zst
   echo "Precompressed emoji CBOR with zstd (ultra level 22)"
 fi
-echo "Built web/dist ($PROFILE)"
+echo "Built web/dist ($PROFILE; mode: $MODE)"

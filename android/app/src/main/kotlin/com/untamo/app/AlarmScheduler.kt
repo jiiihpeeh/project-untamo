@@ -421,7 +421,7 @@ object AlarmScheduler {
     private fun readCachedTune(context: Context, tune: String): ByteArray? {
         val safeName = tune.replace('/', '_').replace("..", "")
         val dir = AppStateStore.audioDir(context)
-        for (ext in listOf("opus", "wav", "flac")) {
+        for (ext in listOf("opus", "flac", "wav")) {
             val file = File(dir, "$safeName.$ext")
             if (file.exists()) {
                 try {

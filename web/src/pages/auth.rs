@@ -1,8 +1,11 @@
 use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
 
 use base64::Engine as _;
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
+use leptos::wasm_split::SplitLoaderError;
 use untamo_core::models::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -472,4 +475,37 @@ pub fn ResetPasswordPage() -> impl IntoView {
             </form>
         </div>
     }
+}
+
+#[component]
+fn AuthRouteArea() -> impl IntoView {
+    let store = expect_context::<Store>();
+    move || match store.route.get() {
+        Route::Register => view! { <RegisterPage /> }.into_any(),
+        Route::Activate => view! { <ActivatePage /> }.into_any(),
+        Route::ResetPassword => view! { <ResetPasswordPage /> }.into_any(),
+        _ => view! { <LoginPage /> }.into_any(),
+    }
+}
+
+#[cfg_attr(not(test), leptos::wasm_split::wasm_split(auth_area, wasm_split_path = ::leptos::wasm_split, fallible))]
+fn load_auth_area() -> Result<AnyView, SplitLoaderError> {
+    Ok(view! { <AuthRouteArea /> }.into_any())
+}
+
+fn boxed_load_auth_area() -> Pin<Box<dyn Future<Output = Result<AnyView, SplitLoaderError>> + Send>>
+{
+    #[cfg(not(test))]
+    {
+        Box::pin(load_auth_area())
+    }
+    #[cfg(test)]
+    {
+        Box::pin(async { load_auth_area() })
+    }
+}
+
+#[component]
+pub fn LazyAuthArea() -> impl IntoView {
+    view! { <super::LazyArea loader=boxed_load_auth_area loading="Loading…" /> }
 }

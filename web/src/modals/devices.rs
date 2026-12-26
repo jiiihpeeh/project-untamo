@@ -68,7 +68,7 @@ pub(super) fn AddDeviceModal() -> impl IntoView {
                 }>"Add"</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -99,7 +99,7 @@ pub(super) fn EditDeviceModal(device: Device) -> impl IntoView {
                 }>"Edit"</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -124,7 +124,7 @@ pub(super) fn DeleteDeviceModal(device: Device) -> impl IntoView {
                 <button class="btn btn-error" on:click=move |_| store.delete_device(id.clone())>"Delete"</button>
             </div>
         }
-    );
+    )
 }
 
 #[component]
@@ -208,5 +208,5 @@ pub(super) fn DeviceMenuModal() -> impl IntoView {
                 </button>
             </div>
         }
-    );
+    )
 }

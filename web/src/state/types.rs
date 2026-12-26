@@ -14,7 +14,9 @@ pub enum Route {
     Alarms,
     Stopwatch,
     Timers,
+    #[cfg(feature = "admin")]
     Admin,
+    #[cfg(feature = "admin")]
     Owner,
     PlayAlarm,
     Clueless,
@@ -31,7 +33,9 @@ impl Route {
             Self::Alarms => "/alarms",
             Self::Stopwatch => "/stopwatch",
             Self::Timers => "/timers",
+            #[cfg(feature = "admin")]
             Self::Admin => "/admin",
+            #[cfg(feature = "admin")]
             Self::Owner => "/owner",
             Self::PlayAlarm => "/play-alarm",
             Self::Clueless => "/clueless",
@@ -48,8 +52,12 @@ impl Route {
             "alarms" => Self::Alarms,
             "stopwatch" => Self::Stopwatch,
             "timers" => Self::Timers,
+            #[cfg(feature = "admin")]
             "admin" => Self::Admin,
+            #[cfg(feature = "admin")]
             "owner" => Self::Owner,
+            #[cfg(not(feature = "admin"))]
+            "admin" | "owner" => Self::Clueless,
             "play-alarm" => Self::PlayAlarm,
             "clueless" => Self::Clueless,
             _ => Self::Login,
@@ -73,18 +81,22 @@ pub enum Modal {
     About,
     ServerLocation,
     Profile,
+    #[cfg(feature = "admin")]
     AdminLogin,
     UserMenu,
+    #[cfg(feature = "admin")]
     AdminConfirm(AdminAction, AdminUser),
     ForgotPassword,
     ResendActivation,
     QrLogin,
     QrPairing,
     Task,
+    #[cfg(feature = "admin")]
     AdminPop,
     ChangeAlarmColors,
 }
 
+#[cfg(feature = "admin")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminAction {
     Activity,
@@ -366,10 +378,15 @@ pub struct AppData {
     pub session_status: SessionStatus,
     pub toasts: Vec<Toast>,
     pub editor: AlarmEditor,
+    #[cfg(feature = "admin")]
     pub admin_token: String,
+    #[cfg(feature = "admin")]
     pub admin_expire: i64,
+    #[cfg(feature = "admin")]
     pub admin_users: Vec<AdminUser>,
+    #[cfg(feature = "admin")]
     pub admin_quotas: QuotaSettings,
+    #[cfg(feature = "admin")]
     pub owner_config: Option<OwnerConfig>,
     pub audio_tracks: Vec<String>,
     pub ringing_alarm: Option<Alarm>,

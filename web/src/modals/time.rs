@@ -426,7 +426,7 @@ pub(super) fn TimePickerModal(#[prop(into)] on_close: Callback<()>) -> impl Into
                 <button type="button" class="btn btn-ghost" on:click=close>"Cancel"</button>
             </div>
         }
-    );
+    )
 }
 
 const HOUR_RULER_WIDTH: f64 = 236.0;
@@ -873,5 +873,5 @@ pub fn TimerPickerModal(#[prop(into)] on_close: Callback<()>, initial_focus: u8)
                 <button type="button" class="btn btn-primary" on:click=move |_| accept.run(())>"OK"</button>
             </div>
         }
-    );
+    )
 }

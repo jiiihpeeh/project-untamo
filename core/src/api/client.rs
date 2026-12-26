@@ -579,18 +579,32 @@ impl ApiClient {
     }
 
     pub async fn audio_file(&self, name: &str) -> Result<Vec<u8>, ApiError> {
-        self.request_bytes(&format!("/audio-resources/{}.opus", encode_segment(name)))
-            .await
+        self.audio_file_opus(name).await
     }
 
-    pub async fn audio_file_wav(&self, name: &str) -> Result<Vec<u8>, ApiError> {
-        self.request_bytes(&format!("/audio-resources/{}.wav", encode_segment(name)))
-            .await
+    pub async fn audio_file_format(
+        &self,
+        name: &str,
+        format: AudioFormat,
+    ) -> Result<Vec<u8>, ApiError> {
+        self.request_bytes(&format!(
+            "/audio-resources/{}.{}",
+            encode_segment(name),
+            format.extension()
+        ))
+        .await
     }
 
     pub async fn audio_file_opus(&self, name: &str) -> Result<Vec<u8>, ApiError> {
-        self.request_bytes(&format!("/audio-resources/{}.opus", encode_segment(name)))
-            .await
+        self.audio_file_format(name, AudioFormat::Opus).await
+    }
+
+    pub async fn audio_file_flac(&self, name: &str) -> Result<Vec<u8>, ApiError> {
+        self.audio_file_format(name, AudioFormat::Flac).await
+    }
+
+    pub async fn audio_file_wav(&self, name: &str) -> Result<Vec<u8>, ApiError> {
+        self.audio_file_format(name, AudioFormat::Wav).await
     }
 
     pub async fn emoji_data(&self) -> Result<serde_json::Value, ApiError> {

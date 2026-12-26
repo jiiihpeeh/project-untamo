@@ -81,11 +81,14 @@ pub(super) fn clear_session_fields(data: &mut AppData) {
     data.state.current_device = None;
     data.editor = default_editor(&data.state);
     data.session_status = SessionStatus::NotValid;
-    data.admin_token.clear();
-    data.admin_expire = 0;
-    data.admin_users.clear();
-    data.admin_quotas = QuotaSettings::default();
-    data.owner_config = None;
+    #[cfg(feature = "admin")]
+    {
+        data.admin_token.clear();
+        data.admin_expire = 0;
+        data.admin_users.clear();
+        data.admin_quotas = QuotaSettings::default();
+        data.owner_config = None;
+    }
     data.audio_tracks.clear();
     data.ringing_alarm = None;
     data.finished_timers.clear();
@@ -119,14 +122,12 @@ pub(super) fn validate_server_url(raw: &str) -> Result<String, String> {
 }
 
 pub(super) fn route_requires_session(route: Route) -> bool {
-    matches!(
-        route,
-        Route::Welcome
-            | Route::Alarms
-            | Route::Stopwatch
-            | Route::Timers
-            | Route::Admin
-            | Route::Owner
-            | Route::PlayAlarm
-    )
+    match route {
+        Route::Welcome | Route::Alarms | Route::Stopwatch | Route::Timers | Route::PlayAlarm => {
+            true
+        }
+        #[cfg(feature = "admin")]
+        Route::Admin | Route::Owner => true,
+        _ => false,
+    }
 }

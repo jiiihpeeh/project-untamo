@@ -1,7 +1,7 @@
 use chrono::{Local, TimeZone};
 use leptos::prelude::*;
 use untamo_core::models::{
-    Alarm, AlarmCases, ColorMode, SessionStatus, UpdateResponse, default_web_colors,
+    Alarm, AlarmCases, AudioFormat, ColorMode, SessionStatus, UpdateResponse, default_web_colors,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -26,10 +26,15 @@ fn test_app_data() -> AppData {
         session_status: SessionStatus::Validating,
         toasts: Vec::new(),
         editor,
+        #[cfg(feature = "admin")]
         admin_token: String::new(),
+        #[cfg(feature = "admin")]
         admin_expire: 0,
+        #[cfg(feature = "admin")]
         admin_users: Vec::new(),
+        #[cfg(feature = "admin")]
         admin_quotas: untamo_core::models::QuotaSettings::default(),
+        #[cfg(feature = "admin")]
         owner_config: None,
         audio_tracks: Vec::new(),
         ringing_alarm: None,
@@ -120,14 +125,27 @@ fn validates_server_urls_and_guards_authenticated_routes() {
 #[wasm_bindgen_test]
 async fn audio_cache_roundtrips_in_indexeddb() {
     let _ = audio_db_clear().await;
-    assert!(cached_audio_bytes("wasm-test-tune").await.is_none());
-    cache_audio_bytes("wasm-test-tune", b"tune-bytes").await;
+    assert!(
+        cached_audio_bytes("wasm-test-tune", AudioFormat::Opus)
+            .await
+            .is_none()
+    );
+    cache_audio_bytes("wasm-test-tune", AudioFormat::Opus, b"tune-bytes").await;
     assert_eq!(
-        cached_audio_bytes("wasm-test-tune").await,
+        cached_audio_bytes("wasm-test-tune", AudioFormat::Opus).await,
         Some(b"tune-bytes".to_vec())
     );
+    assert!(
+        cached_audio_bytes("wasm-test-tune", AudioFormat::Flac)
+            .await
+            .is_none()
+    );
     audio_db_clear().await.expect("clear audio cache");
-    assert!(cached_audio_bytes("wasm-test-tune").await.is_none());
+    assert!(
+        cached_audio_bytes("wasm-test-tune", AudioFormat::Opus)
+            .await
+            .is_none()
+    );
 }
 
 #[wasm_bindgen_test]
@@ -147,9 +165,12 @@ fn clearing_session_state_resets_editor_and_web_colors() {
     let mut data = test_app_data();
     data.session_status = SessionStatus::Valid;
     data.editor.label = "Secret alarm".to_owned();
-    data.admin_token = "admin".to_owned();
-    data.admin_expire = 123;
-    data.admin_quotas.max_alarms_per_user = 7;
+    #[cfg(feature = "admin")]
+    {
+        data.admin_token = "admin".to_owned();
+        data.admin_expire = 123;
+        data.admin_quotas.max_alarms_per_user = 7;
+    }
     data.audio_tracks = vec!["rooster".to_owned()];
     data.web_push_state = WebPushState::On;
     data.state.web_colors.insert(
@@ -162,11 +183,14 @@ fn clearing_session_state_resets_editor_and_web_colors() {
     clear_session_fields(&mut data);
     assert_ne!(data.editor.label, "Secret alarm");
     assert_eq!(data.state.web_colors, default_web_colors());
-    assert_eq!(
-        data.admin_quotas,
-        untamo_core::models::QuotaSettings::default()
-    );
-    assert!(data.admin_token.is_empty());
+    #[cfg(feature = "admin")]
+    {
+        assert_eq!(
+            data.admin_quotas,
+            untamo_core::models::QuotaSettings::default()
+        );
+        assert!(data.admin_token.is_empty());
+    }
     assert!(data.audio_tracks.is_empty());
     assert_eq!(data.web_push_state, WebPushState::Unknown);
 }

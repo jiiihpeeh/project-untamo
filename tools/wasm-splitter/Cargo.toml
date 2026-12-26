@@ -1,0 +1,12 @@
+[package]
+name = "untamo-wasm-splitter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde_json = "1"
+wasm_split_cli_support = "=0.2.5"
+
+[lints.rust]
+unsafe_code = "forbid"

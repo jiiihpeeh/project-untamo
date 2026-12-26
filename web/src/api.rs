@@ -259,6 +259,7 @@ fn dev_log(message: impl AsRef<str>) {
 pub struct WebClient {
     pub base: String,
     pub token: String,
+    #[cfg(feature = "admin")]
     pub admin_token: String,
 }
 
@@ -267,6 +268,7 @@ impl WebClient {
         Self {
             base: normalize_base(&base.into()),
             token: String::new(),
+            #[cfg(feature = "admin")]
             admin_token: String::new(),
         }
     }
@@ -282,6 +284,7 @@ impl WebClient {
             if !self.token.is_empty() {
                 headers.push(("token", self.token.clone()));
             }
+            #[cfg(feature = "admin")]
             if !self.admin_token.is_empty() {
                 headers.push(("admintoken", self.admin_token.clone()));
             }
@@ -673,9 +676,17 @@ impl WebClient {
             .await
     }
 
-    pub async fn audio_file_wav(&self, name: &str) -> Result<Vec<u8>, ApiError> {
-        self.request_bytes(&format!("/audio-resources/{}.wav", encode_segment(name)))
-            .await
+    pub async fn audio_file_format(
+        &self,
+        name: &str,
+        format: AudioFormat,
+    ) -> Result<Vec<u8>, ApiError> {
+        self.request_bytes(&format!(
+            "/audio-resources/{}.{}",
+            encode_segment(name),
+            format.extension()
+        ))
+        .await
     }
 
     pub async fn audio_list(&self) -> Result<Vec<String>, ApiError> {
@@ -746,6 +757,7 @@ impl WebClient {
         }
     }
 
+    #[cfg(feature = "admin")]
     pub async fn admin_login(&self, password: &str) -> Result<AdminLoginResponse, ApiError> {
         #[derive(Serialize)]
         struct Body<'a> {
@@ -755,11 +767,13 @@ impl WebClient {
             .await
     }
 
+    #[cfg(feature = "admin")]
     pub async fn admin_users(&self) -> Result<Vec<AdminUser>, ApiError> {
         self.request::<Vec<AdminUser>, ()>("GET", "/admin/users", None)
             .await
     }
 
+    #[cfg(feature = "admin")]
     pub async fn admin_update_user(
         &self,
         id: &str,
@@ -775,6 +789,7 @@ impl WebClient {
         .await
     }
 
+    #[cfg(feature = "admin")]
     pub async fn admin_delete_user(&self, id: &str) -> Result<Vec<AdminUser>, ApiError> {
         self.request::<Vec<AdminUser>, ()>(
             "DELETE",
@@ -784,11 +799,13 @@ impl WebClient {
         .await
     }
 
+    #[cfg(feature = "admin")]
     pub async fn admin_quotas(&self) -> Result<QuotaSettings, ApiError> {
         self.request::<QuotaSettings, ()>("GET", "/admin/quotas", None)
             .await
     }
 
+    #[cfg(feature = "admin")]
     pub async fn set_admin_quotas(
         &self,
         quotas: &QuotaSettings,
@@ -797,11 +814,13 @@ impl WebClient {
             .await
     }
 
+    #[cfg(feature = "admin")]
     pub async fn owner_settings(&self) -> Result<OwnerConfig, ApiError> {
         self.request::<OwnerConfig, ()>("GET", "/admin/owner-settings", None)
             .await
     }
 
+    #[cfg(feature = "admin")]
     pub async fn set_owner_settings(&self, config: &OwnerConfig) -> Result<OwnerConfig, ApiError> {
         self.request::<OwnerConfig, _>("POST", "/admin/owner-settings", Some(config))
             .await

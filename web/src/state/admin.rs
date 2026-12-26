@@ -49,6 +49,7 @@ impl Store {
                             store.close_modal();
                             store.toast(ToastKind::Success, "Admin", "Admin rights granted");
                             store.navigate(Route::Admin);
+                            store.admin_refresh_quotas();
                         }
                         Err(error) => {
                             if session_is_current(generation) {

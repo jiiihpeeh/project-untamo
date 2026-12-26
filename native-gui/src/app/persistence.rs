@@ -12,7 +12,7 @@ use super::UntamoApp;
 #[cfg(target_os = "android")]
 pub(crate) const AUDIO_EXTENSION: &str = "opus";
 #[cfg(not(target_os = "android"))]
-pub(crate) const AUDIO_EXTENSION: &str = "wav";
+pub(crate) const AUDIO_EXTENSION: &str = "flac";
 
 fn json_array(value: Option<&serde_json::Value>) -> Vec<serde_json::Value> {
     value
@@ -219,14 +219,19 @@ fn bundled_audio(name: &str) -> Option<&'static [u8]> {
 fn bundled_audio(name: &str) -> Option<&'static [u8]> {
     match name {
         "rooster" => Some(include_bytes!(
-            "../../../backend/audio-resources/rooster.wav"
+            "../../../backend/audio-resources/rooster.flac"
         )),
         "analog-watch" => Some(include_bytes!(
-            "../../../backend/audio-resources/analog-watch.wav"
+            "../../../backend/audio-resources/analog-watch.flac"
         )),
         _ => None,
     }
 }
+
+#[cfg(target_os = "android")]
+const AUDIO_EXTENSION_PREFERENCE: &[&str] = &["opus", "flac", "wav"];
+#[cfg(not(target_os = "android"))]
+const AUDIO_EXTENSION_PREFERENCE: &[&str] = &["flac", "wav"];
 
 pub(super) async fn fetch_audio_bytes(
     api: &ApiClient,
@@ -238,7 +243,7 @@ pub(super) async fn fetch_audio_bytes(
     }
     #[cfg(not(target_os = "android"))]
     {
-        api.audio_file_wav(name).await
+        api.audio_file_flac(name).await
     }
 }
 
@@ -290,8 +295,9 @@ impl UntamoApp {
     /// Read a cached tune from disk only when it is actually needed instead of
     /// keeping every cached track resident in memory for the whole session.
     pub(crate) fn cached_audio(&self, name: &str) -> Option<Vec<u8>> {
-        fs::read(self.audio_dir.join(format!("{name}.{AUDIO_EXTENSION}")))
-            .ok()
+        AUDIO_EXTENSION_PREFERENCE
+            .iter()
+            .find_map(|ext| fs::read(self.audio_dir.join(format!("{name}.{ext}"))).ok())
             .or_else(|| bundled_audio(name).map(<[u8]>::to_vec))
     }
 

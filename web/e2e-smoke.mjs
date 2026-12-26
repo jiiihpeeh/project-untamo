@@ -59,6 +59,7 @@ let ws;
 let nextId = 1;
 const pending = new Map();
 const exceptions = [];
+const consoleErrors = [];
 const networkResponses = new Map();
 const networkRequests = new Map();
 const completedRequests = new Map();
@@ -211,6 +212,23 @@ async function waitForNoDialog(label = 'dialog close') {
     await waitFor(`!document.querySelector('[role="dialog"]')`, label);
 }
 
+async function assertWasmChunkLoaded(name, label) {
+    await waitFor(
+        `performance.getEntriesByType('resource').some((entry) => entry.name.includes(${JSON.stringify('/pkg/' + name)}))`,
+        label,
+        15000,
+    );
+}
+
+async function assertWasmChunkNotLoaded(name, label) {
+    const loaded = await evaluate(
+        `performance.getEntriesByType('resource').some((entry) => entry.name.includes(${JSON.stringify('/pkg/' + name)}))`,
+    );
+    if (loaded) {
+        throw new Error(`${label}: /pkg/${name} was loaded early`);
+    }
+}
+
 async function main() {
     const activePort = path.join(userDataDir, 'DevToolsActivePort');
     const lines = (await waitForFile(activePort)).split('\n');
@@ -231,8 +249,12 @@ async function main() {
             pending.delete(message.id);
             if (message.error) entry.reject(new Error(message.error.message));
             else entry.resolve(message.result ?? {});
+        } else if (message.method === 'Runtime.consoleAPICalled' && message.params?.type === 'error') {
+            const args = message.params.args ?? [];
+            consoleErrors.push(args.map((arg) => arg.value ?? arg.description ?? '').join(' '));
         } else if (message.method === 'Runtime.exceptionThrown') {
-            exceptions.push(message.params?.exceptionDetails?.text ?? 'page exception');
+            const details = message.params?.exceptionDetails;
+            exceptions.push(details?.exception?.description ?? details?.text ?? 'page exception');
         } else if (message.method === 'Network.requestWillBeSent') {
             const request = message.params?.request;
             if (request?.url?.startsWith(SERVER)) {
@@ -293,6 +315,10 @@ async function main() {
     }
     await send('Page.navigate', { url: `${SERVER}/login` });
     await waitFor(`!!document.querySelector('#email')`, 'login form');
+    await assertWasmChunkLoaded('split_auth_area.wasm', 'auth chunk loaded on login route');
+    await assertWasmChunkNotLoaded('split_alarms_area.wasm', 'alarms chunk not loaded on login route');
+    await assertWasmChunkNotLoaded('split_timers_area.wasm', 'timers chunk not loaded on login route');
+    await assertWasmChunkNotLoaded('split_admin_area.wasm', 'admin chunk not loaded on login route');
 
     // Fill and submit login using native setters so Leptos input handlers run.
     await evaluate(`(() => {
@@ -592,9 +618,10 @@ async function main() {
         lastName: 'User',
         question: '',
     });
-    await evaluate(`document.querySelector('#NavBar button.avatar').click()`);
-    await waitForDialogContaining('User Actions', 'user menu for admin login');
-    await clickButtonByText('Admin Log In', '[role="dialog"]');
+    await assertWasmChunkLoaded('split_alarms_area.wasm', 'alarms chunk loaded on alarm routes');
+    await assertWasmChunkNotLoaded('split_admin_area.wasm', 'admin chunk not loaded before visiting /admin');
+    await assertWasmChunkNotLoaded('split_timers_area.wasm', 'timers chunk not loaded before visiting /timers');
+    await evaluate(`location.assign('/admin')`);
     await waitForDialogContaining('Request admin rights?', 'admin login dialog');
     await setInputValue('[role="dialog"] input[type="password"]', PASSWORD);
     await clickButtonByText('Apply', '[role="dialog"]');
@@ -603,6 +630,8 @@ async function main() {
         'admin page after elevation',
         20000,
     );
+    await assertWasmChunkLoaded('split_admin_area.wasm', 'admin bundle loaded on demand');
+    await assertWasmChunkNotLoaded('split_timers_area.wasm', 'timers chunk not loaded while using admin');
     await waitFor(
         `document.body.innerText.includes(${JSON.stringify(adminTargetEmail)})`,
         'admin user list loaded',
@@ -640,7 +669,7 @@ async function main() {
     await waitForDialogContaining('Admin Info', 'admin popup');
     await clickButtonByText('End Admin Session', '[role="dialog"]');
     await waitFor(
-        `location.pathname === '/alarms' && !document.querySelector('#link-admin')`,
+        `location.pathname === '/alarms' && !document.querySelector('#link-admin') && !!document.querySelector('[aria-label="Add alarm"]')`,
         'admin session ended',
         15000,
     );
@@ -873,6 +902,7 @@ async function main() {
         return true;
     })()`);
     await waitFor(`location.pathname === '/timers' && document.body.innerText.includes('Timers')`, 'timers page');
+    await assertWasmChunkLoaded('split_timers_area.wasm', 'timers chunk loaded on timers route');
     const timerTitle = `E2E timer ${RUN_ID}`;
     await setInputValue('input[placeholder="Timer title (optional)"]', timerTitle);
     await evaluate(`(() => {
@@ -999,8 +1029,18 @@ async function main() {
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
             });
+            const keys = await new Promise((resolve, reject) => {
+                const request = db.transaction('tracks', 'readonly').objectStore('tracks').getAllKeys();
+                request.onsuccess = () => resolve(request.result);
+                request.onerror = () => reject(request.error);
+            });
+            const key = keys.find((item) => typeof item === 'string' && item.startsWith('rooster.'));
+            if (!key) {
+                db.close();
+                return false;
+            }
             const value = await new Promise((resolve, reject) => {
-                const request = db.transaction('tracks', 'readonly').objectStore('tracks').get('rooster');
+                const request = db.transaction('tracks', 'readonly').objectStore('tracks').get(key);
                 request.onsuccess = () => resolve(request.result);
                 request.onerror = () => reject(request.error);
             });
@@ -1132,8 +1172,8 @@ async function main() {
         10000,
     );
     const offlinePlays = await evaluate(`window.__untamoAudioPlays.slice(${audioPlaysBefore})`);
-    if (!offlinePlays.some((entry) => entry.srcPrefix.startsWith('data:audio/wav;base64,'))) {
-        throw new Error(`offline alarm did not play cached WAV audio: ${JSON.stringify(offlinePlays)}`);
+    if (!offlinePlays.some((entry) => entry.srcPrefix.startsWith('data:audio/ogg;base64,') || entry.srcPrefix.startsWith('data:audio/flac;base64,'))) {
+        throw new Error(`offline alarm did not play cached compressed audio: ${JSON.stringify(offlinePlays)}`);
     }
     if (await evaluate(`document.body.innerText.includes('Alarm sound is not available offline')`)) {
         throw new Error('offline alarm reported missing cached audio');
@@ -1446,7 +1486,8 @@ async function main() {
     await waitForNoDialog('mobile user menu close');
 
     if (exceptions.length > 0) {
-        throw new Error(`uncaught page exceptions: ${exceptions.join('; ')}`);
+        const consoleDetail = consoleErrors.length > 0 ? ` [console: ${consoleErrors.join('; ')}]` : '';
+        throw new Error(`uncaught page exceptions: ${exceptions.join('; ')}${consoleDetail}`);
     }
     console.log(
         `E2E smoke passed against ${SERVER} (${alarmCount} alarm cards, ${FORCE_JSON ? 'forced JSON' : 'CBOR'} wire)`,

@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.95"
 publish = false
 
+[features]
+default = ["admin"]
+admin = []
+
 [lib]
 crate-type = ["cdylib", "rlib"]
 
