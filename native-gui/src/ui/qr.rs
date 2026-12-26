@@ -756,7 +756,21 @@ fn parse_qr_login(input: &str) -> Result<(String, Option<String>), String> {
         return Err("Enter a QR token or payload".to_owned());
     }
     let payload = if input.starts_with(QR_LOGIN_PAYLOAD_PREFIX) {
-        Some(QrLoginPayload::decode(input).ok_or_else(|| "Invalid QR code payload".to_owned())?)
+        match QrLoginPayload::decode(input) {
+            Some(payload) => Some(payload),
+            None if input
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric()) =>
+            {
+                return Ok((input.to_owned(), None));
+            }
+            None => return Err("Invalid QR code payload".to_owned()),
+        }
+    } else if let Some(json) = input.strip_prefix('j').filter(|rest| rest.starts_with('{')) {
+        Some(
+            serde_json::from_str::<QrLoginPayload>(json)
+                .map_err(|_| "Invalid QR code payload".to_owned())?,
+        )
     } else if input.starts_with('{') {
         Some(
             serde_json::from_str::<QrLoginPayload>(input)
@@ -796,18 +810,26 @@ mod tests {
         let (token, server) = parse_qr_login(&encoded).unwrap();
         assert_eq!(token, "qrx");
         assert_eq!(server.as_deref(), Some("https://untamo.example"));
+        let prefixed_json = format!(
+            "j{}",
+            r#"{"token":"qrx","server":"https://untamo.example/"}"#
+        );
+        let (token, server) = parse_qr_login(&prefixed_json).unwrap();
+        assert_eq!(token, "qrx");
+        assert_eq!(server.as_deref(), Some("https://untamo.example"));
         let (token, server) =
             parse_qr_login(r#"{"token":"qrx","server":"https://untamo.example/"}"#).unwrap();
         assert_eq!(token, "qrx");
         assert_eq!(server.as_deref(), Some("https://untamo.example"));
-        assert!(parse_qr_login("untamo:qr:v1:not-cbor!").is_err());
+        assert_eq!(parse_qr_login("cabc").unwrap(), ("cabc".to_owned(), None));
+        assert!(parse_qr_login("cnot-cbor!").is_err());
         assert!(parse_qr_login("{not-json").is_err());
         assert!(parse_qr_login(r#"{"token":""}"#).is_err());
     }
 
     #[test]
     fn qr_login_parser_rejects_invalid_servers() {
-        assert!(parse_qr_login(r#"{"token":"qrx","server":"javascript:alert(1)"}"#).is_err());
+        assert!(parse_qr_login(r#"j{"token":"qrx","server":"javascript:alert(1)"}"#).is_err());
         assert!(parse_qr_login(r#"{"token":"qrx","server":"http://"}"#).is_err());
         assert!(
             parse_qr_login(

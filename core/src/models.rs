@@ -801,11 +801,11 @@ pub struct PushSubscriptionRequest {
     pub channel_id: String,
 }
 
-pub const QR_LOGIN_PAYLOAD_PREFIX: &str = "untamo:qr:v1:";
+pub const QR_LOGIN_PAYLOAD_PREFIX: &str = "c";
 
-/// Pairing/login payload encoded into the QR code. The CBOR message is wrapped
-/// in a URL-safe, unpadded base64 text envelope so QR scanners can return it as
-/// text.
+/// Pairing/login payload encoded into the QR code. The CBOR message is prefixed
+/// with `c` and wrapped in URL-safe, unpadded base64 so QR scanners can return
+/// it as text. Legacy JSON payloads use a `j` prefix.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QrLoginPayload {
@@ -882,7 +882,7 @@ mod tests {
         assert!(!encoded.contains('{'));
         assert_eq!(QrLoginPayload::decode(&encoded), Some(payload));
         assert_eq!(QrLoginPayload::decode("raw-token"), None);
-        assert_eq!(QrLoginPayload::decode("untamo:qr:v1:not-base64!"), None);
+        assert_eq!(QrLoginPayload::decode("cnot-base64!"), None);
     }
 
     #[test]

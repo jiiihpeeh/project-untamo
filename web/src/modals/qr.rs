@@ -43,10 +43,20 @@ fn parse_qr_payload(raw: &str, default_server: String) -> (String, String) {
         return (server, payload.token);
     }
     if trimmed.starts_with(QR_LOGIN_PAYLOAD_PREFIX) {
+        if trimmed
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric())
+        {
+            return (default_server, trimmed.to_owned());
+        }
         return (String::new(), String::new());
     }
-    if trimmed.starts_with('{') {
-        let Ok(value) = js_sys::JSON::parse(trimmed) else {
+    let legacy = trimmed
+        .strip_prefix('j')
+        .filter(|rest| rest.starts_with('{'))
+        .unwrap_or(trimmed);
+    if legacy.starts_with('{') {
+        let Ok(value) = js_sys::JSON::parse(legacy) else {
             return (String::new(), String::new());
         };
         (
